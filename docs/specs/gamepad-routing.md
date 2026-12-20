@@ -1,0 +1,54 @@
+# Gamepad routing
+
+> - Owns which pane each physical gamepad reaches, and what a page in a pane sees through the Gamepad API. The panes themselves, and the toolbar that sets routes, are `docs/specs/panes.md`.
+> - Read "What a page sees" before touching `app/src-tauri/shim/gamepad.js`.
+
+The app reads every gamepad itself and hands each pane only the pads routed to it. A **pad** is one physical gamepad for this run of the app. A **route** sends a pad to `left`, `right`, `both`, or `off`.
+
+## Routes
+
+- **A new pad goes to the pane with fewer pads**, the left one on a tie, so the first two pads split one per pane.
+- **A pad that reconnects keeps the route it had** when it disconnected. Its buttons and axes start released.
+- **`both` shows one pad in both panes at once**, the same input to each.
+- **`off` hides a pad from every pane.**
+- **Must release everything a pad held in a pane when the pad leaves that pane**, by its disconnecting there. A pane it joins sees its current state, held buttons included.
+
+The toolbar lists connected pads in connection order and sets their routes.
+
+Source of truth: `Router` in `crates/bounce-input/src/lib.rs`.
+
+## Indices
+
+Each pane numbers its own pads from 0, as the Gamepad API `index`.
+
+- **A pad keeps its index in a pane while it stays routed there**; another pad's arriving or leaving never renumbers it.
+- **A pad joining a pane takes the lowest free index** in that pane.
+
+## Device reader
+
+A thread reads gilrs events, maps them to the W3C standard gamepad layout (17 buttons, 4 axes), and folds them into the router. Sticks report Y positive down; a D-pad reported as an axis becomes its four buttons. A button reads as pressed above `PRESSED_THRESHOLD`.
+
+- **Must push a pane its whole snapshot after any change it can see**, at most every few milliseconds, and **must resend every pane's snapshot at least twice a second**, so a page that loaded between changes catches up without asking (rationale).
+- **May run with no pads** where the platform has no gamepad backend.
+
+Source of truth: `spawn` in `app/src-tauri/src/gamepad.rs`.
+
+## What a page sees
+
+Every pane runs `app/src-tauri/shim/gamepad.js` at document start in every frame. It replaces the page's Gamepad API with the pane's snapshot (rationale).
+
+- **`navigator.getGamepads()` returns exactly the pane's routed pads**, each at its index and `null` in any gap, with `mapping` `"standard"`. The browser's own gamepads never appear.
+- **Must fire `gamepadconnected` and `gamepaddisconnected` on `window`** when a pad joins or leaves the snapshot, or a different pad takes an index; **must stop the browser's own (trusted) connection events** before any page listener.
+- **A pad's object stays identical across reads until it changes**, then a new frozen snapshot replaces it with a fresh `timestamp`.
+- **The app pushes into the top frame only**, through `window.__bouncehousePads(snapshot)`. Each frame passes the snapshot to its child frames by `postMessage`; a child frame accepts it from its parent alone, and asks its parent for the latest when it loads.
+
+The snapshot is `PaneSnapshot` in `crates/bounce-input/src/lib.rs`, serialized as JSON. Reserved: the shim's global name and the message keys it posts (`__bouncehousePads`, `__bouncehousePadsHello`) are the wire between the app and every frame of every page, and change only together with the shim (**routing-next**).
+
+## Future
+
+**Scope: routing-next** — near-term, in order:
+
+1. **Press to claim.** Let a player press a button on an unrouted pad to claim the pane they are looking at, especially after reconnecting identical pads.
+2. **Child frames only where the parent allows gamepads.** The snapshot currently goes to every child frame, ads included; follow the frame's `gamepad` permissions policy.
+3. **Rumble.** `vibrationActuator` is `null`; route `playEffect` back to the pad through gilrs force feedback.
+4. **Fresh same-origin frames.** A page can read the browser's own `getGamepads` from an `about:blank` frame the shim does not run in; close that hole.
