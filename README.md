@@ -1,0 +1,20 @@
+# Bounce House
+
+A split-screen browser for playing together on one computer. Two panes sit side by side, each signed in separately, and each gamepad goes to the left pane, the right pane, or both.
+
+**Status** — Early. The first build opens two panes on the system webview and routes gamepads between them. Installers from CI are unsigned.
+
+## Run it
+
+```
+pnpm install
+pnpm dev
+```
+
+Each pane opens on a controller check that shows the pads routed to it. Type an address into either pane's bar to load a game, and pick **L**, **Both**, **R** or **Off** for each controller in the toolbar.
+
+Builds for Windows x64 and macOS (Apple silicon and Intel, macOS 14 or later) come from [CI](.github/workflows/ci.yml). How the code is organized and the rules for changing it are in [AGENTS.md](AGENTS.md).
+
+## License
+
+[FSL-1.1-MIT](LICENSE): source-available, becoming MIT two years after each release.
