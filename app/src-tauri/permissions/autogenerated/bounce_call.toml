@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bounce-call"
+description = "Enables the bounce_call command without any pre-configured scope."
+commands.allow = ["bounce_call"]
+
+[[permission]]
+identifier = "deny-bounce-call"
+description = "Denies the bounce_call command without any pre-configured scope."
+commands.deny = ["bounce_call"]

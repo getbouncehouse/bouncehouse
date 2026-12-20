@@ -1,6 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { displayAddress } from './address';
-import { getState, navigate, onState, paneHistory, setRoute, type PadSummary, type PaneName, type Route, type ToolbarState } from './api';
+import {
+  addApp,
+  getState,
+  navigate,
+  onState,
+  paneHistory,
+  removeApp,
+  setProfile,
+  setRoute,
+  type PadSummary,
+  type PaneName,
+  type PaneState,
+  type Route,
+  type ToolbarState,
+} from './api';
 
 const ROUTES: { route: Route; label: string; title: string }[] = [
   { route: 'left', label: 'L', title: 'Left pane' },
@@ -9,7 +23,68 @@ const ROUTES: { route: Route; label: string; title: string }[] = [
   { route: 'off', label: 'Off', title: 'No pane' },
 ];
 
-function AddressBar({ pane, url }: { pane: PaneName; url: string }) {
+/** Whose pane this is: the profile's avatar ringed in its color. Both can be changed here. */
+function ProfileChip({ pane, color, avatar }: { pane: PaneName; color: string; avatar: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // The native event: it fires once the picker closes, React's on every drag.
+    const input = picker.current!;
+    const commit = () => void setProfile(pane, { color: input.value }).catch(() => {});
+    input.addEventListener('change', commit);
+    return () => input.removeEventListener('change', commit);
+  }, [pane]);
+  const commitAvatar = () => {
+    if (draft !== null && draft !== avatar) void setProfile(pane, { avatar: draft }).catch(() => {});
+    setDraft(null);
+  };
+  return (
+    <span className="profile" style={{ borderColor: color }}>
+      <input
+        className="avatar"
+        aria-label={`${pane} player avatar`}
+        title="Avatar: any one character"
+        value={draft ?? avatar}
+        onChange={(event) => setDraft(event.target.value)}
+        onFocus={(event) => event.target.select()}
+        onBlur={commitAvatar}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+          if (event.key === 'Escape') setDraft(null);
+        }}
+      />
+      <input ref={picker} type="color" aria-label={`${pane} player color`} title="Color" defaultValue={color} key={color} />
+    </span>
+  );
+}
+
+/** Provisional: adds the pane's page as an app, or removes the app it is in. */
+function AppToggle({ pane, state }: { pane: PaneName; state: PaneState }) {
+  const [error, setError] = useState<string | null>(null);
+  const { app } = state;
+  const toggle = () => {
+    if (app !== null && !window.confirm(`Remove “${app}” and everything it saved?`)) return;
+    (app === null ? addApp(pane) : removeApp(pane)).then(
+      () => setError(null),
+      (e: unknown) => setError(String(e)),
+    );
+  };
+  return (
+    <button
+      type="button"
+      className={`icon${app !== null ? ' on' : ''}`}
+      disabled={app === null && !state.can_add}
+      aria-pressed={app !== null}
+      title={error ?? (app !== null ? `App: ${app}. Remove it` : 'Add this page as an app')}
+      onClick={toggle}
+    >
+      {app !== null ? '★' : '☆'}
+    </button>
+  );
+}
+
+function AddressBar({ pane, state }: { pane: PaneName; state: PaneState | null }) {
+  const url = state?.url ?? '';
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const shown = draft ?? displayAddress(url);
@@ -28,6 +103,7 @@ function AddressBar({ pane, url }: { pane: PaneName; url: string }) {
         );
       }}
     >
+      {state && <ProfileChip pane={pane} color={state.color} avatar={state.avatar} />}
       <button type="button" className="icon" title="Back" onClick={() => paneHistory(pane, 'back')}>
         ‹
       </button>
@@ -56,6 +132,7 @@ function AddressBar({ pane, url }: { pane: PaneName; url: string }) {
           }
         }}
       />
+      {state && <AppToggle pane={pane} state={state} />}
     </form>
   );
 }
@@ -97,12 +174,12 @@ export function Toolbar() {
   }, []);
   return (
     <header className="toolbar">
-      <AddressBar pane="left" url={state?.left.url ?? ''} />
+      <AddressBar pane="left" state={state?.left ?? null} />
       <div className="pads" aria-label="Controllers">
         {state && state.pads.length === 0 && <span className="hint">Connect a controller</span>}
         {state?.pads.map((pad) => <PadChip key={pad.id} pad={pad} />)}
       </div>
-      <AddressBar pane="right" url={state?.right.url ?? ''} />
+      <AddressBar pane="right" state={state?.right ?? null} />
     </header>
   );
 }

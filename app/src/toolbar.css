@@ -48,7 +48,14 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; background: var(-
 .address-error input { border-color: var(--danger); outline-color: var(--danger); }
 button { font: inherit; color: inherit; cursor: pointer; }
 .icon { width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; font-size: 17px; }
-.icon:hover { background: var(--line); }
+.icon:hover:enabled { background: var(--line); }
+.icon:disabled { opacity: 0.35; cursor: default; }
+.icon.on { color: var(--accent); }
+.profile { flex: none; position: relative; width: 30px; height: 30px; border: 3px solid; border-radius: 50%; background: var(--field); }
+.profile .avatar { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 50%; background: transparent; text-align: center; font-size: 15px; }
+.profile input[type='color'] { position: absolute; right: -5px; bottom: -5px; width: 12px; height: 12px; padding: 0; border: 1px solid var(--bg); border-radius: 50%; overflow: hidden; cursor: pointer; }
+.profile input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
+.profile input[type='color']::-webkit-color-swatch { border: 0; }
 .pads { display: flex; gap: 8px; max-width: 60vw; overflow-x: auto; scrollbar-width: none; }
 .hint { color: var(--muted); white-space: nowrap; }
 .pad { display: flex; align-items: center; gap: 6px; padding: 3px 3px 3px 10px; border: 1px solid var(--line); border-radius: 10px; white-space: nowrap; }

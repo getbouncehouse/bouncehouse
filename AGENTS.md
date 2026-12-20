@@ -17,14 +17,17 @@ pnpm build       # build an installer for this machine
 |---|---|
 | `app` | `pnpm test` is its only type check. The shim test loads `app/src-tauri/shim/gamepad.js` into jsdom. |
 | `app/src-tauri` | `pnpm dev` and `pnpm build` go through the Tauri CLI. On macOS 27 with Xcode's `ld-27200` they can fail to load proc macros (`docs/specs/build.md` -> "Targets", rationale); `cargo build -p bouncehouse --features tauri/custom-protocol` after `pnpm -C app build` gives a runnable `target/debug/bouncehouse`. |
-| `crates/*` | No Tauri; test with recorded input sequences. |
+| `crates/*` | No Tauri; test with recorded input sequences, and the store against an in-memory database. |
+| `sdk` | Its tests are in `app/test`, which loads `sdk/bounce.js` into jsdom. |
 
 ## Architecture
 
 - **`crates/bounce-core/`** — Panes, their layout and profiles, and what the address bar accepts. No platform code.
 - **`crates/bounce-input/`** — The gamepad router: pad state, routes, per-pane indices and snapshots. Independent of Tauri and of the device reader.
-- **`app/`** — The trusted toolbar (`app/src/`) and the controller-check page panes open on (`app/padtest.html`).
-  - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, and `shim/gamepad.js`, the script every pane runs.
+- **`crates/bounce-store/`** — The local store behind `window.bounce`: household, profiles, apps and their entries in SQLite, with the limits and URL scopes. No Tauri.
+- **`app/`** — The trusted toolbar (`app/src/`), the controller-check page panes open on (`app/padtest.html`) and the storage check (`app/storagetest.html`).
+  - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, and the scripts panes run: `shim/gamepad.js` and `shim/bounce.js`.
+- **`sdk/`** — What a page's author takes: `bounce.js`, which defines `bounce` outside Bounce House, its types, and the API in half a page.
 - **`scripts/`** — The spec and markdown lints and the markdown merge driver.
 
 ## Specs
@@ -35,6 +38,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 
 - **`docs/specs/panes.md`** — The window, the toolbar and two panes, per-pane profiles, the address bar, and the trust boundary between the toolbar and the panes.
 - **`docs/specs/gamepad-routing.md`** — Routes, per-pane indices, the device reader, and the Gamepad API a page in a pane sees. Read before touching the shim.
+- **`docs/specs/app-storage.md`** — `window.bounce`: which pages are apps, entries and their limits, the local store, and the bridge from a page to the app. Read before touching `shim/bounce.js` or a capability.
 - **`docs/specs/build.md`** — Targets and minimum OS versions, what CI runs and produces, and the identifiers a release must keep.
 
 When code covered by a spec changes, change the spec.

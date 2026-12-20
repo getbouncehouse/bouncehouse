@@ -12,7 +12,7 @@ export default defineConfig({
   build: {
     target: ['es2022', 'safari17'],
     rollupOptions: {
-      input: { toolbar: page('index.html'), padtest: page('padtest.html') },
+      input: { toolbar: page('index.html'), padtest: page('padtest.html'), storagetest: page('storagetest.html') },
     },
   },
   test: { environment: 'node' },

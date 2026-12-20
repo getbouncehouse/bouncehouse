@@ -13,6 +13,8 @@ pnpm dev
 
 Each pane opens on a controller check that shows the pads routed to it. Type an address into either pane's bar to load a game, and pick **L**, **Both**, **R** or **Off** for each controller in the toolbar.
 
+A page can be added as an app with ☆ beside its address, which gives it `window.bounce`: storage for each player and for the household, kept on this computer. [sdk/README.md](sdk/README.md) describes it to a page's author.
+
 Builds for Windows x64 and macOS (Apple silicon and Intel, macOS 14 or later) come from [CI](.github/workflows/ci.yml). How the code is organized and the rules for changing it are in [AGENTS.md](AGENTS.md).
 
 ## License

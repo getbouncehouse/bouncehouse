@@ -10,6 +10,8 @@
   // The message a frame passes its snapshot to its child frames with.
   const KEY = '__bouncehousePads';
   const HELLO = '__bouncehousePadsHello';
+  // Where another document-start script asks to hear of each window adopted.
+  const ADOPT = '__bouncehouseAdopt';
 
   /**
    * Installs the shim in `w`, a window of the realm this script runs in or a
@@ -82,6 +84,12 @@
     // the latest snapshot at once. A cross-origin window throws, and runs the
     // shim itself.
     const adopted = new WeakMap();
+    const adopters = [];
+    const tell = (adopter, child) => {
+      try {
+        adopter(child);
+      } catch {}
+    };
     const adopt = (child) => {
       try {
         if (!child || child === w || typeof child.Navigator !== 'function') return;
@@ -91,6 +99,7 @@
         // this apply belongs to.
         adopted.set(child, { realm: child.Navigator, apply: applyChild });
         applyChild(lastSnapshot);
+        for (const adopter of adopters) tell(adopter, child);
       } catch {}
     };
     const adoptFrames = () => {
@@ -104,6 +113,22 @@
         return false; // Now cross-origin.
       }
     };
+
+    // The storage shim installs itself in each adopted window through this:
+    // those already adopted now, the rest as they are.
+    Object.defineProperty(w, ADOPT, {
+      value: (adopter) => {
+        if (typeof adopter !== 'function') return;
+        adopters.push(adopter);
+        for (let i = 0; i < w.frames.length; i++) {
+          try {
+            const child = w.frames[i];
+            const entry = adopted.get(child);
+            if (entry && sameRealm(child, entry.realm)) tell(adopter, child);
+          } catch {}
+        }
+      },
+    });
 
     const forward = (snapshot) => {
       for (let i = 0; i < w.frames.length; i++) {
