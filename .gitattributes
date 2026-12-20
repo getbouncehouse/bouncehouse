@@ -1,0 +1,9 @@
+* text=auto
+*.png binary
+*.icns binary
+*.ico binary
+
+# Markdown merges sentence by sentence once `pnpm setup:git` defines this
+# driver (scripts/md-merge.mjs); until then Git merges these files by line.
+*.md merge=md-sentences
+*.mdx merge=md-sentences

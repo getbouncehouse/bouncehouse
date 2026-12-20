@@ -1,0 +1,59 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f4f2ee;
+  --fg: #1d1b19;
+  --muted: #6b665f;
+  --field: #ffffff;
+  --line: #d8d3cb;
+  --accent: #e2552d;
+  --accent-fg: #ffffff;
+  --danger: #c0262d;
+  font: 13px/1.2 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1b1a;
+    --fg: #f1eee9;
+    --muted: #a39d94;
+    --field: #2a2826;
+    --line: #3b3835;
+    --accent: #f06a42;
+  }
+}
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
+.toolbar {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+.address { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.address input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+}
+.address input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.address-error input { border-color: var(--danger); outline-color: var(--danger); }
+button { font: inherit; color: inherit; cursor: pointer; }
+.icon { width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; font-size: 17px; }
+.icon:hover { background: var(--line); }
+.pads { display: flex; gap: 8px; max-width: 60vw; overflow-x: auto; scrollbar-width: none; }
+.hint { color: var(--muted); white-space: nowrap; }
+.pad { display: flex; align-items: center; gap: 6px; padding: 3px 3px 3px 10px; border: 1px solid var(--line); border-radius: 10px; white-space: nowrap; }
+.pad-name { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
+.segments { display: flex; border-radius: 7px; overflow: hidden; border: 1px solid var(--line); }
+.segments button { border: 0; padding: 4px 8px; background: transparent; }
+.segments button + button { border-left: 1px solid var(--line); }
+.segments button.on { background: var(--accent); color: var(--accent-fg); }
