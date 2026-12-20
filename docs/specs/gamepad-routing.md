@@ -40,6 +40,7 @@ Every pane runs `app/src-tauri/shim/gamepad.js` at document start in every frame
 - **`navigator.getGamepads()` returns exactly the pane's routed pads**, each at its index and `null` in any gap, with `mapping` `"standard"`. The browser's own gamepads never appear.
 - **Must fire `gamepadconnected` and `gamepaddisconnected` on `window`** when a pad joins or leaves the snapshot, or a different pad takes an index; **must stop the browser's own (trusted) connection events** before any page listener.
 - **A pad's object stays identical across reads until it changes**, then a new frozen snapshot replaces it with a fresh `timestamp`.
+- **Must install itself in every reachable same-origin child window lacking it** (a fresh `about:blank` frame): on DOM insertion, `contentWindow`/`contentDocument`, frame load, and `open`. An adopted frame gets snapshots directly from its parent.
 - **The app pushes into the top frame only**, through `window.__bouncehousePads(snapshot)`. Each frame passes the snapshot to its child frames by `postMessage`; a child frame accepts it from its parent alone, and asks its parent for the latest when it loads.
 
 The snapshot is `PaneSnapshot` in `crates/bounce-input/src/lib.rs`, serialized as JSON. Reserved: the shim's global name and the message keys it posts (`__bouncehousePads`, `__bouncehousePadsHello`) are the wire between the app and every frame of every page, and change only together with the shim (**routing-next**).
@@ -51,4 +52,4 @@ The snapshot is `PaneSnapshot` in `crates/bounce-input/src/lib.rs`, serialized a
 1. **Press to claim.** Let a player press a button on an unrouted pad to claim the pane they are looking at, especially after reconnecting identical pads.
 2. **Child frames only where the parent allows gamepads.** The snapshot currently goes to every child frame, ads included; follow the frame's `gamepad` permissions policy.
 3. **Rumble.** `vibrationActuator` is `null`; route `playEffect` back to the pad through gilrs force feedback.
-4. **Fresh same-origin frames.** A page can read the browser's own `getGamepads` from an `about:blank` frame the shim does not run in; close that hole.
+4. **Frames the engine skips.** If an engine gives a frame's new document (`srcdoc`, perhaps) no document-start script, that document's scripts run before the parent adopts it at load.
