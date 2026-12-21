@@ -95,3 +95,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .segments button { border: 0; padding: 4px 8px; background: transparent; }
 .segments button + button { border-left: 1px solid var(--line); }
 .segments button.on { background: var(--accent); color: var(--accent-fg); }
+.notice { flex: none; height: 28px; padding: 0 10px; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn); color: var(--warn-fg); font-weight: 600; white-space: nowrap; }
+.notice:hover { filter: brightness(1.08); }
+/* A temporary player: the ring is dashed. */
+.profile.temporary .avatar { border-style: dashed; }
+.toolbar.report { grid-template-columns: minmax(0, 1fr) auto; align-items: start; padding: 10px; user-select: text; }
+.toolbar.report > button { height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
+.problems { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 20px); overflow-y: auto; }
+.problem p { margin: 0 0 6px; line-height: 1.35; }
+.problem a { color: var(--accent); }
+.details { display: flex; align-items: flex-start; gap: 8px; }
+.details textarea { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--fg); font: 12px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace; resize: none; }
+.details button { flex: none; height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); white-space: nowrap; }

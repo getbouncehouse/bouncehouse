@@ -56,6 +56,8 @@ pub struct Rect {
 
 /// Height of the toolbar strip across the top of the window, in logical pixels.
 pub const TOOLBAR_HEIGHT: f64 = 56.0;
+/// Height of the toolbar while it shows what isn't working, in logical pixels.
+pub const REPORT_HEIGHT: f64 = 300.0;
 
 /// Where the toolbar and the panes sit in a window of the given logical size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,9 +71,15 @@ impl Layout {
     /// The toolbar spans the top; the panes split the rest into two equal
     /// halves, the left one taking the odd pixel. Never negative.
     pub fn for_window(width: f64, height: f64) -> Layout {
+        Layout::with_toolbar(width, height, TOOLBAR_HEIGHT)
+    }
+
+    /// The same, with a toolbar of another height: `REPORT_HEIGHT` while it
+    /// shows what isn't working.
+    pub fn with_toolbar(width: f64, height: f64, toolbar: f64) -> Layout {
         let width = width.max(0.0);
         let height = height.max(0.0);
-        let toolbar_h = TOOLBAR_HEIGHT.min(height);
+        let toolbar_h = toolbar.max(0.0).min(height);
         let pane_h = height - toolbar_h;
         let left_w = (width / 2.0).ceil();
         let right_w = width - left_w;
@@ -158,6 +166,14 @@ mod tests {
         assert_eq!(l.toolbar, Rect { x: 0.0, y: 0.0, width: 1281.0, height: TOOLBAR_HEIGHT });
         assert_eq!(l.left, Rect { x: 0.0, y: TOOLBAR_HEIGHT, width: 641.0, height: 800.0 - TOOLBAR_HEIGHT });
         assert_eq!(l.right, Rect { x: 641.0, y: TOOLBAR_HEIGHT, width: 640.0, height: 800.0 - TOOLBAR_HEIGHT });
+    }
+
+    #[test]
+    fn a_taller_toolbar_moves_the_panes_down() {
+        let l = Layout::with_toolbar(1280.0, 800.0, REPORT_HEIGHT);
+        assert_eq!(l.toolbar.height, REPORT_HEIGHT);
+        assert_eq!((l.left.y, l.left.height, l.right.width), (REPORT_HEIGHT, 800.0 - REPORT_HEIGHT, 640.0));
+        assert_eq!(Layout::with_toolbar(1280.0, 200.0, REPORT_HEIGHT).left.height, 0.0);
     }
 
     #[test]

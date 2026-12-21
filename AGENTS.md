@@ -26,7 +26,7 @@ pnpm build       # build an installer for this machine
 - **`crates/bounce-input/`** — The gamepad router: pad state, routes, per-pane indices and snapshots. Independent of Tauri and of the device reader.
 - **`crates/bounce-store/`** — The local store behind `window.bounce`: household, profiles, each pane's profile, apps and their entries in SQLite, with the limits and URL scopes. No Tauri.
 - **`app/`** — The trusted toolbar (`app/src/`), the controller-check page panes open on (`app/padtest.html`) and the storage check (`app/storagetest.html`).
-  - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, and the scripts panes run: `shim/gamepad.js` and `shim/bounce.js`.
+  - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, the problem report and its native message box, and the scripts panes run: `shim/gamepad.js` and `shim/bounce.js`.
 - **`sdk/`** — What a page's author takes: `bounce.js`, which defines `bounce` outside Bounce House, its types, and the API in half a page.
 - **`scripts/`** — The spec and markdown lints and the markdown merge driver.
 
@@ -39,6 +39,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 - **`docs/specs/panes.md`** — The window, the toolbar and two panes, the profile each pane is on, the address bar, and the trust boundary between the toolbar and the panes.
 - **`docs/specs/gamepad-routing.md`** — Routes, per-pane indices, the device reader, and the Gamepad API a page in a pane sees. Read before touching the shim.
 - **`docs/specs/app-storage.md`** — `window.bounce`: which pages are apps, entries and their limits, the local store, and the bridge from a page to the app. Read before touching `shim/bounce.js` or a capability.
+- **`docs/specs/startup.md`** — What runs when a part fails to start or stops, what a parent sees, the log, and forcing a failure.
 - **`docs/specs/build.md`** — Targets and minimum OS versions, what CI runs and produces, and the identifiers a release must keep.
 
 When code covered by a spec changes, change the spec.

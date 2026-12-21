@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
+import type { PadSummary, PaneState, Problem, ToolbarState } from '../src/api';
+import { copyText, noticeTitle, padsHint } from '../src/report';
+
+const pane: PaneState = { url: '', profile: 'a', app: null, offered: false, origin: null, temporary: false };
+const problem = (code: string, title: string): Problem => ({ code, pane: null, title, body: '', details: `Code: ${code}`, search: '' });
+const state = (pads: PadSummary[], problems: Problem[]): ToolbarState => ({ pads, profiles: [], left: pane, right: pane, saving: true, problems });
+const pad: PadSummary = { id: 0, name: 'Pad', route: 'left' };
+
+describe('the toolbar’s middle', () => {
+  it('asks for a controller while none is connected and the reader runs', () => {
+    expect(padsHint(state([], []))).toBe('Connect a controller');
+    expect(padsHint(state([pad], []))).toBeNull();
+  });
+  it('says controllers are off once the reader has failed', () => {
+    expect(padsHint(state([], [problem('BH-PADS', 'Controllers are off.')]))).toBe('Controllers are off');
+  });
+  it('names every problem to a grown-up, never alarmingly', () => {
+    const title = noticeTitle([problem('BH-STORE-OPEN', 'Saving is off.'), problem('BH-PADS', 'Controllers are off.')]);
+    expect(title).toBe('Saving is off. Controllers are off. Show this to a grown-up.');
+  });
+});
+
+describe('copying the details', () => {
+  it('uses the app’s clipboard write where it works', async () => {
+    let writes = 0;
+    expect(await copyText(async () => void writes++, null)).toBe(true);
+    expect(writes).toBe(1);
+  });
+  it('selects the text and copies the selection where the app’s write fails', async () => {
+    const { window } = new JSDOM('<textarea>Code: BH-PADS</textarea>');
+    const area = window.document.querySelector('textarea')!;
+    let copied = '';
+    window.document.execCommand = (command: string) => {
+      copied = command === 'copy' ? area.value.slice(area.selectionStart, area.selectionEnd) : '';
+      return command === 'copy';
+    };
+    const refused = () => Promise.reject(new Error('the clipboard is busy'));
+    expect(await copyText(refused, area)).toBe(true);
+    expect(copied).toBe('Code: BH-PADS');
+    window.document.execCommand = () => {
+      throw new Error('no copy here');
+    };
+    expect(await copyText(refused, area)).toBe(false);
+    expect(await copyText(refused, null)).toBe(false);
+  });
+});

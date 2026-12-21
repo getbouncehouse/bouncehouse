@@ -15,6 +15,9 @@
     "allow-remove-app",
     "allow-set-profile",
     "allow-switch-profile",
-    "allow-add-profile"
+    "allow-add-profile",
+    "allow-show-report",
+    "allow-open-issue-search",
+    "allow-copy-details"
   ]
 }

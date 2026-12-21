@@ -32,6 +32,8 @@ Measured with both panes on one profile and the storage check in each: a documen
 
 ## Local store
 
+When the store won't open, a store in memory was chosen over refusing every call: it opens both panes on the pilot profile, whose browsing data is a constant and so needs no store to find, and every path that reads the directory works unchanged. It has no apps, so no page is told its saves are durable when they are not: a game built on `sdk/bounce.js` falls back to `localStorage` as it would outside Bounce House, and those saves stay in the pilot profile's browsing data. A profile added to it would get browsing data on disk that no store remembers, so that is refused too.
+
 The built-in avatars are single code points from Unicode 9 or older, with no variation selector or joiner, because those are what the emoji fonts of both Windows 10 and macOS 14 hold; a newer emoji draws as an empty box on Windows 10. Read from the Unicode version of each, not drawn on either system: the check ran on Windows 11 only.
 
 The pilot profile's browsing-data identifier is the one the left pane had when each pane had a fixed profile, so the left pane's profile in such a store is the pilot profile without a rename, and a new install's first profile is the same one a migrated install has. The measurements of a migrated store are in `docs/specs/panes.rationale.md`.
