@@ -1,6 +1,7 @@
 {
-  "AGENTS.md": 1400,
+  "AGENTS.md": 1500,
+  "docs/specs/app-storage.md": 1750,
   "docs/specs/build.md": 300,
-  "docs/specs/gamepad-routing.md": 700,
-  "docs/specs/panes.md": 550
+  "docs/specs/gamepad-routing.md": 750,
+  "docs/specs/panes.md": 600
 }

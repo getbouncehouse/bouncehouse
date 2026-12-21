@@ -1,0 +1,18 @@
+:root { color-scheme: light dark; font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; --line: #8884; --accent: #e2552d; --ok: #2c9a4b; --bad: #c0262d; }
+body { margin: 0; padding: 24px; }
+h1 { font-size: 20px; margin: 0 0 16px; }
+h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
+a { color: var(--accent); }
+.card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+.player { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.avatar { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; font-size: 24px; }
+.checks { margin: 0; padding: 0; list-style: none; }
+.checks li::before { content: '…'; display: inline-block; width: 1.5em; }
+.checks li[data-status='pass']::before { content: '✓'; color: var(--ok); }
+.checks li[data-status='fail']::before { content: '✗'; color: var(--bad); }
+.checks li[data-status='fail'] { color: var(--bad); }
+.row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+input, select, button { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+input { flex: 1; min-width: 8ch; }
+.log { opacity: 0.75; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; min-height: 1.4em; }
+.empty { opacity: 0.7; }

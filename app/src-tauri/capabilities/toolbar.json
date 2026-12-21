@@ -9,6 +9,10 @@
     "allow-get-state",
     "allow-set-route",
     "allow-navigate",
-    "allow-pane-history"
+    "allow-pane-history",
+    "allow-page-title",
+    "allow-add-app",
+    "allow-remove-app",
+    "allow-set-profile"
   ]
 }

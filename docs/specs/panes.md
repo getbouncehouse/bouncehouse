@@ -1,6 +1,6 @@
 # Panes
 
-> Owns the window: the toolbar, the two panes, their browsing profiles, the address bar, and the boundary between trusted and untrusted webviews. Which pad a pane sees is `docs/specs/gamepad-routing.md`.
+> Owns the window: the toolbar, the two panes, their browsing profiles, the address bar, and the boundary between trusted and untrusted webviews. Which pad a pane sees is `docs/specs/gamepad-routing.md`; what a page in a pane may store is `docs/specs/app-storage.md`.
 
 ## Window
 
@@ -23,6 +23,8 @@ A **profile** is the persistent browsing data (cookies, storage, cache) a pane's
 | macOS 14+ | `WKWebsiteDataStore(forIdentifier:)` |
 | Windows | A WebView2 profile named after the identifier, in the app's data directory; runtime 101+ |
 
+A profile's color, avatar and other records are `docs/specs/app-storage.md` -> "Local store".
+
 Source of truth: `Pane::profile_id` in `crates/bounce-core/src/lib.rs`.
 
 ## Address bar
@@ -42,9 +44,9 @@ Source of truth: `address_to_url` in `crates/bounce-core/src/lib.rs`; `navigate`
 
 ## Trust boundary
 
-The toolbar is the only trusted webview. Panes load arbitrary sites and get nothing from the app but the gamepad snapshots `docs/specs/gamepad-routing.md` defines.
+The toolbar is the only trusted webview. Panes load arbitrary sites and get two things from the app and nothing else: the gamepad snapshots `docs/specs/gamepad-routing.md` defines, and the storage call `docs/specs/app-storage.md` -> "Bridge" defines.
 
-- **Must grant app commands and events by webview label alone**: `app/src-tauri/capabilities/toolbar.json` lists the `toolbar` webview and no window, because a window grant reaches every pane in that window.
+- **Must grant app commands and events by webview label alone**: `app/src-tauri/capabilities/toolbar.json` lists the `toolbar` webview and no window, because a window grant reaches every pane in that window. `app/src-tauri/capabilities/panes.json` is the panes' only grant.
 - **Must declare every app command in `app/src-tauri/build.rs`**, so each needs a permission and no webview a capability omits can call it.
 - **Must send toolbar state to the `toolbar` webview only**, never as a broadcast a pane could hear.
 - **Must never load the gamepad shim into the toolbar.**

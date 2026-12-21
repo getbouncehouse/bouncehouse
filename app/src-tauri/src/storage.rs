@@ -1,0 +1,528 @@
+//! The bridge between a page's `window.bounce` and the local store: the
+//! document-start script each pane runs, the one call a pane may make, and the
+//! changes pushed back to the panes that can see an entry.
+//! Contract: docs/specs/app-storage.md.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, RwLock, mpsc};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use bounce_core::Pane;
+use bounce_store::{App, Error, NewProfile, Owner, Profile, Role, Slot, Store, UrlScope, Value};
+use serde::Deserialize;
+use serde_json::json;
+use tauri::ipc::{Invoke, InvokeBody};
+use tauri::{AppHandle, Manager, Runtime, Webview};
+
+use crate::native::{DocumentScript, SCRIPT_MARKER};
+use crate::{Shared, pane_index};
+
+/// The function `shim/bounce.js` is; called with a pane's apps, it defines `bounce`.
+const BOUNCE_SHIM: &str = include_str!("../shim/bounce.js");
+/// The only command a pane may call.
+pub const CALL: &str = "bounce_call";
+/// The global the shim takes answers and changes through.
+const STORE_GLOBAL: &str = "__bouncehouseStore";
+
+/// What each pane's profile starts as. Both emoji are in Unicode 9 or older,
+/// which Windows 10 and macOS 14 draw.
+fn new_profile(pane: Pane) -> NewProfile<'static> {
+    match pane {
+        Pane::Left => NewProfile { nickname: "Player 1", color: "#e2552d", avatar: "🦊", role: Role::Parent },
+        Pane::Right => NewProfile { nickname: "Player 2", color: "#2d7be2", avatar: "🐸", role: Role::Parent },
+    }
+}
+
+fn browsing_id(pane: Pane) -> String {
+    pane.profile_id().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What stamping a call needs, kept out of the database so the main thread
+/// never waits on it.
+struct Directory {
+    household: String,
+    apps: Vec<App>,
+    profiles: [Profile; 2],
+    /// (pane, app ID) -> what a document of that app in that pane must send.
+    /// Made fresh each run, and never the app's ID.
+    tokens: HashMap<(usize, String), String>,
+}
+
+impl Directory {
+    fn load(store: &mut Store, tokens: HashMap<(usize, String), String>) -> Result<Directory, Error> {
+        let profile = |store: &mut Store, pane| store.ensure_profile(&browsing_id(pane), &new_profile(pane));
+        let profiles = [profile(store, Pane::Left)?, profile(store, Pane::Right)?];
+        let apps = store.apps()?;
+        let mut directory = Directory { household: store.household_id().to_string(), apps, profiles, tokens };
+        directory.tokens.retain(|(_, app), _| directory.apps.iter().any(|a| &a.id == app));
+        for app in &directory.apps {
+            for pane in 0..2 {
+                directory.tokens.entry((pane, app.id.clone())).or_insert_with(|| uuid_like());
+            }
+        }
+        Ok(directory)
+    }
+
+    fn token(&self, pane: Pane, app: &str) -> Option<&str> {
+        self.tokens.get(&(pane_index(pane), app.to_string())).map(String::as_str)
+    }
+
+    fn resolve(&self, url: &str) -> Option<&App> {
+        bounce_store::resolve(&self.apps, url)
+    }
+}
+
+fn uuid_like() -> String {
+    bounce_store::new_id().replace('-', "")
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+pub struct Storage {
+    store: Mutex<Store>,
+    directory: RwLock<Directory>,
+    scripts: [Arc<DocumentScript>; 2],
+    /// Store work runs on one thread, in the order the calls arrived.
+    jobs: Mutex<mpsc::Sender<Job>>,
+    /// The scope of the page that last offered itself as an app in each pane,
+    /// this run. Nothing but a person's answer turns one into an app.
+    offers: Mutex<[Option<UrlScope>; 2]>,
+}
+
+impl Storage {
+    pub fn open(path: &Path) -> Result<Storage, Error> {
+        let device = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "This computer".into());
+        let mut store = Store::open(path, &device)?;
+        let directory = Directory::load(&mut store, HashMap::new())?;
+        let (jobs, work) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("store".into())
+            .spawn(move || {
+                for job in work {
+                    job();
+                }
+            })
+            .expect("spawn the store thread");
+        Ok(Storage {
+            store: Mutex::new(store),
+            directory: RwLock::new(directory),
+            scripts: Default::default(),
+            jobs: Mutex::new(jobs),
+            offers: Default::default(),
+        })
+    }
+
+    /// Reads the apps and profiles again after one changed.
+    fn reload(&self) -> Result<(), Error> {
+        let mut store = self.store.lock().unwrap();
+        let mut directory = self.directory.write().unwrap();
+        let tokens = std::mem::take(&mut directory.tokens);
+        *directory = Directory::load(&mut store, tokens)?;
+        Ok(())
+    }
+
+    /// The script that defines `bounce` in a pane's documents: the shim,
+    /// called with every app as this pane's profile sees it.
+    fn document_script(&self, pane: Pane, invoke_key: &str) -> String {
+        let directory = self.directory.read().unwrap();
+        let profile = &directory.profiles[pane_index(pane)];
+        let apps: Vec<_> = directory
+            .apps
+            .iter()
+            .map(|app| {
+                json!({
+                    "origin": app.scope.origin,
+                    "path": app.scope.path,
+                    "token": directory.token(pane, &app.id),
+                    "player": {
+                        "id": bounce_store::player_id(&directory.household, &profile.id, &app.id),
+                        "color": profile.color,
+                        "avatar": profile.avatar,
+                    },
+                })
+            })
+            .collect();
+        format!("{SCRIPT_MARKER}{BOUNCE_SHIM}({});", json!({ "key": invoke_key, "apps": apps }))
+    }
+
+    /// Installs each pane's current script, for the documents it creates from now on.
+    pub fn install_scripts<R: Runtime>(&self, app: &AppHandle<R>) {
+        for pane in Pane::ALL {
+            let Some(webview) = app.get_webview(pane.label()) else { continue };
+            let script = self.document_script(pane, app.invoke_key());
+            if let Err(e) = self.scripts[pane_index(pane)].set(&webview, script) {
+                eprintln!("storage: no bounce script in the {pane} pane: {e}");
+            }
+        }
+    }
+
+    /// What the toolbar shows of a pane: its profile, and the app its page is in.
+    pub fn pane_summary(&self, pane: Pane, url: &str) -> PaneSummary {
+        let directory = self.directory.read().unwrap();
+        let profile = &directory.profiles[pane_index(pane)];
+        let app = directory.resolve(url);
+        PaneSummary {
+            color: profile.color.clone(),
+            avatar: profile.avatar.clone(),
+            app: app.map(|app| app.title.clone()),
+            offered: app.is_none() && self.offered(pane, url),
+            origin: app.map(|app| app.scope.origin.clone()).or_else(|| UrlScope::of_page(url).map(|scope| scope.origin)),
+        }
+    }
+
+    /// Whether the page at `url` in a pane has offered itself as an app.
+    fn offered(&self, pane: Pane, url: &str) -> bool {
+        let scope = UrlScope::of_page(url);
+        scope.is_some() && self.offers.lock().unwrap()[pane_index(pane)] == scope
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct PaneSummary {
+    pub color: String,
+    pub avatar: String,
+    /// The title of the app this pane's page is in.
+    pub app: Option<String>,
+    /// Whether this pane's page, in no app, has offered itself as one.
+    pub offered: bool,
+    /// The origin of that app, or of this pane's page.
+    pub origin: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Op {
+    Get,
+    Set,
+    Delete,
+    Keys,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Area {
+    Storage,
+    Shared,
+}
+
+impl Area {
+    fn name(self) -> &'static str {
+        match self {
+            Area::Storage => "storage",
+            Area::Shared => "shared",
+        }
+    }
+}
+
+/// What a page sends. None of it says who is calling.
+#[derive(Deserialize)]
+struct Call {
+    token: String,
+    doc: String,
+    id: u64,
+    op: Op,
+    area: Area,
+    key: Option<String>,
+    json: Option<String>,
+    b64: Option<String>,
+    prefix: Option<String>,
+}
+
+/// An error as the page will see it: the name it is thrown under, and why.
+type Refusal = (&'static str, String);
+
+fn refusal(error: Error) -> Refusal {
+    let name = match error {
+        Error::BadKey | Error::BadValue => "TypeError",
+        Error::QuotaExceeded => "QuotaExceededError",
+        _ => "Error",
+    };
+    (name, error.to_string())
+}
+
+fn wire(value: &Value) -> serde_json::Value {
+    match value {
+        Value::Json(text) => json!({ "json": text }),
+        Value::Bytes(bytes) => json!({ "b64": BASE64.encode(bytes) }),
+    }
+}
+
+fn to_shim<R: Runtime>(webview: &Webview<R>, message: serde_json::Value) {
+    let _ = webview.eval(format!("window.{STORE_GLOBAL}&&window.{STORE_GLOBAL}({message})"));
+}
+
+fn answer<R: Runtime>(webview: &Webview<R>, call: &Call, result: Result<serde_json::Value, Refusal>) {
+    let mut reply = match result {
+        Ok(reply) => reply,
+        Err((name, message)) => json!({ "e": { "name": name, "message": message } }),
+    };
+    reply["doc"] = json!(call.doc);
+    reply["id"] = json!(call.id);
+    to_shim(webview, json!({ "r": reply }));
+}
+
+/// The one call a pane may make. The app and the profile come from the pane
+/// and its top-level URL as this message arrives, on the main thread; the
+/// store work then runs in order on the store thread.
+pub fn call<R: Runtime>(invoke: Invoke<R>) {
+    let webview = invoke.message.webview();
+    let Some(pane) = Pane::from_label(webview.label()) else { return };
+    let InvokeBody::Json(payload) = invoke.message.payload() else { return };
+    let shared = webview.state::<Arc<Shared>>().inner().clone();
+    let storage = &shared.storage;
+    if payload.get("op").and_then(|op| op.as_str()) == Some("offer") {
+        // Which page offered is read here, never sent.
+        if let Some(scope) = webview.url().ok().and_then(|url| UrlScope::of_page(url.as_str())) {
+            storage.offers.lock().unwrap()[pane_index(pane)] = Some(scope);
+            crate::notify_toolbar(webview.app_handle(), &shared);
+        }
+        return;
+    }
+    let Ok(call) = serde_json::from_value::<Call>(payload.clone()) else { return };
+
+    let stamped = webview.url().ok().and_then(|url| {
+        let directory = storage.directory.read().unwrap();
+        let app = directory.resolve(url.as_str())?;
+        // A document must be of the app its pane's URL says: one that was
+        // unloaded, or that moved its URL into another app's scope, is not.
+        (directory.token(pane, &app.id) == Some(call.token.as_str()))
+            .then(|| (app.id.clone(), directory.profiles[pane_index(pane)].id.clone()))
+    });
+    let Some((app, profile)) = stamped else {
+        answer(&webview, &call, Err(("Error", "this document is not inside an app".into())));
+        return;
+    };
+
+    let job_shared = shared.clone();
+    let job: Job = Box::new(move || {
+        let storage = &job_shared.storage;
+        let owner = match call.area {
+            Area::Storage => Owner::Profile(&profile),
+            Area::Shared => Owner::Household,
+        };
+        let slot = Slot { app: &app, owner };
+        // What other documents hear, if this call changed an entry.
+        let mut changed: Option<serde_json::Value> = None;
+        let result = (|| -> Result<serde_json::Value, Refusal> {
+            let mut store = storage.store.lock().unwrap();
+            let key = || call.key.as_deref().ok_or(("TypeError", "a key is a string".to_string()));
+            match call.op {
+                Op::Get => {
+                    let value = store.get(slot, key()?).map_err(refusal)?;
+                    Ok(json!({ "v": value.as_ref().map(wire) }))
+                }
+                Op::Set => {
+                    let value = match (&call.json, &call.b64) {
+                        (Some(text), None) => Value::Json(text.clone()),
+                        (None, Some(b64)) => Value::Bytes(BASE64.decode(b64).map_err(|_| refusal(Error::BadValue))?),
+                        _ => return Err(refusal(Error::BadValue)),
+                    };
+                    store.set(slot, key()?, &value).map_err(refusal)?;
+                    changed = Some(wire(&value));
+                    Ok(json!({}))
+                }
+                Op::Delete => {
+                    if store.delete(slot, key()?).map_err(refusal)? {
+                        changed = Some(serde_json::Value::Null);
+                    }
+                    Ok(json!({}))
+                }
+                Op::Keys => Ok(json!({ "keys": store.keys(slot, call.prefix.as_deref()).map_err(refusal)? })),
+            }
+        })();
+        answer(&webview, &call, result);
+        if let Some(value) = changed {
+            let key = call.key.as_deref().unwrap_or_default();
+            push_change(&webview.app_handle().clone(), storage, &app, call.area, &profile, key, &call.doc, value);
+        }
+    });
+    let _ = storage.jobs.lock().unwrap().send(job);
+}
+
+/// Tells every pane whose document can see an entry that it changed. The
+/// document that wrote it drops the message itself.
+#[allow(clippy::too_many_arguments)]
+fn push_change<R: Runtime>(
+    handle: &AppHandle<R>,
+    storage: &Storage,
+    app: &str,
+    area: Area,
+    writer: &str,
+    key: &str,
+    from: &str,
+    value: serde_json::Value,
+) {
+    for pane in Pane::ALL {
+        let Some(webview) = handle.get_webview(pane.label()) else { continue };
+        // Asked before the directory is locked: the answer comes from the main thread.
+        let Ok(url) = webview.url() else { continue };
+        let token = {
+            let directory = storage.directory.read().unwrap();
+            let sees = directory.resolve(url.as_str()).is_some_and(|a| a.id == app)
+                && (area == Area::Shared || directory.profiles[pane_index(pane)].id == writer);
+            if !sees {
+                continue;
+            }
+            directory.token(pane, app).map(str::to_string)
+        };
+        to_shim(&webview, json!({ "c": { "token": token, "area": area.name(), "key": key, "from": from, "v": value } }));
+    }
+}
+
+fn pane_url<R: Runtime>(handle: &AppHandle<R>, pane: Pane) -> Option<String> {
+    Some(handle.get_webview(pane.label())?.url().ok()?.to_string())
+}
+
+/// After the apps or a profile changed: every pane gets its new script, then
+/// each pane `stale` picks reloads, so its document is one the script made.
+fn apply<R: Runtime>(handle: &AppHandle<R>, storage: &Storage, stale: impl Fn(Pane, &str) -> bool) -> Result<(), String> {
+    let reload: Vec<Pane> = Pane::ALL.into_iter().filter(|pane| pane_url(handle, *pane).is_some_and(|url| stale(*pane, &url))).collect();
+    storage.reload().map_err(|e| e.to_string())?;
+    storage.install_scripts(handle);
+    for pane in reload {
+        if let Some(webview) = handle.get_webview(pane.label()) {
+            let _ = webview.eval("location.reload()");
+        }
+    }
+    Ok(())
+}
+
+/// What to call the page a pane shows: its title, or failing that its address.
+pub fn page_title<R: Runtime>(handle: &AppHandle<R>, pane: Pane) -> Result<String, String> {
+    let webview = handle.get_webview(pane.label()).ok_or("pane is not open")?;
+    let url = webview.url().map_err(|e| e.to_string())?;
+    let address = || UrlScope::of_page(url.as_str()).map_or_else(|| url.to_string(), |scope| format!("{}{}", scope.origin, scope.path));
+    Ok(crate::native::document_title(&webview).unwrap_or_else(address).chars().take(200).collect())
+}
+
+/// Adds the page a pane shows as an app, once that page has offered itself:
+/// its origin and directory as the scope, its title as the title.
+pub fn add_app<R: Runtime>(handle: &AppHandle<R>, storage: &Storage, pane: Pane) -> Result<(), String> {
+    let webview = handle.get_webview(pane.label()).ok_or("pane is not open")?;
+    let url = webview.url().map_err(|e| e.to_string())?;
+    let scope = UrlScope::of_page(url.as_str()).ok_or("this page cannot be an app")?;
+    if !storage.offered(pane, url.as_str()) {
+        return Err("this page has not asked to save here".into());
+    }
+    let title = page_title(handle, pane)?;
+    let added = storage.store.lock().unwrap().add_app(&title, scope).map_err(|e| e.to_string())?;
+    apply(handle, storage, |_, url| url::Url::parse(url).is_ok_and(|url| added.scope.contains(&url)))
+}
+
+/// Removes the app the page a pane shows is in, and every entry it had.
+pub fn remove_app<R: Runtime>(handle: &AppHandle<R>, storage: &Storage, pane: Pane) -> Result<(), String> {
+    let url = pane_url(handle, pane).ok_or("pane is not open")?;
+    let (removed, apps) = {
+        let directory = storage.directory.read().unwrap();
+        (directory.resolve(&url).ok_or("this page is not in an app")?.id.clone(), directory.apps.clone())
+    };
+    storage.store.lock().unwrap().remove_app(&removed).map_err(|e| e.to_string())?;
+    apply(handle, storage, |_, url| bounce_store::resolve(&apps, url).is_some_and(|app| app.id == removed))
+}
+
+/// Changes the color, the avatar, or both, of a pane's profile.
+pub fn set_profile<R: Runtime>(
+    handle: &AppHandle<R>,
+    storage: &Storage,
+    pane: Pane,
+    color: Option<&str>,
+    avatar: Option<&str>,
+) -> Result<(), String> {
+    let (profile, apps) = {
+        let directory = storage.directory.read().unwrap();
+        (directory.profiles[pane_index(pane)].id.clone(), directory.apps.clone())
+    };
+    storage.store.lock().unwrap().set_profile_look(&profile, color, avatar).map_err(|e| e.to_string())?;
+    apply(handle, storage, |p, url| p == pane && bounce_store::resolve(&apps, url).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn directory() -> (Store, Directory) {
+        let mut store = Store::open_in_memory().unwrap();
+        store.add_app("Game", UrlScope::of_page("https://game.example/play/").unwrap()).unwrap();
+        let directory = Directory::load(&mut store, HashMap::new()).unwrap();
+        (store, directory)
+    }
+
+    #[test]
+    fn each_pane_has_a_profile_record_that_is_not_its_browsing_data() {
+        let (mut store, directory) = directory();
+        let [left, right] = &directory.profiles;
+        assert_ne!(left.id, right.id);
+        assert_eq!(left.browsing_id, "9b1d6a1e6c554a4e9b546c0b4e8f1a01");
+        assert_ne!(left.id.replace('-', ""), left.browsing_id);
+        for profile in [left, right] {
+            assert!(bounce_store::check_avatar(&profile.avatar).is_ok());
+        }
+        // The same records the next time the app starts.
+        assert_eq!(Directory::load(&mut store, HashMap::new()).unwrap().profiles, directory.profiles);
+    }
+
+    #[test]
+    fn a_token_is_per_pane_and_per_app_and_lasts_while_the_app_does() {
+        let (mut store, directory) = directory();
+        let app = directory.apps[0].id.clone();
+        let left = directory.token(Pane::Left, &app).unwrap().to_string();
+        assert_ne!(Some(left.as_str()), directory.token(Pane::Right, &app));
+        assert!(!left.contains(&app.replace('-', "")));
+        assert_eq!(directory.token(Pane::Left, "no such app"), None);
+
+        let other = store.add_app("Other", UrlScope::of_page("https://other.example/").unwrap()).unwrap();
+        let directory = Directory::load(&mut store, directory.tokens).unwrap();
+        assert_eq!(directory.token(Pane::Left, &app), Some(left.as_str()));
+        assert!(directory.token(Pane::Left, &other.id).is_some());
+
+        store.remove_app(&app).unwrap();
+        let directory = Directory::load(&mut store, directory.tokens).unwrap();
+        assert_eq!(directory.token(Pane::Left, &app), None);
+        assert_eq!(directory.resolve("https://game.example/play/x").map(|a| a.id.as_str()), None);
+        assert_eq!(directory.resolve("https://other.example/x").map(|a| a.id.as_str()), Some(other.id.as_str()));
+    }
+
+    #[test]
+    fn an_offer_is_for_one_pane_and_the_scope_it_came_from() {
+        let dir = std::env::temp_dir().join(format!("bounce-offer-test-{}", bounce_store::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Storage::open(&dir.join("store.sqlite3")).unwrap();
+        let page = "https://game.example/play/index.html";
+        assert!(!storage.offered(Pane::Left, page));
+        storage.offers.lock().unwrap()[0] = UrlScope::of_page(page);
+        assert!(storage.offered(Pane::Left, "https://game.example/play/level2.html?x"));
+        assert!(!storage.offered(Pane::Right, page));
+        assert!(!storage.offered(Pane::Left, "https://game.example/other/"));
+        assert!(!storage.offered(Pane::Left, "https://evil.example/play/index.html"));
+        assert!(!storage.offered(Pane::Left, "about:blank"));
+        let summary = storage.pane_summary(Pane::Left, page);
+        assert!(summary.offered && summary.app.is_none());
+        assert_eq!(summary.origin.as_deref(), Some("https://game.example"));
+        // Once it is an app there is nothing left to offer.
+        storage.store.lock().unwrap().add_app("Game", UrlScope::of_page(page).unwrap()).unwrap();
+        storage.reload().unwrap();
+        let summary = storage.pane_summary(Pane::Left, page);
+        assert!(!summary.offered && summary.app.as_deref() == Some("Game"));
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn errors_reach_the_page_under_the_names_the_api_promises() {
+        assert_eq!(refusal(Error::BadKey).0, "TypeError");
+        assert_eq!(refusal(Error::BadValue).0, "TypeError");
+        assert_eq!(refusal(Error::QuotaExceeded).0, "QuotaExceededError");
+        assert_eq!(refusal(Error::NoSuchApp).0, "Error");
+    }
+
+    #[test]
+    fn a_call_is_read_from_what_the_shim_sends() {
+        let call: Call = serde_json::from_str(r#"{"token":"t","doc":"d","id":3,"op":"set","area":"shared","key":"k","b64":"AQL/"}"#).unwrap();
+        assert!(call.op == Op::Set && call.area == Area::Shared && call.json.is_none());
+        assert_eq!(BASE64.decode(call.b64.unwrap()).unwrap(), [1, 2, 255]);
+        assert!(serde_json::from_str::<Call>(r#"{"token":"t","doc":"d","id":3,"op":"drop","area":"shared"}"#).is_err());
+        assert!(serde_json::from_str::<Call>(r#"{"token":"t","doc":"d","id":3,"op":"get","area":"toolbar"}"#).is_err());
+    }
+}

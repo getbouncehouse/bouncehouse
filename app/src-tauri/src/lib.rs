@@ -3,6 +3,8 @@
 //! gamepads routed between them.
 
 mod gamepad;
+mod native;
+mod storage;
 
 use std::sync::{Arc, Mutex};
 
@@ -24,6 +26,7 @@ const WINDOW: &str = "main";
 pub struct Shared {
     router: Mutex<Router>,
     urls: Mutex<[String; 2]>,
+    storage: storage::Storage,
 }
 
 fn pane_index(pane: Pane) -> usize {
@@ -36,6 +39,8 @@ fn pane_index(pane: Pane) -> usize {
 #[derive(Clone, Serialize)]
 struct PaneState {
     url: String,
+    #[serde(flatten)]
+    summary: storage::PaneSummary,
 }
 
 /// What the toolbar shows.
@@ -49,7 +54,11 @@ struct ToolbarState {
 fn toolbar_state(shared: &Shared) -> ToolbarState {
     let pads = shared.router.lock().unwrap().pads();
     let urls = shared.urls.lock().unwrap().clone();
-    let [left, right] = urls.map(|url| PaneState { url });
+    let state = |pane: Pane| {
+        let url = urls[pane_index(pane)].clone();
+        PaneState { summary: shared.storage.pane_summary(pane, &url), url }
+    };
+    let (left, right) = (state(Pane::Left), state(Pane::Right));
     ToolbarState { pads, left, right }
 }
 
@@ -116,6 +125,38 @@ fn pane_history<R: Runtime>(app: AppHandle<R>, pane: String, action: String) -> 
     webview.eval(script).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn add_app<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+    let result = storage::add_app(&app, &shared.storage, parse_pane(&pane)?);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn page_title<R: Runtime>(app: AppHandle<R>, pane: String) -> Result<String, String> {
+    storage::page_title(&app, parse_pane(&pane)?)
+}
+
+#[tauri::command]
+async fn remove_app<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+    let result = storage::remove_app(&app, &shared.storage, parse_pane(&pane)?);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_profile<R: Runtime>(
+    app: AppHandle<R>,
+    shared: State<'_, Arc<Shared>>,
+    pane: String,
+    color: Option<String>,
+    avatar: Option<String>,
+) -> Result<(), String> {
+    let result = storage::set_profile(&app, &shared.storage, parse_pane(&pane)?, color.as_deref(), avatar.as_deref());
+    notify_toolbar(&app, &shared);
+    result
+}
+
 fn apply_layout<R: Runtime>(window: &tauri::Window<R>) -> tauri::Result<()> {
     let scale = window.scale_factor()?;
     let size = window.inner_size()?.to_logical::<f64>(scale);
@@ -167,6 +208,9 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: Arc<Shared>) -> tauri::R
         window.add_child(builder, pos, size)?;
     }
 
+    // Not an initialization script: the apps change while the webview lives.
+    shared.storage.install_scripts(app.handle());
+
     let w = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = event {
@@ -177,14 +221,29 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: Arc<Shared>) -> tauri::R
 }
 
 pub fn run() {
-    let shared = Arc::new(Shared {
-        router: Mutex::new(Router::new()),
-        urls: Mutex::new([String::new(), String::new()]),
-    });
+    let commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
+        Box::new(tauri::generate_handler![get_state, set_route, navigate, pane_history, page_title, add_app, remove_app, set_profile]);
     tauri::Builder::default()
-        .manage(shared.clone())
-        .invoke_handler(tauri::generate_handler![get_state, set_route, navigate, pane_history])
+        // A pane's one call is taken here, not as a generated command: who is
+        // calling must be read as the message arrives, before any thread hop.
+        .invoke_handler(move |invoke| {
+            if invoke.message.command() == storage::CALL {
+                storage::call(invoke);
+                true
+            } else {
+                commands(invoke)
+            }
+        })
         .setup(move |app| {
+            // Beside the webview profiles, never inside one.
+            let dir = app.path().app_local_data_dir()?.join("store");
+            std::fs::create_dir_all(&dir)?;
+            let shared = Arc::new(Shared {
+                router: Mutex::new(Router::new()),
+                urls: Mutex::new([String::new(), String::new()]),
+                storage: storage::Storage::open(&dir.join("household.sqlite3"))?,
+            });
+            app.manage(shared.clone());
             open_window(app, shared.clone())?;
             gamepad::spawn(app.handle().clone(), shared.clone());
             Ok(())
