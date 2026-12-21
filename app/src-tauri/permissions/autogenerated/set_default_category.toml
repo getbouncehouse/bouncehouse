@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-default-category"
+description = "Enables the set_default_category command without any pre-configured scope."
+commands.allow = ["set_default_category"]
+
+[[permission]]
+identifier = "deny-set-default-category"
+description = "Denies the set_default_category command without any pre-configured scope."
+commands.deny = ["set_default_category"]

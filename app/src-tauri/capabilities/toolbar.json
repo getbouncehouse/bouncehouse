@@ -17,6 +17,10 @@
     "allow-allow-title",
     "allow-dismiss-title",
     "allow-set-title-limit",
+    "allow-set-title-category",
+    "allow-set-app-category",
+    "allow-set-default-category",
+    "allow-set-category-limit",
     "allow-disallow-title"
   ]
 }

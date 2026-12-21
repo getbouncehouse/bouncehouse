@@ -84,7 +84,7 @@ One SQLite database the app owns, `store/household.sqlite3` in its local data di
 | App | Its ID, title and URL scope. |
 | Entry | The current value or deletion, with its metadata. |
 | Prior version | The last five values an entry had on this device. |
-| Title, Play time | `docs/specs/titles.md` -> "Records". |
+| Title, play time, categories | `docs/specs/titles.md` -> "Records". |
 
 - **Must keep a profile's household-wide ID separate from its browsing-data identifier** (`docs/specs/panes.md` -> "Profiles"), which only this device's record holds.
 - **Never store an entry in a webview profile.**

@@ -10,6 +10,14 @@ export interface PadSummary {
   route: Route;
 }
 
+export type Category = 'candy' | 'veggies';
+
+/** Something's category: its own, when a parent picked one, or else what it inherits. */
+export interface CategoryChoice {
+  own: Category | null;
+  inherited: Category;
+}
+
 export interface PaneState {
   url: string;
   /** The pane's profile: a CSS hex color and a one-character avatar. */
@@ -21,16 +29,20 @@ export interface PaneState {
   offered: boolean;
   /** The origin of that app, or of this pane's page. */
   origin: string | null;
+  /** The category of the app this pane's page is in. */
+  category: CategoryChoice | null;
   /** The title this pane's page asked a parent to allow. */
   request: string | null;
-  /** The title this pane's page is playing, with its daily limit and what is left of it today. */
-  playing: { name: string; limitMs: number | null; remainingMs: number | null } | null;
+  /** The title this pane's page is playing: its category, its own daily limit and its category's, and what is left today of whichever is less. */
+  playing: { name: string; category: CategoryChoice; ownLimitMs: number | null; categoryLimitMs: number | null; remainingMs: number | null } | null;
 }
 
 export interface ToolbarState {
   pads: PadSummary[];
   left: PaneState;
   right: PaneState;
+  /** The category of an app without its own, and each category's daily limit. */
+  categories: { default: Category; limits: Record<Category, number | null> };
 }
 
 export const getState = () => invoke<ToolbarState>('get_state');
@@ -44,7 +56,12 @@ export const removeApp = (pane: PaneName) => invoke<void>('remove_app', { pane }
 export const setProfile = (pane: PaneName, look: { color?: string; avatar?: string }) => invoke<void>('set_profile', { pane, ...look });
 export const onState = (handler: (state: ToolbarState) => void): Promise<UnlistenFn> =>
   listen<ToolbarState>('state', (event) => handler(event.payload));
-export const allowTitle = (pane: PaneName, limitMinutes: number | null) => invoke<void>('allow_title', { pane, limitMinutes });
+export const allowTitle = (pane: PaneName, category: Category | null, limitMinutes: number | null) =>
+  invoke<void>('allow_title', { pane, category, limitMinutes });
+export const setTitleCategory = (pane: PaneName, category: Category | null) => invoke<void>('set_title_category', { pane, category });
+export const setAppCategory = (pane: PaneName, category: Category | null) => invoke<void>('set_app_category', { pane, category });
+export const setDefaultCategory = (category: Category) => invoke<void>('set_default_category', { category });
+export const setCategoryLimit = (category: Category, limitMinutes: number | null) => invoke<void>('set_category_limit', { category, limitMinutes });
 export const dismissTitle = (pane: PaneName) => invoke<void>('dismiss_title', { pane });
 export const setTitleLimit = (pane: PaneName, limitMinutes: number | null) => invoke<void>('set_title_limit', { pane, limitMinutes });
 export const disallowTitle = (pane: PaneName) => invoke<void>('disallow_title', { pane });

@@ -6,6 +6,10 @@ import {
   disallowTitle,
   dismissTitle,
   setTitleLimit,
+  setTitleCategory,
+  setAppCategory,
+  setDefaultCategory,
+  setCategoryLimit,
   getState,
   navigate,
   pageTitle,
@@ -14,6 +18,8 @@ import {
   removeApp,
   setProfile,
   setRoute,
+  type Category,
+  type CategoryChoice,
   type PadSummary,
   type PaneName,
   type PaneState,
@@ -73,7 +79,54 @@ interface Prompt {
 
 /** The daily limits a parent picks from, in minutes; `null` is no limit. */
 const LIMITS: (number | null)[] = [15, 30, 60, 120, null];
-const limitLabel = (minutes: number | null) => (minutes === null ? 'No limit' : minutes < 60 ? `${minutes} min` : `${minutes / 60} h`);
+const limitLabel = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${minutes / 60} h`);
+
+const CATEGORY: Record<Category, { emoji: string; name: string; label: string }> = {
+  candy: { emoji: '🍬', name: 'Candy', label: '🍬 Candy' },
+  veggies: { emoji: '🥦', name: 'Veggies', label: '🥦 Veggies' },
+};
+
+/** How a category choice reads: inheriting says so, so it never looks like a parent's pick. */
+const choiceText = (choice: CategoryChoice) =>
+  choice.own === null ? `${CATEGORY[choice.inherited].name}, by default` : `${CATEGORY[choice.own].name}, picked by a parent`;
+
+/** A category's emoji, dimmed when it is inherited rather than picked. */
+function CategoryMark({ choice }: { choice: CategoryChoice }) {
+  const category = choice.own ?? choice.inherited;
+  return (
+    <span className={choice.own === null ? 'category inherited' : 'category'} title={choiceText(choice)}>
+      {CATEGORY[category].emoji}
+    </span>
+  );
+}
+
+/** Picks a category, or "Default", which inherits and says what that is now. */
+function CategorySelect({ label, choice, onPick }: { label: string; choice: CategoryChoice; onPick: (category: Category | null) => void }) {
+  return (
+    <select aria-label={label} title={label} value={choice.own ?? ''} onChange={(event) => onPick((event.target.value || null) as Category | null)}>
+      <option value="">Default: {CATEGORY[choice.inherited].label}</option>
+      <option value="candy">{CATEGORY.candy.label}</option>
+      <option value="veggies">{CATEGORY.veggies.label}</option>
+    </select>
+  );
+}
+
+/** Picks a daily limit in minutes, or none. */
+function LimitSelect({ label, none, ms, onPick }: { label: string; none: string; ms: number | null; onPick: (minutes: number | null) => void }) {
+  const current = ms === null ? '' : String(Math.round(ms / 60_000));
+  const options = LIMITS.filter((m): m is number => m !== null);
+  if (current !== '' && !options.includes(Number(current))) options.push(Number(current));
+  return (
+    <select aria-label={label} title={label} value={current} onChange={(event) => onPick(event.target.value === '' ? null : Number(event.target.value))}>
+      <option value="">{none}</option>
+      {options.sort((a, b) => a - b).map((minutes) => (
+        <option key={minutes} value={String(minutes)}>
+          {limitLabel(minutes)}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 /** What a pane's page asked to play, or is playing and how long is left. */
 function TitleChip({ pane, state, onPrompt }: { pane: PaneName; state: PaneState; onPrompt: (prompt: Prompt) => void }) {
@@ -88,62 +141,81 @@ function TitleChip({ pane, state, onPrompt }: { pane: PaneName; state: PaneState
   if (playing === null) return null;
   const left = playing.remainingMs === null ? 'no limit' : `${Math.ceil(playing.remainingMs / 60_000)} min left`;
   return (
-    <button type="button" className="save" title={`“${playing.name}”: ${left} today`} onClick={() => onPrompt({ pane, kind: 'title-limit', title: playing.name })}>
-      ⏱ {left}
+    <button type="button" className="save" title={`“${playing.name}”, ${choiceText(playing.category)}: ${left} today`} onClick={() => onPrompt({ pane, kind: 'title-limit', title: playing.name })}>
+      <CategoryMark choice={playing.category} /> ⏱ {left}
     </button>
   );
 }
 
-/** A parent allows a title with a daily limit, or changes or ends one being played. */
-function TitlePromptBar({ prompt, state, onClose }: { prompt: Prompt; state: PaneState; onClose: () => void }) {
+/** A parent allows a title in a category, with a daily limit of its own or none, or changes or ends one being played. */
+function TitlePromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; state: PaneState; toolbar: ToolbarState; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
+  const [category, setCategory] = useState<Category | null>(null);
+  const [limit, setLimit] = useState<number | null>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  const allow = prompt.kind === 'title-allow';
-  const run = (work: Promise<void>) => void work.then(onClose, (e: unknown) => setError(String(e)));
-  const headline = allow ? `“${prompt.title}” is waiting for a parent.` : `“${prompt.title}”: how long each day?`;
-  const detail = allow
-    ? `${state.app ?? 'This page'} asks to play it. Pick how long each player may play it each day. It’s for a parent to answer.`
-    : 'The limit is for each player, each day. Stopping is for a parent: the player is asked to stop, and today’s time is forgotten.';
-  const current = state.playing?.limitMs === undefined ? undefined : state.playing.limitMs === null ? null : state.playing.limitMs / 60_000;
+  const fail = (e: unknown) => setError(String(e));
+  const run = (work: Promise<void>) => void work.then(onClose, fail);
+  const stay = (work: Promise<void>) => void work.then(() => setError(null), fail);
+  const { playing } = state;
+  const appCategory = state.category ? (state.category.own ?? state.category.inherited) : toolbar.categories.default;
+  if (prompt.kind === 'title-allow' || playing === null) {
+    const choice: CategoryChoice = { own: category, inherited: appCategory };
+    const headline = `“${prompt.title}” is waiting for a parent.`;
+    const detail =
+      error ?? `${state.app ?? 'This page'} asks to play it. “Default” follows ${state.app ?? 'the site'}. Its own limit is on top of its category’s. It’s for a parent to answer.`;
+    return (
+      <header className="toolbar prompt" role="alertdialog" aria-label={headline}>
+        <div className="prompt-text">
+          <strong>{headline}</strong>
+          <span className={error ? 'prompt-error' : undefined} title={detail}>
+            {detail}
+          </span>
+        </div>
+        <span className="limits">
+          <CategorySelect label="Category" choice={choice} onPick={setCategory} />
+          <LimitSelect label="Its own daily limit" none="No own limit" ms={limit === null ? null : limit * 60_000} onPick={setLimit} />
+        </span>
+        <button type="button" className="primary" onClick={() => run(allowTitle(prompt.pane, category, limit))}>
+          I’m a parent, allow
+        </button>
+        <button type="button" autoFocus onClick={() => run(dismissTitle(prompt.pane))}>
+          Not now
+        </button>
+      </header>
+    );
+  }
+  const current = playing.category.own ?? playing.category.inherited;
+  const headline = `“${prompt.title}”: ${choiceText(playing.category)}`;
+  const detail =
+    error ?? 'Limits are for each player, each day; the lesser one counts. Changes are for a parent. Stopping asks the player to stop and forgets today’s time.';
   return (
     <header className="toolbar prompt" role="alertdialog" aria-label={headline}>
       <div className="prompt-text">
         <strong>{headline}</strong>
-        <span className={error ? 'prompt-error' : undefined} title={error ?? detail}>
-          {error ?? detail}
+        <span className={error ? 'prompt-error' : undefined} title={detail}>
+          {detail}
         </span>
       </div>
-      <span className="limits" role="group" aria-label="Daily limit">
-        {LIMITS.map((minutes) => (
-          <button
-            key={String(minutes)}
-            type="button"
-            className={allow ? 'primary' : current === minutes ? 'on' : undefined}
-            aria-pressed={!allow && current === minutes}
-            onClick={() => run(allow ? allowTitle(prompt.pane, minutes) : setTitleLimit(prompt.pane, minutes))}
-          >
-            {limitLabel(minutes)}
-          </button>
-        ))}
+      <span className="limits">
+        <CategorySelect label="Category" choice={playing.category} onPick={(c) => stay(setTitleCategory(prompt.pane, c))} />
+        <LimitSelect label="Its own daily limit" none="No own limit" ms={playing.ownLimitMs} onPick={(m) => stay(setTitleLimit(prompt.pane, m))} />
+        <LimitSelect
+          label={`Daily limit for all ${CATEGORY[current].label}`}
+          none={`${CATEGORY[current].label}: no limit`}
+          ms={playing.categoryLimitMs}
+          onPick={(m) => stay(setCategoryLimit(current, m))}
+        />
       </span>
-      {allow ? (
-        <button type="button" autoFocus onClick={() => run(dismissTitle(prompt.pane))}>
-          Not now
-        </button>
-      ) : (
-        <span className="limits">
-          <button type="button" className="danger" onClick={() => run(disallowTitle(prompt.pane))}>
-            Stop allowing
-          </button>
-          <button type="button" autoFocus onClick={onClose}>
-            Close
-          </button>
-        </span>
-      )}
+      <button type="button" className="danger" onClick={() => run(disallowTitle(prompt.pane))}>
+        Stop allowing
+      </button>
+      <button type="button" autoFocus onClick={onClose}>
+        Close
+      </button>
     </header>
   );
 }
@@ -154,7 +226,7 @@ function SaveChip({ pane, state, onPrompt }: { pane: PaneName; state: PaneState;
   if (app !== null) {
     return (
       <button type="button" className="save" title={`“${app}” saves progress in Bounce House`} onClick={() => onPrompt({ pane, kind: 'stop', title: app })}>
-        💾 Saving
+        {state.category && <CategoryMark choice={state.category} />} 💾 Saving
       </button>
     );
   }
@@ -172,8 +244,9 @@ function SaveChip({ pane, state, onPrompt }: { pane: PaneName; state: PaneState;
 }
 
 /** The question, in place of the toolbar: it cannot draw over the panes. */
-function PromptBar({ prompt, state, onClose }: { prompt: Prompt; state: PaneState; onClose: () => void }) {
+function PromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; state: PaneState; toolbar: ToolbarState; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
+  const [category, setCategory] = useState<Category | null>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -185,8 +258,13 @@ function PromptBar({ prompt, state, onClose }: { prompt: Prompt; state: PaneStat
   const detail = allow
     ? `${page} has asked to save it here. A parent needs to allow this. The page will see each player’s avatar and color, never a name or contact info. It reloads to turn this on.`
     : 'It sees each player’s avatar and color, never a name or contact info. Stopping is for a parent: it deletes everything this page saved, for every player.';
+  const fail = (e: unknown) => setError(String(e));
+  const stay = (work: Promise<void>) => void work.then(() => setError(null), fail);
   const act = () =>
-    void (allow ? addApp(prompt.pane) : removeApp(prompt.pane)).then(onClose, (e: unknown) => setError(String(e)));
+    void (allow ? addApp(prompt.pane).then(() => (category === null ? undefined : setAppCategory(prompt.pane, category))) : removeApp(prompt.pane)).then(onClose, fail);
+  const { categories } = toolbar;
+  const choice: CategoryChoice = allow ? { own: category, inherited: categories.default } : (state.category ?? { own: null, inherited: categories.default });
+  const shown = choice.own ?? choice.inherited;
   return (
     <header className="toolbar prompt" role="alertdialog" aria-label={headline}>
       <div className="prompt-text">
@@ -195,6 +273,28 @@ function PromptBar({ prompt, state, onClose }: { prompt: Prompt; state: PaneStat
           {error ?? detail}
         </span>
       </div>
+      <span className="limits">
+        <CategorySelect label="This site’s category" choice={choice} onPick={(c) => (allow ? setCategory(c) : stay(setAppCategory(prompt.pane, c)))} />
+        {!allow && (
+          <>
+            <select
+              aria-label="Sites without their own category"
+              title="Sites without their own category"
+              value={categories.default}
+              onChange={(event) => stay(setDefaultCategory(event.target.value as Category))}
+            >
+              <option value="candy">Default: {CATEGORY.candy.label}</option>
+              <option value="veggies">Default: {CATEGORY.veggies.label}</option>
+            </select>
+            <LimitSelect
+              label={`Daily limit for all ${CATEGORY[shown].label}`}
+              none={`${CATEGORY[shown].label}: no limit`}
+              ms={categories.limits[shown]}
+              onPick={(m) => stay(setCategoryLimit(shown, m))}
+            />
+          </>
+        )}
+      </span>
       <button type="button" className={allow ? 'primary' : 'danger'} onClick={act}>
         {allow ? 'I’m a parent, save progress' : 'I’m a parent, stop and delete saved progress'}
       </button>
@@ -301,10 +401,10 @@ export function Toolbar() {
   const asked = prompt && state ? state[prompt.pane] : null;
   if (prompt && asked) {
     if (prompt.kind === 'title-allow' ? asked.request === prompt.title : prompt.kind === 'title-limit' ? asked.playing?.name === prompt.title : false) {
-      return <TitlePromptBar prompt={prompt} state={asked} onClose={close} />;
+      return <TitlePromptBar prompt={prompt} state={asked} toolbar={state!} onClose={close} />;
     }
     if (prompt.kind === 'allow' ? asked.offered : prompt.kind === 'stop' && asked.app !== null) {
-      return <PromptBar prompt={prompt} state={asked} onClose={close} />;
+      return <PromptBar prompt={prompt} state={asked} toolbar={state!} onClose={close} />;
     }
   }
   return (

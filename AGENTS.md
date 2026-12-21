@@ -40,7 +40,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 - **`docs/specs/panes.md`** — The window, the toolbar and two panes, per-pane profiles, the address bar, and the trust boundary between the toolbar and the panes.
 - **`docs/specs/gamepad-routing.md`** — Routes, per-pane indices, the device reader, and the Gamepad API a page in a pane sees. Read before touching the shim.
 - **`docs/specs/app-storage.md`** — `window.bounce`: which pages are apps, entries and their limits, the local store, and the bridge from a page to the app. Read before touching `shim/bounce.js` or a capability.
-- **`docs/specs/titles.md`** — `bounce.titles`: allowing an app's titles one by one, daily play time, and stopping a page whose time is up.
+- **`docs/specs/titles.md`** — `bounce.titles`: allowing an app's titles one by one, candy and veggies, daily play time, and stopping a page whose time is up.
 - **`docs/specs/retro.md`** — The retro player: its cores and their licenses, games and saves, controllers.
 - **`docs/specs/build.md`** — Targets and minimum OS versions, what CI runs and produces, and the identifiers a release must keep.
 

@@ -3,6 +3,7 @@
 //! owns. No Tauri and no webview: the app crate stamps who is calling and
 //! carries values to and from pages.
 
+mod categories;
 mod json;
 mod scope;
 mod titles;
@@ -15,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use unicode_segmentation::UnicodeSegmentation;
 
+pub use categories::{Category, Choice};
 pub use scope::{UrlScope, resolve};
 pub use titles::{MAX_TITLE_ID_BYTES, MAX_TITLE_NAME_CHARS, Title, check_title_id, normalize_title_name};
 
@@ -46,6 +48,7 @@ pub enum Error {
     /// A title ID, name or daily limit out of bounds.
     BadTitle,
     NoSuchTitle,
+    BadLimit,
     Db(rusqlite::Error),
 }
 
@@ -62,6 +65,7 @@ impl fmt::Display for Error {
             Error::BadColor => f.write_str("a color is #rrggbb"),
             Error::BadTitle => write!(f, "a title ID is 1 to {MAX_TITLE_ID_BYTES} bytes and a name 1 to {MAX_TITLE_NAME_CHARS} characters"),
             Error::NoSuchTitle => f.write_str("no such title"),
+            Error::BadLimit => f.write_str("a daily limit cannot be negative"),
             Error::Db(e) => write!(f, "the store failed: {e}"),
         }
     }
@@ -269,10 +273,19 @@ PRAGMA user_version = 1;
 
 /// Version 2: titles a parent allowed, and each profile's daily play time with them.
 const SCHEMA_2: &str = "
+ALTER TABLE household ADD COLUMN default_category TEXT NOT NULL DEFAULT 'candy' CHECK (default_category IN ('candy', 'veggies'));
+-- category: NULL inherits.
+ALTER TABLE app ADD COLUMN category TEXT CHECK (category IN ('candy', 'veggies'));
+-- A category with no row has no limit.
+CREATE TABLE category_limit (
+    category TEXT PRIMARY KEY CHECK (category IN ('candy', 'veggies')),
+    daily_limit_ms INTEGER NOT NULL
+);
 CREATE TABLE title (
     app_id TEXT NOT NULL REFERENCES app (id) ON DELETE CASCADE,
     id TEXT NOT NULL,
     name TEXT NOT NULL,
+    category TEXT CHECK (category IN ('candy', 'veggies')),
     daily_limit_ms INTEGER,
     PRIMARY KEY (app_id, id)
 );
@@ -285,6 +298,14 @@ CREATE TABLE play_time (
     played_ms INTEGER NOT NULL,
     PRIMARY KEY (app_id, title_id, profile_id, day),
     FOREIGN KEY (app_id, title_id) REFERENCES title (app_id, id) ON DELETE CASCADE
+);
+-- Kept when what was played is disallowed or removed: the time was spent.
+CREATE TABLE category_time (
+    profile_id TEXT NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    category TEXT NOT NULL CHECK (category IN ('candy', 'veggies')),
+    played_ms INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, day, category)
 );
 PRAGMA user_version = 2;
 ";
@@ -788,7 +809,8 @@ mod tests {
         let mut store = Store::open(&path, "Den PC").unwrap();
         assert_eq!(store.household_id(), "h");
         assert_eq!(store.apps().unwrap().len(), 1);
-        store.allow_title("a", "rom", "Game", None).unwrap();
+        store.allow_title("a", "rom", "Game", None, None).unwrap();
+        assert_eq!(store.app_category("a").unwrap(), Choice { own: None, inherited: Category::Candy });
         let version: i64 = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(version, 2);
         drop(store);

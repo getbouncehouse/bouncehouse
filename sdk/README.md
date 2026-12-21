@@ -37,7 +37,7 @@ const stop = bounce.storage.onChange((key, value) => {})
 
 ## Titles
 
-An app with many things inside it, such as game files, can ask a parent to allow each one, and keep to a daily limit a parent sets for it. Check `bounce.titles` before using it.
+An app with many things inside it, such as game files, can ask a parent to allow each one, and keep to the daily limits a parent sets: one for the title, if any, and one for its category, candy or veggies. `remainingMs` is the lesser. Check `bounce.titles` before using it.
 
 ```js
 let t = await bounce.titles.request({ id: gameHash, name: "Concentration Room" })

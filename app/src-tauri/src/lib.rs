@@ -53,6 +53,7 @@ struct ToolbarState {
     pads: Vec<PadSummary>,
     left: PaneState,
     right: PaneState,
+    categories: titles::Categories,
 }
 
 fn toolbar_state(shared: &Shared) -> ToolbarState {
@@ -65,7 +66,7 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
         PaneState { summary: shared.storage.pane_summary(pane, &url), titles, url }
     };
     let (left, right) = (state(Pane::Left), state(Pane::Right));
-    ToolbarState { pads, left, right }
+    ToolbarState { pads, left, right, categories: titles::categories(&shared.storage) }
 }
 
 /// Tell the toolbar, and only the toolbar, what changed.
@@ -151,8 +152,15 @@ async fn remove_app<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>
 }
 
 #[tauri::command]
-async fn allow_title<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, limit_minutes: Option<u32>) -> Result<(), String> {
-    let result = titles::allow(&app, &shared, parse_pane(&pane)?, limit_minutes);
+async fn allow_title<R: Runtime>(
+    app: AppHandle<R>,
+    shared: State<'_, Arc<Shared>>,
+    pane: String,
+    category: Option<String>,
+    limit_minutes: Option<u32>,
+) -> Result<(), String> {
+    let category = category.as_deref().map(titles::parse_category).transpose()?;
+    let result = titles::allow(&app, &shared, parse_pane(&pane)?, category, limit_minutes);
     notify_toolbar(&app, &shared);
     result
 }
@@ -167,6 +175,36 @@ fn dismiss_title<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, 
 #[tauri::command]
 async fn set_title_limit<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, limit_minutes: Option<u32>) -> Result<(), String> {
     let result = titles::set_limit(&app, &shared, parse_pane(&pane)?, limit_minutes);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_title_category<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, category: Option<String>) -> Result<(), String> {
+    let category = category.as_deref().map(titles::parse_category).transpose()?;
+    let result = titles::set_title_category(&app, &shared, parse_pane(&pane)?, category);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_app_category<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, category: Option<String>) -> Result<(), String> {
+    let category = category.as_deref().map(titles::parse_category).transpose()?;
+    let result = titles::set_app_category(&app, &shared, parse_pane(&pane)?, category);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_default_category<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, category: String) -> Result<(), String> {
+    let result = titles::set_default_category(&app, &shared, titles::parse_category(&category)?);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_category_limit<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, category: String, limit_minutes: Option<u32>) -> Result<(), String> {
+    let result = titles::set_category_limit(&app, &shared, titles::parse_category(&category)?, limit_minutes);
     notify_toolbar(&app, &shared);
     result
 }
@@ -270,6 +308,10 @@ pub fn run() {
             allow_title,
             dismiss_title,
             set_title_limit,
+            set_title_category,
+            set_app_category,
+            set_default_category,
+            set_category_limit,
             disallow_title
         ]);
     tauri::Builder::default()

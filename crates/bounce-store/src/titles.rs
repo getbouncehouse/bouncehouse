@@ -4,6 +4,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
+use crate::categories::{Category, check_limit};
 use crate::{Error, Result, Store};
 
 /// The longest title ID, in UTF-8 bytes.
@@ -18,6 +19,9 @@ pub struct Title {
     pub id: String,
     pub name: String,
     /// How long each profile may play it a day. `None`: no limit.
+    /// Its own category. `None`: its app's.
+    pub category: Option<Category>,
+    /// How long each profile may play it a day, on top of its category's limit. `None`: no limit of its own.
     pub daily_limit_ms: Option<i64>,
 }
 
@@ -38,15 +42,16 @@ pub fn normalize_title_name(name: &str) -> Result<String> {
     }
 }
 
-fn check_limit(limit: Option<i64>) -> Result<()> {
-    if limit.is_some_and(|ms| ms < 0) { Err(Error::BadTitle) } else { Ok(()) }
+fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Title> {
+    let category: Option<String> = r.get(2)?;
+    Ok(Title { id: r.get(0)?, name: r.get(1)?, category: category.as_deref().and_then(Category::parse), daily_limit_ms: r.get(3)? })
 }
 
 impl Store {
     /// The titles a parent has allowed in an app, by name.
     pub fn titles(&self, app: &str) -> Result<Vec<Title>> {
-        let mut query = self.conn.prepare("SELECT id, name, daily_limit_ms FROM title WHERE app_id = ?1 ORDER BY name, id")?;
-        let rows = query.query_map([app], |r| Ok(Title { id: r.get(0)?, name: r.get(1)?, daily_limit_ms: r.get(2)? }))?;
+        let mut query = self.conn.prepare("SELECT id, name, category, daily_limit_ms FROM title WHERE app_id = ?1 ORDER BY name, id")?;
+        let rows = query.query_map([app], row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -55,16 +60,15 @@ impl Store {
         check_title_id(id)?;
         let row = self
             .conn
-            .query_row("SELECT id, name, daily_limit_ms FROM title WHERE app_id = ?1 AND id = ?2", [app, id], |r| {
-                Ok(Title { id: r.get(0)?, name: r.get(1)?, daily_limit_ms: r.get(2)? })
-            })
+            .query_row("SELECT id, name, category, daily_limit_ms FROM title WHERE app_id = ?1 AND id = ?2", [app, id], row)
             .optional()?;
         Ok(row)
     }
 
-    /// Allows a title for every profile, with a daily limit or none. Allowing
-    /// one that is already allowed changes its name and limit.
-    pub fn allow_title(&mut self, app: &str, id: &str, name: &str, daily_limit_ms: Option<i64>) -> Result<Title> {
+    /// Allows a title for every profile, in its own category or its app's,
+    /// with a daily limit of its own or none. Allowing one that is already
+    /// allowed changes its name, category and limit.
+    pub fn allow_title(&mut self, app: &str, id: &str, name: &str, category: Option<Category>, daily_limit_ms: Option<i64>) -> Result<Title> {
         check_title_id(id)?;
         let name = normalize_title_name(name)?;
         check_limit(daily_limit_ms)?;
@@ -73,11 +77,11 @@ impl Store {
             return Err(Error::NoSuchApp);
         }
         self.conn.execute(
-            "INSERT INTO title (app_id, id, name, daily_limit_ms) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (app_id, id) DO UPDATE SET name = excluded.name, daily_limit_ms = excluded.daily_limit_ms",
-            params![app, id, name, daily_limit_ms],
+            "INSERT INTO title (app_id, id, name, category, daily_limit_ms) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (app_id, id) DO UPDATE SET name = excluded.name, category = excluded.category, daily_limit_ms = excluded.daily_limit_ms",
+            params![app, id, name, category.map(Category::as_str), daily_limit_ms],
         )?;
-        Ok(Title { id: id.into(), name, daily_limit_ms })
+        Ok(Title { id: id.into(), name, category, daily_limit_ms })
     }
 
     /// Changes an allowed title's daily limit.
@@ -140,35 +144,35 @@ mod tests {
     fn a_title_is_allowed_with_a_limit_or_none() {
         let (mut store, app, _) = store();
         assert_eq!(store.title(&app, "abc").unwrap(), None);
-        let title = store.allow_title(&app, "abc", "  Super Tilt Bro  ", Some(30 * 60_000)).unwrap();
+        let title = store.allow_title(&app, "abc", "  Super Tilt Bro  ", None, Some(30 * 60_000)).unwrap();
         assert_eq!(title.name, "Super Tilt Bro");
         assert_eq!(store.title(&app, "abc").unwrap(), Some(title));
         store.set_title_limit(&app, "abc", None).unwrap();
         assert_eq!(store.title(&app, "abc").unwrap().unwrap().daily_limit_ms, None);
         // Allowing again renames it and sets the limit.
-        store.allow_title(&app, "abc", "Tilt", Some(60_000)).unwrap();
-        assert_eq!(store.titles(&app).unwrap(), [Title { id: "abc".into(), name: "Tilt".into(), daily_limit_ms: Some(60_000) }]);
+        store.allow_title(&app, "abc", "Tilt", None, Some(60_000)).unwrap();
+        assert_eq!(store.titles(&app).unwrap(), [Title { id: "abc".into(), name: "Tilt".into(), category: None, daily_limit_ms: Some(60_000) }]);
         assert!(matches!(store.set_title_limit(&app, "nope", None), Err(Error::NoSuchTitle)));
-        assert!(matches!(store.allow_title("no app", "abc", "x", None), Err(Error::NoSuchApp)));
+        assert!(matches!(store.allow_title("no app", "abc", "x", None, None), Err(Error::NoSuchApp)));
     }
 
     #[test]
     fn bad_ids_names_and_limits_are_refused() {
         let (mut store, app, _) = store();
         for id in ["", &"a".repeat(129), "a\nb"] {
-            assert!(matches!(store.allow_title(&app, id, "x", None), Err(Error::BadTitle)), "{id:?}");
+            assert!(matches!(store.allow_title(&app, id, "x", None, None), Err(Error::BadTitle)), "{id:?}");
         }
         for name in ["", "   ", &"é".repeat(201), "a\u{7}"] {
-            assert!(matches!(store.allow_title(&app, "id", name, None), Err(Error::BadTitle)), "{name:?}");
+            assert!(matches!(store.allow_title(&app, "id", name, None, None), Err(Error::BadTitle)), "{name:?}");
         }
-        assert!(matches!(store.allow_title(&app, "id", "x", Some(-1)), Err(Error::BadTitle)));
-        store.allow_title(&app, &"a".repeat(128), &"é".repeat(200), Some(0)).unwrap();
+        assert!(matches!(store.allow_title(&app, "id", "x", None, Some(-1)), Err(Error::BadLimit)));
+        store.allow_title(&app, &"a".repeat(128), &"é".repeat(200), None, Some(0)).unwrap();
     }
 
     #[test]
     fn play_time_adds_up_per_profile_per_day() {
         let (mut store, app, profile) = store();
-        store.allow_title(&app, "abc", "Game", None).unwrap();
+        store.allow_title(&app, "abc", "Game", None, None).unwrap();
         store.add_play_time(&app, "abc", &profile, DAY, 1_000).unwrap();
         store.add_play_time(&app, "abc", &profile, DAY, 2_500).unwrap();
         store.add_play_time(&app, "abc", &profile, "2026-12-21", 7).unwrap();
@@ -184,13 +188,13 @@ mod tests {
     #[test]
     fn disallowing_a_title_or_removing_its_app_forgets_it() {
         let (mut store, app, profile) = store();
-        store.allow_title(&app, "abc", "Game", None).unwrap();
+        store.allow_title(&app, "abc", "Game", None, None).unwrap();
         store.add_play_time(&app, "abc", &profile, DAY, 1_000).unwrap();
         assert!(store.disallow_title(&app, "abc").unwrap());
         assert!(!store.disallow_title(&app, "abc").unwrap());
         assert_eq!(store.played_ms(&app, "abc", &profile, DAY).unwrap(), 0);
 
-        store.allow_title(&app, "abc", "Game", None).unwrap();
+        store.allow_title(&app, "abc", "Game", None, None).unwrap();
         store.add_play_time(&app, "abc", &profile, DAY, 1_000).unwrap();
         store.remove_app(&app).unwrap();
         let count = |table: &str| store.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
