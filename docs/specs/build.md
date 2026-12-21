@@ -10,7 +10,7 @@
 | `aarch64-apple-darwin` | `macos-latest` | `.dmg` | Tests and build |
 | `x86_64-apple-darwin` | `macos-latest`, cross-compiled | `.dmg` | Build only (rationale) |
 
-- **Must support macOS 14 and later**: per-pane profiles need `WKWebsiteDataStore(forIdentifier:)` (`docs/specs/panes.md` -> "Profiles").
+- **Must support macOS 14 and later**: profiles need `WKWebsiteDataStore(forIdentifier:)` (`docs/specs/panes.md` -> "Profiles").
 - **Must support the Evergreen WebView2 runtime at 101 and later** on Windows; the installer downloads it when missing.
 - Linux is not a target.
 

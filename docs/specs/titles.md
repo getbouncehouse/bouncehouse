@@ -60,7 +60,7 @@ The household also keeps its default category, and an app its own category or no
 - **Must forget a title's play time when it is disallowed, and both when their app is removed.** Category time stays: it was spent.
 - **Never count play time for a title that is not allowed.**
 
-Source of truth: `SCHEMA_2` in `crates/bounce-store/src/lib.rs`; `allow_title` in `crates/bounce-store/src/titles.rs`; `add_category_time` in `crates/bounce-store/src/categories.rs`.
+Source of truth: `SCHEMA_3` in `crates/bounce-store/src/lib.rs`; `allow_title` in `crates/bounce-store/src/titles.rs`; `add_category_time` in `crates/bounce-store/src/categories.rs`.
 
 ## Future
 

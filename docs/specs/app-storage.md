@@ -19,12 +19,13 @@ A document of an app (see "Apps") has `window.bounce`:
 | `delete(key)` | Resolves whether or not the key had a value. |
 | `keys(prefix?)` | Resolves to the keys that have a value, in code point order, optionally only those starting with `prefix`. |
 | `onChange(listener)` | Calls `listener(key, value)` for each write another document makes to an entry this one sees, with `undefined` for a delete. Returns a function that stops it. |
-| `titles` | The titles a parent allows one by one, and play time (`docs/specs/titles.md`). |
+| `titles` | `docs/specs/titles.md`. |
 
 - **Must define `bounce` at document start, complete and frozen, as a property the page can neither write nor reconfigure** (rationale).
 - **Must define `bounce` only in a top-level document inside an app's URL scope, and in that document's same-origin frames.** Every other document has no `bounce` property at all. A frame's `bounce` belongs to the top document's app whatever the frame's own URL, and is made of the frame's own window's objects.
 - **Never give an app the profile's nickname, or anything about the profile beyond the three `player` members.**
 - **Never call `onChange` for a document's own writes.** A frame and its top document are two documents, and hear each other.
+- **Must reload every pane on a profile that shows an app when that profile's color or avatar changes**, so `player` is never stale. A nickname change reloads nothing.
 - **Never change what an existing member means.** A new capability is a new member; there are no transactions, queries or messaging.
 - **Must reject every call with an `Error` once the document's URL is outside its app's scope**, as after `history.pushState`.
 - **Must keep `sdk/bounce.js` to this table**: outside Bounce House it defines the same object over `localStorage` with one placeholder player, and where `bounce` already exists it does nothing. `sdk/README.md` describes the API to a page's author.
@@ -79,7 +80,7 @@ One SQLite database the app owns, `store/household.sqlite3` in its local data di
 | Record | Holds |
 |---|---|
 | Household | Its ID. Created at first launch. |
-| Device | Its ID and name, and each profile's browsing-data identifier. |
+| Device | Its ID and name, each profile's browsing-data identifier, and each pane's profile. |
 | Profile | Its household-wide ID, nickname, color, avatar, and parent or kid role. |
 | App | Its ID, title and URL scope. |
 | Entry | The current value or deletion, with its metadata. |
@@ -90,7 +91,10 @@ One SQLite database the app owns, `store/household.sqlite3` in its local data di
 - **Never store an entry in a webview profile.**
 - **Never show an app a prior version.** Nothing reads them yet (**storage-next**).
 - **Must accept any single grapheme cluster as an avatar**, including one this system cannot draw, and reject anything longer or empty.
-- Each pane's profile gets its record at first launch: 🦊 on `#e2552d` for the left pane, 🐸 on `#2d7be2` for the right. The toolbar shows each pane's avatar ringed in its color, and edits both.
+- **Must create the pilot profile with the store, and any other profile only when a person adds one** (`docs/specs/panes.md` -> "Profiles").
+- **Must give a new profile a nickname, a color and an avatar that no profile has yet, while the built-in ones last**: `Player N`, and the first unused of `COLORS` and of `AVATARS`, which are single emoji of Unicode 9 or older (rationale).
+- **Must keep every profile of a store an older build made, with its browsing-data identifier, and each pane on the profile it had.** The left pane's profile there is the pilot profile.
+- **Must accept as a nickname 1 to 40 characters, trimmed.** The toolbar's profile bar edits a profile's nickname, color and avatar.
 
 Reserved: the household's, the profiles' and the apps' IDs are random UUIDs made once and never derived from this device, so that they can be the same on every device of a household (**storage-next**).
 
@@ -102,7 +106,7 @@ A page's call leaves through the webview's `postMessage` channel as one Tauri co
 
 - **Must give panes `bounce_call` and nothing else.** `app/src-tauri/capabilities/panes.json` names the two pane webviews and that one permission, and no toolbar command ever joins it. An offer ("Apps") is a `bounce_call` too, the only one served outside an app.
 - **Must stamp the app and the profile in Rust, from the pane's label and its top-level URL as the message arrives**, on the main thread before any other thread touches it, and never from anything the page sends (rationale).
-- **Must refuse a call that does not carry the token issued to that pane for that app.** A token is random, made per run, and narrows the stamp without replacing it: it keeps a document that was unloaded, or that moved its URL into another app's scope, from being taken for the app now showing (rationale).
+- **Must refuse a call that does not carry the token issued to that pane for that app.** A token is random, made per run and again when the pane's webview is replaced, and narrows the stamp without replacing it: it keeps a document that was unloaded, or that moved its URL into another app's scope, from being taken for the app now showing (rationale).
 - **Never depend on a request the page's Content-Security-Policy can veto**: no `fetch`, no custom protocol (rationale).
 - **Must replace each pane's document-start script when an app or a profile changes**, through the webview's native handle; it runs in every frame, after the gamepad shim (rationale).
 - **Must run store work on one thread, in the order calls arrived**, so a document's calls take effect in the order it made them.
@@ -118,7 +122,7 @@ Source of truth: `call` in `app/src-tauri/src/storage.rs`; `DocumentScript` in `
 
 1. **Run it on macOS.** Nothing in "Bridge" has run on WKWebView; check it there with `app/storagetest.html` before a release.
 2. **A parent gate**: a PIN, or the like, that the toolbar checks before it allows or stops an app.
-3. **Parent settings** in place of the toolbar's profile chip: an app's title and scope, a profile's nickname and role, an avatar picker.
+3. **Parent settings** in place of the toolbar's profile bar: an app's title and scope, a profile's role, an avatar picker.
 4. **Prior versions for a parent**: restore and export.
 5. **Sync** between the devices of a household, merging on the reserved metadata.
 6. **A window a page opens** is a top-level document of its own: decide whether it has `bounce` once `docs/specs/panes.md` settles where it opens.

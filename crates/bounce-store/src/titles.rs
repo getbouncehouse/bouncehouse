@@ -126,7 +126,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use crate::{NewProfile, Role, Store, UrlScope};
+    use crate::{Store, UrlScope};
 
     use super::*;
 
@@ -135,8 +135,7 @@ mod tests {
     fn store() -> (Store, String, String) {
         let mut store = Store::open_in_memory().unwrap();
         let app = store.add_app("Retro", UrlScope::of_page("https://retro.example/").unwrap()).unwrap();
-        let new = NewProfile { nickname: "Player 1", color: "#e2552d", avatar: "🦊", role: Role::Kid };
-        let profile = store.ensure_profile("browsing-a", &new).unwrap();
+        let profile = store.add_profile().unwrap();
         (store, app.id, profile.id)
     }
 

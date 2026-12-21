@@ -34,7 +34,8 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; background: var(-
   border-bottom: 1px solid var(--line);
   user-select: none;
 }
-.address { display: flex; align-items: center; gap: 4px; min-width: 0; }
+/* Each pane's half is underlined in its profile's color. */
+.address { display: flex; align-items: center; gap: 4px; min-width: 0; align-self: stretch; border-bottom: 4px solid transparent; }
 .address input {
   flex: 1;
   min-width: 0;
@@ -64,11 +65,28 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .prompt button { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); white-space: nowrap; }
 .prompt button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .prompt button.danger { border-color: var(--danger); color: var(--danger); }
-.profile { flex: none; position: relative; width: 30px; height: 30px; border: 3px solid; border-radius: 50%; background: var(--field); }
-.profile .avatar { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 50%; background: transparent; text-align: center; font-size: 15px; }
-.profile input[type='color'] { position: absolute; right: -5px; bottom: -5px; width: 12px; height: 12px; padding: 0; border: 1px solid var(--bg); border-radius: 50%; overflow: hidden; cursor: pointer; }
-.profile input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
-.profile input[type='color']::-webkit-color-swatch { border: 0; }
+.profile { flex: none; display: flex; align-items: center; gap: 5px; max-width: 40%; height: 34px; padding: 0 8px 0 0; border: 0; border-radius: 17px; background: transparent; }
+.profile:hover { background: var(--line); }
+.profile .avatar { flex: none; width: 34px; height: 34px; border: 3px solid; border-radius: 50%; background: var(--field); font-size: 17px; line-height: 28px; text-align: center; }
+/* Both panes on one profile: a second ring. */
+.profile.shared .avatar { margin: 0 4px; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px currentColor; }
+.profile .nickname { color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 900px) { .profile .nickname { display: none; } .profile { padding: 0; } }
+.toolbar.profiles { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.profiles-pane { white-space: nowrap; }
+.profile-list { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.profiles button { height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 17px; background: var(--field); white-space: nowrap; }
+.profiles button:disabled { opacity: 0.6; cursor: default; }
+.profiles .player { display: flex; align-items: center; gap: 6px; border-width: 3px; font-size: 14px; }
+.profiles .player[aria-pressed='true'] { font-weight: 700; background: var(--bg); }
+.profiles .player.add { border: 1px dashed var(--muted); }
+.on-pane { padding: 1px 5px; border-radius: 6px; background: var(--fg); color: var(--bg); font-size: 11px; font-weight: 700; }
+.profile-edit { display: flex; align-items: center; gap: 6px; }
+.profile-edit input { height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--fg); font: inherit; }
+.profile-edit .nickname-field { width: 14ch; }
+.profile-edit .avatar-field { width: 38px; padding: 0; text-align: center; font-size: 16px; }
+.profile-edit input[type='color'] { width: 30px; padding: 2px; cursor: pointer; }
+.profiles .prompt-error { color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw; }
 .pads { display: flex; gap: 8px; max-width: 60vw; overflow-x: auto; scrollbar-width: none; }
 .hint { color: var(--muted); white-space: nowrap; }
 .pad { display: flex; align-items: center; gap: 6px; padding: 3px 3px 3px 10px; border: 1px solid var(--line); border-radius: 10px; white-space: nowrap; }

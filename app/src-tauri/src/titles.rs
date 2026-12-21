@@ -13,7 +13,7 @@ use serde_json::json;
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::storage::{Storage, to_shim};
-use crate::{Shared, pane_index};
+use crate::Shared;
 
 /// How often play time is counted.
 const TICK: Duration = Duration::from_secs(1);
@@ -217,8 +217,8 @@ impl Titles {
         }
         let request = Request { app: app.into(), id: id.into(), name };
         let mut requests = self.requests.lock().unwrap();
-        let changed = requests[pane_index(pane)].as_ref() != Some(&request);
-        requests[pane_index(pane)] = Some(request);
+        let changed = requests[pane.index()].as_ref() != Some(&request);
+        requests[pane.index()] = Some(request);
         Ok((reply, changed))
     }
 
@@ -227,7 +227,7 @@ impl Titles {
     pub fn play(&self, storage: &Storage, pane: Pane, app: &str, profile: &str, id: Option<&str>) -> Result<serde_json::Value, (&'static str, String)> {
         let refuse = |e: Error| ("Error", e.to_string());
         self.end(storage, pane);
-        self.stops.lock().unwrap()[pane_index(pane)] = None;
+        self.stops.lock().unwrap()[pane.index()] = None;
         let Some(id) = id else { return Ok(serde_json::Value::Null) };
         let Some((title, category)) = Self::lookup(storage, app, id).map_err(refuse)? else {
             return Err(("Error", "a parent has not allowed this title".into()));
@@ -237,7 +237,7 @@ impl Titles {
             return Err(("Error", "no time left for this title today".into()));
         }
         let now = Instant::now();
-        self.sessions.lock().unwrap()[pane_index(pane)] = Some(Session {
+        self.sessions.lock().unwrap()[pane.index()] = Some(Session {
             app: app.into(),
             id: id.into(),
             profile: profile.into(),
@@ -270,7 +270,7 @@ impl Titles {
     pub fn end(&self, storage: &Storage, pane: Pane) {
         let mut sessions = self.sessions.lock().unwrap();
         count(&mut sessions);
-        if let Some(mut session) = sessions[pane_index(pane)].take() {
+        if let Some(mut session) = sessions[pane.index()].take() {
             Self::flush(storage, &mut session);
         }
     }
@@ -279,8 +279,8 @@ impl Titles {
     /// or asking for is over.
     pub fn page_left(&self, storage: &Storage, pane: Pane) {
         self.end(storage, pane);
-        self.requests.lock().unwrap()[pane_index(pane)] = None;
-        self.stops.lock().unwrap()[pane_index(pane)] = None;
+        self.requests.lock().unwrap()[pane.index()] = None;
+        self.stops.lock().unwrap()[pane.index()] = None;
     }
 
     /// A parent changed a category, or a limit: write what each session
@@ -300,8 +300,8 @@ impl Titles {
 
     pub fn pane_summary(&self, storage: &Storage, pane: Pane, app: Option<&str>) -> PaneTitles {
         let category = app.and_then(|app| storage.store.lock().unwrap().app_category(app).ok()).map(ChoiceState::from);
-        let request = self.requests.lock().unwrap()[pane_index(pane)].clone().filter(|r| Some(r.app.as_str()) == app).map(|r| r.name);
-        let session = self.sessions.lock().unwrap()[pane_index(pane)].as_ref().map(|s| (s.app.clone(), s.id.clone(), s.profile.clone()));
+        let request = self.requests.lock().unwrap()[pane.index()].clone().filter(|r| Some(r.app.as_str()) == app).map(|r| r.name);
+        let session = self.sessions.lock().unwrap()[pane.index()].as_ref().map(|s| (s.app.clone(), s.id.clone(), s.profile.clone()));
         let playing = session.and_then(|(app, id, profile)| {
             let (title, category) = Self::lookup(storage, &app, &id).ok()??;
             // Each in its own statement: a guard in a struct literal lives to its end.
@@ -318,13 +318,13 @@ impl Titles {
 fn push_status<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, app: &str, id: &str) {
     for pane in Pane::ALL {
         let Some(webview) = handle.get_webview(pane.label()) else { continue };
-        let url = shared.urls.lock().unwrap()[pane_index(pane)].clone();
+        let url = shared.urls.lock().unwrap()[pane.index()].clone();
         let (token, profile) = {
             let directory = shared.storage.directory.read().unwrap();
             if directory.resolve(&url).is_none_or(|a| a.id != app) {
                 continue;
             }
-            (directory.token(pane, app).map(str::to_string), directory.profiles[pane_index(pane)].id.clone())
+            (directory.token(pane, app).map(str::to_string), directory.profile(pane).id.clone())
         };
         let Ok(title) = shared.titles.get(&shared.storage, app, &profile, id) else { continue };
         to_shim(&webview, json!({ "t": { "token": token, "title": title } }));
@@ -344,12 +344,12 @@ fn refresh<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
 /// Tells a pane's page to stop: its title ran out of time or was disallowed.
 /// Its pane reloads after `GRACE` unless the page stops first.
 fn stop_pane(shared: &Shared, pane: Pane, app: &str) {
-    shared.titles.stops.lock().unwrap()[pane_index(pane)] = Some(Stop { app: app.into(), deadline: Instant::now() + GRACE });
+    shared.titles.stops.lock().unwrap()[pane.index()] = Some(Stop { app: app.into(), deadline: Instant::now() + GRACE });
 }
 
 /// The app a pane's page is in.
 fn pane_app(shared: &Shared, pane: Pane) -> Option<String> {
-    let url = shared.urls.lock().unwrap()[pane_index(pane)].clone();
+    let url = shared.urls.lock().unwrap()[pane.index()].clone();
     shared.storage.app_at(&url)
 }
 
@@ -357,7 +357,7 @@ fn pane_app(shared: &Shared, pane: Pane) -> Option<String> {
 fn take_request(shared: &Shared, pane: Pane) -> Result<Request, String> {
     let app = pane_app(shared, pane);
     let mut requests = shared.titles.requests.lock().unwrap();
-    match requests[pane_index(pane)].take() {
+    match requests[pane.index()].take() {
         Some(request) if Some(&request.app) == app.as_ref() => Ok(request),
         _ => Err("this pane's page is not asking for anything".into()),
     }
@@ -374,12 +374,12 @@ pub fn allow<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane, cat
 
 /// A parent declines, for now, what a pane's page asked to play.
 pub fn dismiss(shared: &Shared, pane: Pane) {
-    shared.titles.requests.lock().unwrap()[pane_index(pane)] = None;
+    shared.titles.requests.lock().unwrap()[pane.index()] = None;
 }
 
 /// The app and title a pane's page is playing.
 fn playing(shared: &Shared, pane: Pane) -> Result<(String, String), String> {
-    shared.titles.sessions.lock().unwrap()[pane_index(pane)]
+    shared.titles.sessions.lock().unwrap()[pane.index()]
         .as_ref()
         .map(|s| (s.app.clone(), s.id.clone()))
         .ok_or_else(|| "this pane is not playing anything".into())
@@ -436,7 +436,7 @@ pub fn disallow<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane) 
         Pane::ALL
             .into_iter()
             .filter(|p| {
-                let slot = &mut sessions[pane_index(*p)];
+                let slot = &mut sessions[p.index()];
                 let hit = slot.as_ref().is_some_and(|s| s.app == app && s.id == id);
                 if hit && let Some(mut session) = slot.take() {
                     Titles::flush(&shared.storage, &mut session);
@@ -485,16 +485,16 @@ fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
     let mut toolbar = false;
     for pane in Pane::ALL {
         let Some((app, id, profile, category)) =
-            titles.sessions.lock().unwrap()[pane_index(pane)].as_ref().map(|s| (s.app.clone(), s.id.clone(), s.profile.clone(), s.category))
+            titles.sessions.lock().unwrap()[pane.index()].as_ref().map(|s| (s.app.clone(), s.id.clone(), s.profile.clone(), s.category))
         else {
             continue;
         };
         let Ok(Some((title, _))) = Titles::lookup(storage, &app, &id) else { continue };
         let Ok(left) = titles.remaining(storage, &app, &title, category, &profile) else { continue };
         let mut sessions = titles.sessions.lock().unwrap();
-        let Some(session) = sessions[pane_index(pane)].as_mut() else { continue };
+        let Some(session) = sessions[pane.index()].as_mut() else { continue };
         if left == Some(0) {
-            let mut session = sessions[pane_index(pane)].take().unwrap();
+            let mut session = sessions[pane.index()].take().unwrap();
             Titles::flush(storage, &mut session);
             ran_out.push((pane, app, id));
         } else if session.shown_minutes != left.map(|ms| ms / 60_000) {
@@ -511,13 +511,13 @@ fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
     for pane in Pane::ALL {
         let due = {
             let mut stops = titles.stops.lock().unwrap();
-            match &stops[pane_index(pane)] {
-                Some(stop) if Instant::now() >= stop.deadline => stops[pane_index(pane)].take(),
+            match &stops[pane.index()] {
+                Some(stop) if Instant::now() >= stop.deadline => stops[pane.index()].take(),
                 _ => None,
             }
         };
         let Some(stop) = due else { continue };
-        let url = shared.urls.lock().unwrap()[pane_index(pane)].clone();
+        let url = shared.urls.lock().unwrap()[pane.index()].clone();
         let same_app = storage.directory.read().unwrap().resolve(&url).is_some_and(|a| a.id == stop.app);
         if same_app && let Some(webview) = handle.get_webview(pane.label()) {
             let _ = webview.eval("location.reload()");
@@ -539,8 +539,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let storage = Storage::open(&dir.join("store.sqlite3")).unwrap();
         let app = storage.store.lock().unwrap().add_app("Retro", UrlScope::of_page("https://retro.example/").unwrap()).unwrap();
-        storage.reload().unwrap();
-        let profile = storage.directory.read().unwrap().profiles[0].id.clone();
+        storage.reload(None).unwrap();
+        let profile = storage.directory.read().unwrap().profile(Pane::Left).id.clone();
         (storage, dir, app.id, profile)
     }
 

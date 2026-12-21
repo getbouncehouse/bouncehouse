@@ -28,6 +28,21 @@ pub const MAX_VALUE_BYTES: usize = 1 << 20;
 pub const QUOTA_BYTES: usize = 5 << 20;
 /// How many values an entry had before its current one are kept.
 pub const PRIOR_VERSIONS: usize = 5;
+/// The longest nickname, in characters.
+pub const MAX_NICKNAME_CHARS: usize = 40;
+
+/// The pilot profile's browsing-data identifier: the one profile a new
+/// install has. Never change it, or the one below: each names browsing data
+/// already on disk, and a new value loses every login and save made there.
+pub const PILOT_BROWSING_ID: &str = "9b1d6a1e6c554a4e9b546c0b4e8f1a01";
+/// The right pane's profile in a store from before profiles were chosen.
+const LEGACY_RIGHT_BROWSING_ID: &str = "9b1d6a1e6c554a4e9b546c0b4e8f1a02";
+
+/// What a new profile's avatar is picked from: emoji from Unicode 9 or
+/// older, which Windows 10 and macOS 14 both draw.
+pub const AVATARS: [&str; 8] = ["🦊", "🐸", "🐙", "🦉", "🐝", "🐢", "🦄", "🐧"];
+/// What a new profile's color is picked from.
+pub const COLORS: [&str; 8] = ["#e2552d", "#2d7be2", "#2da84f", "#a24bd6", "#e2a52d", "#d6408c", "#1fa8a8", "#7a6a58"];
 
 #[derive(Debug)]
 pub enum Error {
@@ -45,6 +60,8 @@ pub enum Error {
     BadAvatar,
     /// Not `#rrggbb`.
     BadColor,
+    /// Empty, or over `MAX_NICKNAME_CHARS`.
+    BadNickname,
     /// A title ID, name or daily limit out of bounds.
     BadTitle,
     NoSuchTitle,
@@ -63,6 +80,7 @@ impl fmt::Display for Error {
             Error::NoSuchProfile => f.write_str("no such profile"),
             Error::BadAvatar => f.write_str("an avatar is exactly one character"),
             Error::BadColor => f.write_str("a color is #rrggbb"),
+            Error::BadNickname => write!(f, "a nickname is 1 to {MAX_NICKNAME_CHARS} characters"),
             Error::BadTitle => write!(f, "a title ID is 1 to {MAX_TITLE_ID_BYTES} bytes and a name 1 to {MAX_TITLE_NAME_CHARS} characters"),
             Error::NoSuchTitle => f.write_str("no such title"),
             Error::BadLimit => f.write_str("a daily limit cannot be negative"),
@@ -160,12 +178,36 @@ pub struct App {
     pub scope: UrlScope,
 }
 
-/// What a new profile starts with.
-pub struct NewProfile<'a> {
-    pub nickname: &'a str,
-    pub color: &'a str,
-    pub avatar: &'a str,
-    pub role: Role,
+/// What to change of a profile; `None` leaves that part as it is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ProfileEdit<'a> {
+    pub nickname: Option<&'a str>,
+    pub color: Option<&'a str>,
+    pub avatar: Option<&'a str>,
+}
+
+/// A nickname as it is stored: trimmed, 1 to `MAX_NICKNAME_CHARS` characters.
+pub fn normalize_nickname(nickname: &str) -> Result<&str> {
+    let nickname = nickname.trim();
+    if nickname.is_empty() || nickname.chars().count() > MAX_NICKNAME_CHARS { Err(Error::BadNickname) } else { Ok(nickname) }
+}
+
+/// The 16 bytes a browsing-data identifier names a webview profile by.
+pub fn browsing_bytes(browsing_id: &str) -> Option<[u8; 16]> {
+    if browsing_id.len() != 32 || !browsing_id.is_ascii() {
+        return None;
+    }
+    let mut bytes = [0; 16];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&browsing_id[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(bytes)
+}
+
+/// The first of `choices` no profile has yet, or once all are taken, the
+/// one that comes round next.
+fn pick_default(choices: &[&'static str], taken: &[&str]) -> &'static str {
+    choices.iter().copied().find(|choice| !taken.contains(choice)).unwrap_or(choices[taken.len() % choices.len()])
 }
 
 /// A key is a string of 1 to `MAX_KEY_BYTES` UTF-8 bytes.
@@ -268,11 +310,23 @@ CREATE TABLE prior (
     device_id TEXT NOT NULL
 );
 CREATE INDEX prior_entry ON prior (entry_id, id);
-PRAGMA user_version = 1;
 ";
 
-/// Version 2: titles a parent allowed, and each profile's daily play time with them.
+/// Version 2: each pane's profile on this device. A version 1 store had one
+/// fixed profile per pane, and each pane stays on the one it had.
 const SCHEMA_2: &str = "
+CREATE TABLE pane_profile (
+    pane TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL REFERENCES profile (id)
+);
+PRAGMA user_version = 2;
+";
+/// The panes a version 1 store had, and the browsing data each one's profile has.
+const VERSION_1_PANES: [(&str, &str); 2] = [("left", PILOT_BROWSING_ID), ("right", LEGACY_RIGHT_BROWSING_ID)];
+
+/// Version 3: titles a parent allowed, candy and veggies, and each
+/// profile's daily play time.
+const SCHEMA_3: &str = "
 ALTER TABLE household ADD COLUMN default_category TEXT NOT NULL DEFAULT 'candy' CHECK (default_category IN ('candy', 'veggies'));
 -- category: NULL inherits.
 ALTER TABLE app ADD COLUMN category TEXT CHECK (category IN ('candy', 'veggies'));
@@ -307,7 +361,7 @@ CREATE TABLE category_time (
     played_ms INTEGER NOT NULL,
     PRIMARY KEY (profile_id, day, category)
 );
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 ";
 
 pub struct Store {
@@ -334,16 +388,31 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version == 0 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA} COMMIT;"))?;
+            conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;"))?;
             conn.execute("INSERT INTO household (id) VALUES (?1)", [new_id()])?;
             conn.execute("INSERT INTO device (id, name) VALUES (?1, ?2)", [new_id().as_str(), device_name])?;
         }
         if version < 2 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA_2} COMMIT;"))?;
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(SCHEMA_2)?;
+            for (pane, browsing_id) in VERSION_1_PANES {
+                tx.execute(
+                    "INSERT INTO pane_profile SELECT ?1, profile_id FROM device_profile WHERE browsing_id = ?2",
+                    [pane, browsing_id],
+                )?;
+            }
+            tx.commit()?;
+        }
+        if version < 3 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA_3} COMMIT;"))?;
         }
         let household = conn.query_row("SELECT id FROM household", [], |r| r.get(0))?;
         let device = conn.query_row("SELECT id FROM device", [], |r| r.get(0))?;
-        Ok(Store { conn, household, device })
+        let mut store = Store { conn, household, device };
+        if !store.profiles()?.iter().any(|p| p.browsing_id == PILOT_BROWSING_ID) {
+            store.insert_profile(PILOT_BROWSING_ID)?;
+        }
+        Ok(store)
     }
 
     pub fn household_id(&self) -> &str {
@@ -354,30 +423,43 @@ impl Store {
         &self.device
     }
 
-    /// The profile whose browsing data on this device is `browsing_id`,
-    /// created from `new` the first time.
-    pub fn ensure_profile(&mut self, browsing_id: &str, new: &NewProfile<'_>) -> Result<Profile> {
-        if let Some(profile) = self.profiles()?.into_iter().find(|p| p.browsing_id == browsing_id) {
-            return Ok(profile);
-        }
-        check_avatar(new.avatar)?;
-        let color = normalize_color(new.color)?;
+    /// A new profile, with browsing data of its own on this device.
+    pub fn add_profile(&mut self) -> Result<Profile> {
+        self.insert_profile(&new_id().replace('-', ""))
+    }
+
+    /// A profile whose nickname, color and avatar differ from those the
+    /// profiles already here have, where there are any left to pick.
+    fn insert_profile(&mut self, browsing_id: &str) -> Result<Profile> {
+        let existing = self.profiles()?;
+        let taken = |part: fn(&Profile) -> &str| existing.iter().map(part).collect::<Vec<_>>();
+        let color = pick_default(&COLORS, &taken(|p| &p.color));
+        let avatar = pick_default(&AVATARS, &taken(|p| &p.avatar));
+        let nicknames = taken(|p| &p.nickname);
+        let nickname = (existing.len() + 1..).map(|n| format!("Player {n}")).find(|name| !nicknames.contains(&name.as_str()));
+        let nickname = nickname.expect("an unbounded range of names");
         let id = new_id();
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO profile (id, nickname, color, avatar, role) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, new.nickname, color, new.avatar, new.role.as_str()],
+            params![id, nickname, color, avatar, Role::Parent.as_str()],
         )?;
         tx.execute("INSERT INTO device_profile (browsing_id, profile_id) VALUES (?1, ?2)", [browsing_id, id.as_str()])?;
         tx.commit()?;
-        Ok(Profile { id, browsing_id: browsing_id.into(), nickname: new.nickname.into(), color, avatar: new.avatar.into(), role: new.role })
+        Ok(Profile { id, browsing_id: browsing_id.into(), nickname, color: color.into(), avatar: avatar.into(), role: Role::Parent })
     }
 
-    /// The profiles with browsing data on this device.
+    /// The pilot profile: the one a new install has, and the left pane's in
+    /// a store from before profiles were chosen.
+    pub fn pilot(&self) -> Result<Profile> {
+        self.profiles()?.into_iter().find(|p| p.browsing_id == PILOT_BROWSING_ID).ok_or(Error::NoSuchProfile)
+    }
+
+    /// The profiles with browsing data on this device, oldest first.
     pub fn profiles(&self) -> Result<Vec<Profile>> {
         let mut query = self.conn.prepare(
             "SELECT p.id, d.browsing_id, p.nickname, p.color, p.avatar, p.role
-             FROM profile p JOIN device_profile d ON d.profile_id = p.id ORDER BY d.browsing_id",
+             FROM profile p JOIN device_profile d ON d.profile_id = p.id ORDER BY p.rowid",
         )?;
         let rows = query.query_map([], |r| {
             let role: String = r.get(5)?;
@@ -393,15 +475,38 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Changes a profile's color, its avatar, or both.
-    pub fn set_profile_look(&mut self, id: &str, color: Option<&str>, avatar: Option<&str>) -> Result<()> {
-        let color = color.map(normalize_color).transpose()?;
-        if let Some(avatar) = avatar {
+    /// The profile a pane is on: the one it was last put on, and the pilot
+    /// profile for a pane that has never been put on one.
+    pub fn pane_profile(&self, pane: &str) -> Result<Profile> {
+        let id: Option<String> = self.conn.query_row("SELECT profile_id FROM pane_profile WHERE pane = ?1", [pane], |r| r.get(0)).optional()?;
+        match id {
+            Some(id) => self.profiles()?.into_iter().find(|p| p.id == id).ok_or(Error::NoSuchProfile),
+            None => self.pilot(),
+        }
+    }
+
+    /// Puts a pane on a profile, for this run and the ones after it.
+    pub fn set_pane_profile(&mut self, pane: &str, profile: &str) -> Result<()> {
+        if !self.profiles()?.iter().any(|p| p.id == profile) {
+            return Err(Error::NoSuchProfile);
+        }
+        self.conn.execute(
+            "INSERT INTO pane_profile (pane, profile_id) VALUES (?1, ?2) ON CONFLICT (pane) DO UPDATE SET profile_id = ?2",
+            [pane, profile],
+        )?;
+        Ok(())
+    }
+
+    /// Changes a profile's nickname, color or avatar, or changes nothing.
+    pub fn edit_profile(&mut self, id: &str, edit: ProfileEdit<'_>) -> Result<()> {
+        let nickname = edit.nickname.map(normalize_nickname).transpose()?;
+        let color = edit.color.map(normalize_color).transpose()?;
+        if let Some(avatar) = edit.avatar {
             check_avatar(avatar)?;
         }
         let changed = self.conn.execute(
-            "UPDATE profile SET color = COALESCE(?2, color), avatar = COALESCE(?3, avatar) WHERE id = ?1",
-            params![id, color, avatar],
+            "UPDATE profile SET nickname = COALESCE(?2, nickname), color = COALESCE(?3, color), avatar = COALESCE(?4, avatar) WHERE id = ?1",
+            params![id, nickname, color, edit.avatar],
         )?;
         if changed == 0 { Err(Error::NoSuchProfile) } else { Ok(()) }
     }
@@ -572,41 +677,160 @@ impl Store {
 mod tests {
     use super::*;
 
-    const NEW: NewProfile<'static> = NewProfile { nickname: "Player 1", color: "#E2552D", avatar: "🦊", role: Role::Parent };
-
     fn json(text: &str) -> Value {
         Value::Json(text.into())
     }
 
-    /// A store with one app and two profiles.
+    /// A store with one app and two profiles: the pilot and one added.
     fn store() -> (Store, App, Profile, Profile) {
         let mut store = Store::open_in_memory().unwrap();
         let app = store.add_app("Game", UrlScope::of_page("https://game.example/play/index.html").unwrap()).unwrap();
-        let a = store.ensure_profile("browsing-a", &NEW).unwrap();
-        let b = store.ensure_profile("browsing-b", &NEW).unwrap();
+        let a = store.pilot().unwrap();
+        let b = store.add_profile().unwrap();
         (store, app, a, b)
     }
 
-    #[test]
-    fn a_profile_is_created_once_and_keeps_its_own_id() {
-        let (mut store, _, a, b) = store();
-        assert_eq!(store.ensure_profile("browsing-a", &NEW).unwrap(), a);
-        assert_ne!(a.id, b.id);
-        assert_ne!(a.id, a.browsing_id);
-        assert_eq!(a.color, "#e2552d");
-        assert_eq!(store.profiles().unwrap(), vec![a, b]);
+    /// A store as version 1 left it: one profile per pane, made in pane
+    /// order with these looks, and no record of which pane is on which.
+    fn version_1(path: &Path) -> (String, String) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(&format!("{SCHEMA} PRAGMA user_version = 1;")).unwrap();
+        conn.execute("INSERT INTO household (id) VALUES ('house')", []).unwrap();
+        conn.execute("INSERT INTO device (id, name) VALUES ('device', 'Den PC')", []).unwrap();
+        for (id, browsing, name, color, avatar) in [
+            ("left-id", PILOT_BROWSING_ID, "Player 1", "#e2552d", "🦊"),
+            ("right-id", LEGACY_RIGHT_BROWSING_ID, "Player 2", "#00ff7f", "🐸"),
+        ] {
+            conn.execute("INSERT INTO profile (id, nickname, color, avatar, role) VALUES (?1, ?2, ?3, ?4, 'parent')", [id, name, color, avatar]).unwrap();
+            conn.execute("INSERT INTO device_profile (browsing_id, profile_id) VALUES (?1, ?2)", [browsing, id]).unwrap();
+        }
+        ("left-id".into(), "right-id".into())
+    }
+
+    fn temp_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("bounce-store-test-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]
-    fn a_profile_changes_color_and_avatar() {
-        let (mut store, _, a, _) = store();
-        store.set_profile_look(&a.id, Some("#00FF7f"), None).unwrap();
-        store.set_profile_look(&a.id, None, Some("👩🏽‍🚀")).unwrap();
+    fn a_new_store_has_the_pilot_profile_and_both_panes_on_it() {
+        let store = Store::open_in_memory().unwrap();
+        let pilot = store.pilot().unwrap();
+        assert_eq!(store.profiles().unwrap(), vec![pilot.clone()]);
+        assert_eq!(pilot.browsing_id, PILOT_BROWSING_ID);
+        assert_eq!((pilot.nickname.as_str(), pilot.color.as_str(), pilot.avatar.as_str()), ("Player 1", COLORS[0], AVATARS[0]));
+        assert_ne!(pilot.id.replace('-', ""), pilot.browsing_id);
+        assert_eq!(store.pane_profile("left").unwrap(), pilot);
+        assert_eq!(store.pane_profile("right").unwrap(), pilot);
+    }
+
+    #[test]
+    fn an_added_profile_has_its_own_ids_and_a_look_no_other_has() {
+        let (mut store, _, a, b) = store();
+        assert_ne!(a.id, b.id);
+        assert_ne!(a.browsing_id, b.browsing_id);
+        assert_ne!(b.id.replace('-', ""), b.browsing_id);
+        assert!(browsing_bytes(&b.browsing_id).is_some());
+        assert_eq!((b.nickname.as_str(), b.color.as_str(), b.avatar.as_str()), ("Player 2", COLORS[1], AVATARS[1]));
+        // A look someone already chose is skipped, and so is a name.
+        store.edit_profile(&a.id, ProfileEdit { nickname: Some("Player 3"), color: Some(COLORS[2]), avatar: Some(AVATARS[3]) }).unwrap();
+        let c = store.add_profile().unwrap();
+        assert_eq!((c.nickname.as_str(), c.color.as_str(), c.avatar.as_str()), ("Player 4", COLORS[0], AVATARS[0]));
+        assert_eq!(store.profiles().unwrap().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [&a.id, &b.id, &c.id]);
+        // Past the built-in looks they come round again; every one is valid.
+        for _ in 0..AVATARS.len() {
+            let profile = store.add_profile().unwrap();
+            assert!(check_avatar(&profile.avatar).is_ok() && normalize_color(&profile.color).is_ok());
+        }
+    }
+
+    #[test]
+    fn the_built_in_looks_are_distinct_and_valid() {
+        for (i, avatar) in AVATARS.iter().enumerate() {
+            assert!(check_avatar(avatar).is_ok());
+            assert!(!AVATARS[..i].contains(avatar));
+            // One code point of Unicode 9 or older, with no variation selector.
+            let code = avatar.chars().next().unwrap() as u32;
+            assert!(avatar.chars().count() == 1 && code <= 0x1F991, "{avatar}");
+        }
+        for (i, color) in COLORS.iter().enumerate() {
+            assert_eq!(normalize_color(color).unwrap(), *color);
+            assert!(!COLORS[..i].contains(color));
+        }
+    }
+
+    #[test]
+    fn a_pane_stays_on_the_profile_it_was_put_on() {
+        let dir = temp_dir();
+        let path = dir.join("store.sqlite3");
+        let (a, b) = {
+            let mut store = Store::open(&path, "Den PC").unwrap();
+            let (a, b) = (store.pilot().unwrap(), store.add_profile().unwrap());
+            store.set_pane_profile("right", &b.id).unwrap();
+            assert!(matches!(store.set_pane_profile("left", "nobody"), Err(Error::NoSuchProfile)));
+            // One profile may be open in both panes.
+            store.set_pane_profile("left", &b.id).unwrap();
+            store.set_pane_profile("left", &a.id).unwrap();
+            (a, b)
+        };
+        let store = Store::open(&path, "Den PC").unwrap();
+        assert_eq!(store.pane_profile("left").unwrap(), a);
+        assert_eq!(store.pane_profile("right").unwrap(), b);
+        assert_eq!(store.profiles().unwrap(), vec![a, b]);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_version_1_store_keeps_both_profiles_and_each_pane_on_its_own() {
+        let dir = temp_dir();
+        let path = dir.join("store.sqlite3");
+        let (left, right) = version_1(&path);
+        for _ in 0..2 {
+            let store = Store::open(&path, "Den PC").unwrap();
+            let profiles = store.profiles().unwrap();
+            assert_eq!(profiles.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [&left, &right]);
+            assert_eq!(profiles[0].browsing_id, PILOT_BROWSING_ID);
+            assert_eq!(profiles[1].browsing_id, LEGACY_RIGHT_BROWSING_ID);
+            assert_eq!((profiles[1].color.as_str(), profiles[1].nickname.as_str()), ("#00ff7f", "Player 2"));
+            // The left pane's profile is the pilot profile.
+            assert_eq!(store.pilot().unwrap().id, left);
+            assert_eq!(store.pane_profile("left").unwrap().id, left);
+            assert_eq!(store.pane_profile("right").unwrap().id, right);
+            assert_eq!(store.household_id(), "house");
+        }
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn a_profile_changes_nickname_color_and_avatar() {
+        let (mut store, _, a, b) = store();
+        store.edit_profile(&a.id, ProfileEdit { color: Some("#00FF7f"), ..Default::default() }).unwrap();
+        store.edit_profile(&a.id, ProfileEdit { avatar: Some("👩🏽‍🚀"), ..Default::default() }).unwrap();
+        store.edit_profile(&a.id, ProfileEdit { nickname: Some("  Sam  "), ..Default::default() }).unwrap();
         let now = &store.profiles().unwrap()[0];
-        assert_eq!((now.color.as_str(), now.avatar.as_str()), ("#00ff7f", "👩🏽‍🚀"));
-        assert!(matches!(store.set_profile_look(&a.id, Some("red"), None), Err(Error::BadColor)));
-        assert!(matches!(store.set_profile_look(&a.id, None, Some("ab")), Err(Error::BadAvatar)));
-        assert!(matches!(store.set_profile_look("nobody", None, Some("a")), Err(Error::NoSuchProfile)));
+        assert_eq!((now.nickname.as_str(), now.color.as_str(), now.avatar.as_str()), ("Sam", "#00ff7f", "👩🏽‍🚀"));
+        assert_eq!(now.browsing_id, a.browsing_id);
+        assert_eq!(store.profiles().unwrap()[1], b);
+        let edit = |store: &mut Store, edit| store.edit_profile(&a.id, edit);
+        assert!(matches!(edit(&mut store, ProfileEdit { color: Some("red"), ..Default::default() }), Err(Error::BadColor)));
+        assert!(matches!(edit(&mut store, ProfileEdit { avatar: Some("ab"), ..Default::default() }), Err(Error::BadAvatar)));
+        assert!(matches!(edit(&mut store, ProfileEdit { nickname: Some("  "), ..Default::default() }), Err(Error::BadNickname)));
+        let long = "x".repeat(MAX_NICKNAME_CHARS + 1);
+        // A bad part changes nothing, the good parts beside it included.
+        assert!(matches!(edit(&mut store, ProfileEdit { nickname: Some(&long), avatar: Some("a"), ..Default::default() }), Err(Error::BadNickname)));
+        assert_eq!(store.profiles().unwrap()[0].avatar, "👩🏽‍🚀");
+        assert!(matches!(store.edit_profile("nobody", ProfileEdit { avatar: Some("a"), ..Default::default() }), Err(Error::NoSuchProfile)));
+    }
+
+    #[test]
+    fn a_browsing_id_is_sixteen_bytes_of_hex() {
+        assert_eq!(browsing_bytes(PILOT_BROWSING_ID).unwrap()[..4], [0x9b, 0x1d, 0x6a, 0x1e]);
+        assert_eq!(browsing_bytes(LEGACY_RIGHT_BROWSING_ID).unwrap()[15], 0x02);
+        for bad in ["", "9b1d", "zz1d6a1e6c554a4e9b546c0b4e8f1a01", "9b1d6a1e-6c55-4a4e-9b54-6c0b4e8f1a01", "é".repeat(16).as_str()] {
+            assert_eq!(browsing_bytes(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
@@ -795,24 +1019,18 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_database_gains_titles_and_keeps_its_data() {
-        let dir = std::env::temp_dir().join(format!("bounce-store-test-{}", new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn an_older_database_gains_titles_and_keeps_its_data() {
+        let dir = temp_dir();
         let path = dir.join("store.sqlite3");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(&format!("BEGIN; {SCHEMA} COMMIT;")).unwrap();
-            conn.execute("INSERT INTO household (id) VALUES ('h')", []).unwrap();
-            conn.execute("INSERT INTO device (id, name) VALUES ('d', 'Den PC')", []).unwrap();
-            conn.execute("INSERT INTO app (id, title, origin, path) VALUES ('a', 'Game', 'https://game.example', '/')", []).unwrap();
-        }
+        version_1(&path);
+        Connection::open(&path).unwrap().execute("INSERT INTO app (id, title, origin, path) VALUES ('a', 'Game', 'https://game.example', '/')", []).unwrap();
         let mut store = Store::open(&path, "Den PC").unwrap();
-        assert_eq!(store.household_id(), "h");
+        assert_eq!(store.household_id(), "house");
         assert_eq!(store.apps().unwrap().len(), 1);
         store.allow_title("a", "rom", "Game", None, None).unwrap();
         assert_eq!(store.app_category("a").unwrap(), Choice { own: None, inherited: Category::Candy });
         let version: i64 = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         drop(store);
         // Opening again migrates nothing twice.
         assert_eq!(Store::open(&path, "Den PC").unwrap().titles("a").unwrap().len(), 1);
@@ -821,19 +1039,18 @@ mod tests {
 
     #[test]
     fn the_database_reopens_with_the_same_household_and_data() {
-        let dir = std::env::temp_dir().join(format!("bounce-store-test-{}", new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir();
         let path = dir.join("store.sqlite3");
         let (household, device, app, profile) = {
             let mut store = Store::open(&path, "Den PC").unwrap();
             let app = store.add_app("Game", UrlScope::of_page("https://game.example/").unwrap()).unwrap();
-            let profile = store.ensure_profile("browsing-a", &NEW).unwrap();
+            let profile = store.add_profile().unwrap();
             store.set(Slot { app: &app.id, owner: Owner::Profile(&profile.id) }, "k", &json("1")).unwrap();
             (store.household_id().to_string(), store.device_id().to_string(), app, profile)
         };
-        let mut store = Store::open(&path, "Renamed").unwrap();
+        let store = Store::open(&path, "Renamed").unwrap();
         assert_eq!((store.household_id(), store.device_id()), (household.as_str(), device.as_str()));
-        assert_eq!(store.ensure_profile("browsing-a", &NEW).unwrap(), profile);
+        assert_eq!(store.profiles().unwrap()[1], profile);
         assert_eq!(store.get(Slot { app: &app.id, owner: Owner::Profile(&profile.id) }, "k").unwrap(), Some(json("1")));
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();

@@ -136,7 +136,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use crate::{NewProfile, Role, Store, UrlScope};
+    use crate::{Store, UrlScope};
 
     use super::*;
 
@@ -173,8 +173,7 @@ mod tests {
     #[test]
     fn each_category_has_an_optional_limit_and_counts_time_per_profile_per_day() {
         let mut store = Store::open_in_memory().unwrap();
-        let new = NewProfile { nickname: "Player 1", color: "#e2552d", avatar: "🦊", role: Role::Kid };
-        let profile = store.ensure_profile("browsing-a", &new).unwrap().id;
+        let profile = store.add_profile().unwrap().id;
         assert_eq!(store.category_limit(Category::Candy).unwrap(), None);
         store.set_category_limit(Category::Candy, Some(3_600_000)).unwrap();
         store.set_category_limit(Category::Candy, Some(1_800_000)).unwrap();

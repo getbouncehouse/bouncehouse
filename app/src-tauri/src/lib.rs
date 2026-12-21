@@ -1,6 +1,6 @@
 //! The Bounce House window: a trusted toolbar webview across the top and two
-//! pane webviews side by side, each on its own browsing profile, with
-//! gamepads routed between them.
+//! pane webviews side by side, each on the browsing profile chosen for it,
+//! with gamepads routed between them.
 
 mod gamepad;
 mod native;
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use bounce_core::{Layout, Pane};
 use bounce_input::{Changed, PadId, PadSummary, Route, Router};
 use serde::Serialize;
-use tauri::webview::{PageLoadEvent, WebviewBuilder};
+use tauri::webview::{PageLoadEvent, Webview, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, Runtime, State, Url, WebviewUrl, WindowEvent};
 
@@ -31,13 +31,6 @@ pub struct Shared {
     titles: titles::Titles,
 }
 
-fn pane_index(pane: Pane) -> usize {
-    match pane {
-        Pane::Left => 0,
-        Pane::Right => 1,
-    }
-}
-
 #[derive(Clone, Serialize)]
 struct PaneState {
     url: String,
@@ -51,6 +44,8 @@ struct PaneState {
 #[derive(Clone, Serialize)]
 struct ToolbarState {
     pads: Vec<PadSummary>,
+    /// Every profile, oldest first.
+    profiles: Vec<storage::ProfileSummary>,
     left: PaneState,
     right: PaneState,
     categories: titles::Categories,
@@ -60,13 +55,13 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
     let pads = shared.router.lock().unwrap().pads();
     let urls = shared.urls.lock().unwrap().clone();
     let state = |pane: Pane| {
-        let url = urls[pane_index(pane)].clone();
+        let url = urls[pane.index()].clone();
         let app = shared.storage.app_at(&url);
         let titles = shared.titles.pane_summary(&shared.storage, pane, app.as_deref());
         PaneState { summary: shared.storage.pane_summary(pane, &url), titles, url }
     };
     let (left, right) = (state(Pane::Left), state(Pane::Right));
-    ToolbarState { pads, left, right, categories: titles::categories(&shared.storage) }
+    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, categories: titles::categories(&shared.storage) }
 }
 
 /// Tell the toolbar, and only the toolbar, what changed.
@@ -91,11 +86,7 @@ pub(crate) fn push_snapshots<R: Runtime>(app: &AppHandle<R>, shared: &Shared, ch
 }
 
 fn parse_pane(pane: &str) -> Result<Pane, String> {
-    match pane {
-        "left" => Ok(Pane::Left),
-        "right" => Ok(Pane::Right),
-        _ => Err(format!("no pane {pane:?}")),
-    }
+    Pane::from_name(pane).ok_or_else(|| format!("no pane {pane:?}"))
 }
 
 #[tauri::command]
@@ -221,18 +212,99 @@ async fn set_profile<R: Runtime>(
     app: AppHandle<R>,
     shared: State<'_, Arc<Shared>>,
     pane: String,
+    nickname: Option<String>,
     color: Option<String>,
     avatar: Option<String>,
 ) -> Result<(), String> {
-    let result = storage::set_profile(&app, &shared.storage, parse_pane(&pane)?, color.as_deref(), avatar.as_deref());
+    let edit = bounce_store::ProfileEdit { nickname: nickname.as_deref(), color: color.as_deref(), avatar: avatar.as_deref() };
+    let result = storage::set_profile(&app, &shared.storage, parse_pane(&pane)?, edit);
     notify_toolbar(&app, &shared);
     result
 }
 
+/// Puts a pane on a profile that exists.
+#[tauri::command]
+async fn switch_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, profile: String) -> Result<(), String> {
+    let result = switch_pane(&app, &shared, parse_pane(&pane)?, &profile);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+/// Makes a profile and puts a pane on it.
+#[tauri::command]
+async fn add_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+    let pane = parse_pane(&pane)?;
+    let result = shared.storage.add_profile().and_then(|profile| switch_pane(&app, &shared, pane, &profile));
+    notify_toolbar(&app, &shared);
+    result
+}
+
+/// Puts a pane on another profile. A webview's profile is fixed when it is
+/// built, so the pane's webview is closed and a new one opened in its place,
+/// under the same label, on the address the old one showed. The other pane
+/// and the toolbar are not touched. If the profile cannot be opened or
+/// recorded the pane goes back on the one it had, and the caller hears why.
+fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane, profile: &str) -> Result<(), String> {
+    let storage = &shared.storage;
+    let _one_at_a_time = storage.switching.lock().unwrap();
+    let (old, old_browsing) = storage.pane_browsing(pane)?;
+    let browsing = storage.browsing(profile)?;
+    if old == profile {
+        return Ok(());
+    }
+    let window = app.get_window(WINDOW).ok_or("the window is not open")?;
+    let url = app.get_webview(pane.label()).ok_or("pane is not open")?.url().map_err(|e| e.to_string())?;
+    let reopen = |browsing: [u8; 16]| -> Result<(), String> {
+        if let Some(open) = app.get_webview(pane.label()) {
+            open.close().map_err(|e| e.to_string())?;
+        }
+        open_pane(&window, shared, pane, browsing).map(drop).map_err(|e| e.to_string())
+    };
+    let switched = reopen(browsing).and_then(|()| storage.assign(pane, profile));
+    if switched.is_err()
+        && let Err(e) = reopen(old_browsing)
+    {
+        eprintln!("panes: the {pane} pane could not be reopened: {e}");
+    }
+    // The new webview opened on the start page. It goes to the address only
+    // once its storage script is in, so that page's document runs it.
+    storage.pane_replaced(pane);
+    storage.install_script(app, pane);
+    if let Some(webview) = app.get_webview(pane.label()) {
+        let _ = webview.navigate(url);
+    }
+    switched.map_err(|e| format!("that profile could not be opened: {e}"))
+}
+
+/// Where the window's size puts everything now.
+fn layout<R: Runtime>(window: &tauri::Window<R>) -> tauri::Result<Layout> {
+    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+    Ok(Layout::for_window(size.width, size.height))
+}
+
+/// Opens a pane's webview on the browsing data `browsing` names, showing the start page.
+fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane, browsing: [u8; 16]) -> tauri::Result<Webview<R>> {
+    let rect = layout(window)?.pane(pane);
+    let shared = shared.clone();
+    let builder = WebviewBuilder::new(pane.label(), WebviewUrl::App(START_PAGE.into()))
+        .profile_identifier(browsing)
+        .initialization_script_for_all_frames(GAMEPAD_SHIM)
+        .on_page_load(move |webview, payload| {
+            match payload.event() {
+                PageLoadEvent::Finished => shared.urls.lock().unwrap()[pane.index()] = payload.url().to_string(),
+                // Whatever the old document was playing stops counting.
+                PageLoadEvent::Started => shared.titles.page_left(&shared.storage, pane),
+            }
+            let app = webview.app_handle();
+            let changed = Changed { left: pane == Pane::Left, right: pane == Pane::Right };
+            push_snapshots(app, &shared, changed);
+            notify_toolbar(app, &shared);
+        });
+    window.add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width, rect.height))
+}
+
 fn apply_layout<R: Runtime>(window: &tauri::Window<R>) -> tauri::Result<()> {
-    let scale = window.scale_factor()?;
-    let size = window.inner_size()?.to_logical::<f64>(scale);
-    let layout = Layout::for_window(size.width, size.height);
+    let layout = layout(window)?;
     let place = |label: &str, r: bounce_core::Rect| -> tauri::Result<()> {
         if let Some(w) = window.get_webview(label) {
             w.set_bounds(tauri::Rect {
@@ -249,37 +321,21 @@ fn apply_layout<R: Runtime>(window: &tauri::Window<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-fn open_window<R: Runtime>(app: &tauri::App<R>, shared: Arc<Shared>) -> tauri::Result<()> {
+fn open_window<R: Runtime>(app: &tauri::App<R>, shared: Arc<Shared>) -> Result<(), Box<dyn std::error::Error>> {
     let window = WindowBuilder::new(app, WINDOW)
         .title("Bounce House")
         .inner_size(1280.0, 800.0)
         .min_inner_size(640.0, 360.0)
         .build()?;
-    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
-    let layout = Layout::for_window(size.width, size.height);
-    let rect = |r: bounce_core::Rect| (LogicalPosition::new(r.x, r.y), LogicalSize::new(r.width, r.height));
-
-    let (pos, size) = rect(layout.toolbar);
+    let bar = layout(&window)?.toolbar;
+    let (pos, size) = (LogicalPosition::new(bar.x, bar.y), LogicalSize::new(bar.width, bar.height));
     window.add_child(WebviewBuilder::new(TOOLBAR, WebviewUrl::App("index.html".into())), pos, size)?;
 
+    // Each pane on the profile it was last put on. One that cannot be opened
+    // stops the launch: a pane never opens on some other profile instead.
     for pane in Pane::ALL {
-        let (pos, size) = rect(layout.pane(pane));
-        let shared = shared.clone();
-        let builder = WebviewBuilder::new(pane.label(), WebviewUrl::App(START_PAGE.into()))
-            .profile_identifier(pane.profile_id())
-            .initialization_script_for_all_frames(GAMEPAD_SHIM)
-            .on_page_load(move |webview, payload| {
-                match payload.event() {
-                    PageLoadEvent::Finished => shared.urls.lock().unwrap()[pane_index(pane)] = payload.url().to_string(),
-                    // Whatever the old document was playing stops counting.
-                    PageLoadEvent::Started => shared.titles.page_left(&shared.storage, pane),
-                }
-                let app = webview.app_handle();
-                let changed = Changed { left: pane == Pane::Left, right: pane == Pane::Right };
-                push_snapshots(app, &shared, changed);
-                notify_toolbar(app, &shared);
-            });
-        window.add_child(builder, pos, size)?;
+        let (_, browsing) = shared.storage.pane_browsing(pane)?;
+        open_pane(&window, &shared, pane, browsing)?;
     }
 
     // Not an initialization script: the apps change while the webview lives.
@@ -305,6 +361,8 @@ pub fn run() {
             add_app,
             remove_app,
             set_profile,
+            switch_profile,
+            add_profile,
             allow_title,
             dismiss_title,
             set_title_limit,
