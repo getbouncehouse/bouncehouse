@@ -10,11 +10,18 @@ export interface PadSummary {
   route: Route;
 }
 
-export interface PaneState {
-  url: string;
-  /** The pane's profile: a CSS hex color and a one-character avatar. */
+/** A profile: a nickname, a CSS hex color and a one-character avatar. */
+export interface ProfileSummary {
+  id: string;
+  nickname: string;
   color: string;
   avatar: string;
+}
+
+export interface PaneState {
+  url: string;
+  /** The ID of the profile this pane is on. */
+  profile: string;
   /** The title of the app this pane's page is in, if it is in one. */
   app: string | null;
   /** Whether this pane's page, in no app, has asked to save here. */
@@ -25,6 +32,8 @@ export interface PaneState {
 
 export interface ToolbarState {
   pads: PadSummary[];
+  /** Every profile, oldest first. */
+  profiles: ProfileSummary[];
   left: PaneState;
   right: PaneState;
 }
@@ -37,6 +46,12 @@ export const paneHistory = (pane: PaneName, action: 'back' | 'forward' | 'reload
 export const pageTitle = (pane: PaneName) => invoke<string>('page_title', { pane });
 export const addApp = (pane: PaneName) => invoke<void>('add_app', { pane });
 export const removeApp = (pane: PaneName) => invoke<void>('remove_app', { pane });
-export const setProfile = (pane: PaneName, look: { color?: string; avatar?: string }) => invoke<void>('set_profile', { pane, ...look });
+/** Changes the profile a pane is on. */
+export const setProfile = (pane: PaneName, edit: { nickname?: string; color?: string; avatar?: string }) =>
+  invoke<void>('set_profile', { pane, ...edit });
+/** Puts a pane on another profile. */
+export const switchProfile = (pane: PaneName, profile: string) => invoke<void>('switch_profile', { pane, profile });
+/** Makes a profile and puts a pane on it. */
+export const addProfile = (pane: PaneName) => invoke<void>('add_profile', { pane });
 export const onState = (handler: (state: ToolbarState) => void): Promise<UnlistenFn> =>
   listen<ToolbarState>('state', (event) => handler(event.payload));

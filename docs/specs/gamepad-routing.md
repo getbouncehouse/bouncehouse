@@ -12,6 +12,7 @@ The app reads every gamepad itself and hands each pane only the pads routed to i
 - **`both` shows one pad in both panes at once**, the same input to each.
 - **`off` hides a pad from every pane.**
 - **Must release everything a pad held in a pane when the pad leaves that pane**, by its disconnecting there. A pane it joins sees its current state, held buttons included.
+- **Never change a route when a pane changes profile**: the pane's new webview (`docs/specs/panes.md` -> "Profiles") gets its snapshots.
 
 The toolbar lists connected pads in connection order and sets their routes.
 

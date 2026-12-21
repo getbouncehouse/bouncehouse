@@ -1,6 +1,6 @@
 # Bounce House
 
-A split-screen browser for playing together on one computer. Two panes sit side by side, each signed in separately, and each gamepad goes to the left pane, the right pane, or both.
+A split-screen browser for playing together on one computer. Two panes sit side by side, and each gamepad goes to the left pane, the right pane, or both. Both panes start as one browser; a second player, with sign-ins and saves of their own, is one click from either pane.
 
 **Status** — Early. The first build opens two panes on the system webview and routes gamepads between them. Installers from CI are unsigned.
 
