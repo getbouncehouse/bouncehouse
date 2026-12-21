@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-title-category"
+description = "Enables the set_title_category command without any pre-configured scope."
+commands.allow = ["set_title_category"]
+
+[[permission]]
+identifier = "deny-set-title-category"
+description = "Denies the set_title_category command without any pre-configured scope."
+commands.deny = ["set_title_category"]

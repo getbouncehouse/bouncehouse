@@ -205,11 +205,38 @@
     });
   };
 
+  // Outside Bounce House no parent is asked: every title is allowed, with no limit.
+  const titleProblem = (id) => {
+    if (typeof id !== 'string') return 'a title ID is a string';
+    const length = utf8Length(id);
+    return length < 1 || length > 128 ? 'a title ID is 1 to 128 UTF-8 bytes' : null;
+  };
+  const allowed = (id) =>
+    new Promise((resolve) => resolve()).then(() => {
+      const problem = titleProblem(id);
+      if (problem) throw new TypeError(problem);
+      return Object.freeze({ id, approved: true, remainingMs: null });
+    });
+  const titles = Object.freeze({
+    get: allowed,
+    request: (title) =>
+      allowed(title === null || typeof title !== 'object' ? undefined : title.id).then((status) => {
+        if (typeof title.name !== 'string') throw new TypeError('a title name is a string');
+        return status;
+      }),
+    play: (id) => (id === null || id === undefined ? Promise.resolve(undefined) : allowed(id)),
+    onChange: (listener) => {
+      if (typeof listener !== 'function') throw new TypeError('onChange takes a function');
+      return () => {};
+    },
+  });
+
   const bounce = Object.freeze({
     version: 1,
     player: Object.freeze({ id: 'local-player', color: '#888888', avatar: '🙂' }),
     storage: area('storage'),
     shared: area('shared'),
+    titles,
   });
   // Not writable and not configurable, as inside Bounce House.
   Object.defineProperty(window, 'bounce', { value: bounce, enumerable: true });

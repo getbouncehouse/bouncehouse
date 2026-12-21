@@ -17,6 +17,26 @@ export interface BounceArea {
   onChange(listener: (key: string, value: BounceValue | undefined) => void): () => void;
 }
 
+/** A title's status: whether a parent allowed it, and how long this player has left with it today. */
+export interface BounceTitle {
+  readonly id: string;
+  readonly approved: boolean;
+  /** Milliseconds left today, or `null` when there is no limit (or it is not allowed). */
+  readonly remainingMs: number | null;
+}
+
+/** Things inside this app, such as game files, that a parent allows one by one, each with its own daily time. */
+export interface BounceTitles {
+  /** Its status, without asking anyone. */
+  get(id: string): Promise<BounceTitle>;
+  /** Its status; if it is not allowed, a parent is asked in the toolbar, and `onChange` reports the answer. */
+  request(title: { id: string; name: string }): Promise<BounceTitle>;
+  /** Starts counting this player's time with an allowed title; rejects if it is not allowed or has no time left today. `play(null)` stops counting. */
+  play(id: string | null): Promise<BounceTitle | undefined>;
+  /** Hears a title change: allowed, disallowed, a new limit, or time up (`remainingMs` 0). Stop playing within 20 seconds. */
+  onChange(listener: (title: BounceTitle) => void): () => void;
+}
+
 export interface Bounce {
   readonly version: 1;
   readonly player: { readonly id: string; readonly color: string; readonly avatar: string };
@@ -24,6 +44,8 @@ export interface Bounce {
   readonly storage: BounceArea;
   /** The household's data for this app. */
   readonly shared: BounceArea;
+  /** Titles a parent allows one by one. Check `'titles' in bounce` before using it. */
+  readonly titles: BounceTitles;
 }
 
 declare global {

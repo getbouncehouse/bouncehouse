@@ -19,6 +19,7 @@ A document of an app (see "Apps") has `window.bounce`:
 | `delete(key)` | Resolves whether or not the key had a value. |
 | `keys(prefix?)` | Resolves to the keys that have a value, in code point order, optionally only those starting with `prefix`. |
 | `onChange(listener)` | Calls `listener(key, value)` for each write another document makes to an entry this one sees, with `undefined` for a delete. Returns a function that stops it. |
+| `titles` | `docs/specs/titles.md`. |
 
 - **Must define `bounce` at document start, complete and frozen, as a property the page can neither write nor reconfigure** (rationale).
 - **Must define `bounce` only in a top-level document inside an app's URL scope, and in that document's same-origin frames.** Every other document has no `bounce` property at all. A frame's `bounce` belongs to the top document's app whatever the frame's own URL, and is made of the frame's own window's objects.
@@ -84,6 +85,7 @@ One SQLite database the app owns, `store/household.sqlite3` in its local data di
 | App | Its ID, title and URL scope. |
 | Entry | The current value or deletion, with its metadata. |
 | Prior version | The last five values an entry had on this device. |
+| Title, play time, categories | `docs/specs/titles.md` -> "Records". |
 
 - **Must keep a profile's household-wide ID separate from its browsing-data identifier** (`docs/specs/panes.md` -> "Profiles"), which only this device's record holds.
 - **Never store an entry in a webview profile.**

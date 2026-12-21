@@ -24,7 +24,7 @@ describe('the fallback script', () => {
     const { bounce } = page();
     expect(bounce.version).toBe(1);
     expect(bounce.player).toEqual({ id: 'local-player', color: '#888888', avatar: '🙂' });
-    expect(Object.keys(bounce)).toEqual(['version', 'player', 'storage', 'shared']);
+    expect(Object.keys(bounce)).toEqual(['version', 'player', 'storage', 'shared', 'titles']);
     expect(Object.keys(bounce.storage)).toEqual(['get', 'set', 'delete', 'keys', 'onChange']);
   });
 
@@ -201,5 +201,17 @@ describe('the fallback script', () => {
     expect(await window.bounce.storage.keys()).toEqual(['a', 'b']);
     await window.bounce.storage.delete('b');
     expect(await window.bounce.storage.keys()).toEqual(['a']);
+  });
+});
+
+describe('titles in the fallback', () => {
+  it('allows every title, with no limit, asking nobody', async () => {
+    const { bounce } = page();
+    expect({ ...(await bounce.titles.request({ id: 'rom', name: 'Game' })) }).toEqual({ id: 'rom', approved: true, remainingMs: null });
+    expect((await bounce.titles.play('rom'))?.approved).toBe(true);
+    expect(await bounce.titles.play(null)).toBeUndefined();
+    expect(typeof bounce.titles.onChange(() => {})).toBe('function');
+    expect((await failure(bounce.titles.get('')))?.name).toBe('TypeError');
+    expect((await failure(bounce.titles.request({ id: 'rom' } as never)))?.name).toBe('TypeError');
   });
 });

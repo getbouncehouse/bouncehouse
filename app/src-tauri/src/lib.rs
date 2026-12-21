@@ -5,6 +5,7 @@
 mod gamepad;
 mod native;
 mod storage;
+mod titles;
 
 use std::sync::{Arc, Mutex};
 
@@ -27,6 +28,7 @@ pub struct Shared {
     router: Mutex<Router>,
     urls: Mutex<[String; 2]>,
     storage: storage::Storage,
+    titles: titles::Titles,
 }
 
 #[derive(Clone, Serialize)]
@@ -34,6 +36,8 @@ struct PaneState {
     url: String,
     #[serde(flatten)]
     summary: storage::PaneSummary,
+    #[serde(flatten)]
+    titles: titles::PaneTitles,
 }
 
 /// What the toolbar shows.
@@ -44,6 +48,7 @@ struct ToolbarState {
     profiles: Vec<storage::ProfileSummary>,
     left: PaneState,
     right: PaneState,
+    categories: titles::Categories,
 }
 
 fn toolbar_state(shared: &Shared) -> ToolbarState {
@@ -51,10 +56,12 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
     let urls = shared.urls.lock().unwrap().clone();
     let state = |pane: Pane| {
         let url = urls[pane.index()].clone();
-        PaneState { summary: shared.storage.pane_summary(pane, &url), url }
+        let app = shared.storage.app_at(&url);
+        let titles = shared.titles.pane_summary(&shared.storage, pane, app.as_deref());
+        PaneState { summary: shared.storage.pane_summary(pane, &url), titles, url }
     };
     let (left, right) = (state(Pane::Left), state(Pane::Right));
-    ToolbarState { pads, profiles: shared.storage.profiles(), left, right }
+    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, categories: titles::categories(&shared.storage) }
 }
 
 /// Tell the toolbar, and only the toolbar, what changed.
@@ -131,6 +138,71 @@ async fn page_title<R: Runtime>(app: AppHandle<R>, pane: String) -> Result<Strin
 #[tauri::command]
 async fn remove_app<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
     let result = storage::remove_app(&app, &shared.storage, parse_pane(&pane)?);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn allow_title<R: Runtime>(
+    app: AppHandle<R>,
+    shared: State<'_, Arc<Shared>>,
+    pane: String,
+    category: Option<String>,
+    limit_minutes: Option<u32>,
+) -> Result<(), String> {
+    let category = category.as_deref().map(titles::parse_category).transpose()?;
+    let result = titles::allow(&app, &shared, parse_pane(&pane)?, category, limit_minutes);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+fn dismiss_title<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+    titles::dismiss(&shared, parse_pane(&pane)?);
+    notify_toolbar(&app, &shared);
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_title_limit<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, limit_minutes: Option<u32>) -> Result<(), String> {
+    let result = titles::set_limit(&app, &shared, parse_pane(&pane)?, limit_minutes);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_title_category<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, category: Option<String>) -> Result<(), String> {
+    let category = category.as_deref().map(titles::parse_category).transpose()?;
+    let result = titles::set_title_category(&app, &shared, parse_pane(&pane)?, category);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_app_category<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, category: Option<String>) -> Result<(), String> {
+    let category = category.as_deref().map(titles::parse_category).transpose()?;
+    let result = titles::set_app_category(&app, &shared, parse_pane(&pane)?, category);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_default_category<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, category: String) -> Result<(), String> {
+    let result = titles::set_default_category(&app, &shared, titles::parse_category(&category)?);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_category_limit<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, category: String, limit_minutes: Option<u32>) -> Result<(), String> {
+    let result = titles::set_category_limit(&app, &shared, titles::parse_category(&category)?, limit_minutes);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn disallow_title<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+    let result = titles::disallow(&app, &shared, parse_pane(&pane)?);
     notify_toolbar(&app, &shared);
     result
 }
@@ -218,8 +290,10 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
         .profile_identifier(browsing)
         .initialization_script_for_all_frames(GAMEPAD_SHIM)
         .on_page_load(move |webview, payload| {
-            if payload.event() == PageLoadEvent::Finished {
-                shared.urls.lock().unwrap()[pane.index()] = payload.url().to_string();
+            match payload.event() {
+                PageLoadEvent::Finished => shared.urls.lock().unwrap()[pane.index()] = payload.url().to_string(),
+                // Whatever the old document was playing stops counting.
+                PageLoadEvent::Started => shared.titles.page_left(&shared.storage, pane),
             }
             let app = webview.app_handle();
             let changed = Changed { left: pane == Pane::Left, right: pane == Pane::Right };
@@ -278,7 +352,26 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: Arc<Shared>) -> Result<(
 
 pub fn run() {
     let commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
-        Box::new(tauri::generate_handler![get_state, set_route, navigate, pane_history, page_title, add_app, remove_app, set_profile, switch_profile, add_profile]);
+        Box::new(tauri::generate_handler![
+            get_state,
+            set_route,
+            navigate,
+            pane_history,
+            page_title,
+            add_app,
+            remove_app,
+            set_profile,
+            switch_profile,
+            add_profile,
+            allow_title,
+            dismiss_title,
+            set_title_limit,
+            set_title_category,
+            set_app_category,
+            set_default_category,
+            set_category_limit,
+            disallow_title
+        ]);
     tauri::Builder::default()
         // A pane's one call is taken here, not as a generated command: who is
         // calling must be read as the message arrives, before any thread hop.
@@ -298,10 +391,12 @@ pub fn run() {
                 router: Mutex::new(Router::new()),
                 urls: Mutex::new([String::new(), String::new()]),
                 storage: storage::Storage::open(&dir.join("household.sqlite3"))?,
+                titles: titles::Titles::default(),
             });
             app.manage(shared.clone());
             open_window(app, shared.clone())?;
             gamepad::spawn(app.handle().clone(), shared.clone());
+            titles::spawn(app.handle().clone(), shared.clone());
             Ok(())
         })
         .run(tauri::generate_context!())

@@ -35,4 +35,20 @@ const stop = bounce.storage.onChange((key, value) => {})
 - **Saves do not move by themselves.** Until a parent allows your page, a player's progress is in the fallback's `localStorage`; afterwards `bounce.storage` starts empty. To carry progress over, read the old keys from `localStorage` on the first run where `bounce.player.id` is not `"local-player"` and `set` them.
 - **Check `bounce.version`** before relying on a member this page does not list. Existing members never change meaning.
 
+## Titles
+
+An app with many things inside it, such as game files, can ask a parent to allow each one, and keep to the daily limits a parent sets: one for the title, if any, and one for its category, candy or veggies. `remainingMs` is the lesser. Check `bounce.titles` before using it.
+
+```js
+let t = await bounce.titles.request({ id: gameHash, name: "Concentration Room" })
+// { id, approved, remainingMs }: remainingMs is null when there is no limit
+if (t.approved) t = await bounce.titles.play(gameHash)   // rejects when not allowed or out of time
+bounce.titles.onChange(t => { if (!t.approved || t.remainingMs === 0) saveAndStop() })
+await bounce.titles.play(null)                           // stopped playing
+```
+
+- **`request`** shows a parent the name, and resolves at once; `onChange` hears the answer.
+- **Stop by yourself** when time runs out: Bounce House reloads the pane 20 seconds later.
+- The fallback allows every title, with no limit.
+
 The fallback keeps everything in this browser's `localStorage` for the page's origin, under keys starting `bounce:1:`, with a `Uint8Array` held as base64. There `onChange` hears other tabs of the same origin.

@@ -32,6 +32,8 @@ jobs:
       - run: pnpm test:checks
       - name: Toolbar and shim tests
         run: pnpm -C app test
+      - name: Retro player tests
+        run: pnpm -C retro test
 
   build:
     name: Build ${{ matrix.name }}
