@@ -1,11 +1,18 @@
 // The `bounce` fallback: include this file with a script tag, before the
-// scripts that use `bounce`. Inside Bounce House it does nothing, because
-// `window.bounce` is already there. Anywhere else it defines the same object
-// over localStorage, with one placeholder player, so the same page runs in
-// any browser. No dependencies. What each member does: README.md, beside this file.
+// scripts that use `bounce`. Where Bounce House has `window.bounce` ready it
+// does nothing. Anywhere else it defines the same object over localStorage,
+// with one placeholder player, so the same page runs in any browser; inside
+// Bounce House it first asks for the real one, which a parent then allows.
+// No dependencies. What each member does: README.md, beside this file.
 (() => {
   'use strict';
   if (typeof window === 'undefined' || Object.prototype.hasOwnProperty.call(window, 'bounce')) return;
+
+  // Inside Bounce House, before this page is an app: ask to become one. The
+  // toolbar shows that progress is not being saved there until someone agrees.
+  try {
+    if (typeof window.__bouncehouseOffer === 'function') window.__bouncehouseOffer();
+  } catch {}
 
   const MAX_KEY_BYTES = 256;
   const MAX_VALUE_BYTES = 1 << 20;

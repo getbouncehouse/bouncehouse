@@ -28,7 +28,17 @@ describe('the fallback script', () => {
     expect(Object.keys(bounce.storage)).toEqual(['get', 'set', 'delete', 'keys', 'onChange']);
   });
 
+  it('asks Bounce House for the real one where it can, and still works meanwhile', async () => {
+    const window = page('window.offers = 0; window.__bouncehouseOffer = () => { window.offers++; };');
+    expect((window as unknown as { offers: number }).offers).toBe(1);
+    await window.bounce.storage.set('k', 1);
+    expect(await window.bounce.storage.get('k')).toBe(1);
+    expect(page('window.__bouncehouseOffer = () => { throw new Error("no"); };').bounce.version).toBe(1);
+  });
+
   it('does nothing where bounce is already defined', () => {
+    const offered = page('window.offers = 0; window.__bouncehouseOffer = () => { window.offers++; }; Object.defineProperty(window, "bounce", { value: {} })');
+    expect((offered as unknown as { offers: number }).offers).toBe(0);
     const window = page('Object.defineProperty(window, "bounce", { value: { version: 1, injected: true } })');
     expect(window.bounce).toEqual({ version: 1, injected: true });
     expect(window.localStorage.length).toBe(0);

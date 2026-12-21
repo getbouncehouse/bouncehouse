@@ -133,6 +133,11 @@ async fn add_app<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, 
 }
 
 #[tauri::command]
+async fn page_title<R: Runtime>(app: AppHandle<R>, pane: String) -> Result<String, String> {
+    storage::page_title(&app, parse_pane(&pane)?)
+}
+
+#[tauri::command]
 async fn remove_app<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
     let result = storage::remove_app(&app, &shared.storage, parse_pane(&pane)?);
     notify_toolbar(&app, &shared);
@@ -217,7 +222,7 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: Arc<Shared>) -> tauri::R
 
 pub fn run() {
     let commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
-        Box::new(tauri::generate_handler![get_state, set_route, navigate, pane_history, add_app, remove_app, set_profile]);
+        Box::new(tauri::generate_handler![get_state, set_route, navigate, pane_history, page_title, add_app, remove_app, set_profile]);
     tauri::Builder::default()
         // A pane's one call is taken here, not as a generated command: who is
         // calling must be read as the message arrives, before any thread hop.

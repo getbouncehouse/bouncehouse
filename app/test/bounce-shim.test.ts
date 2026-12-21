@@ -43,7 +43,7 @@ function page(url: string, options: { gamepads?: boolean; before?: string; answe
       const envelope = JSON.parse(message);
       const call: Call = envelope.payload;
       calls.push(call);
-      if (options.answer === false) return;
+      if (options.answer === false || (call.op as string) === 'offer') return;
       const at = `${call.area}:${call.key}`;
       // Answers and changes arrive later, as evaluated script does.
       setTimeout(() => {
@@ -107,6 +107,29 @@ describe('where bounce is defined', () => {
     const before = window.bounce;
     window.eval(`${SHIM}(${JSON.stringify({ key: KEY, apps: APPS })})`);
     expect(window.bounce).toBe(before);
+  });
+});
+
+describe('a document outside every app', () => {
+  type Offering = Win & { __bouncehouseOffer(): void };
+
+  it('can offer itself, once, saying nothing but that it did', () => {
+    const { window, posted } = page('https://other.example/play/');
+    expect(posted).toEqual([]);
+    (window as Offering).__bouncehouseOffer();
+    (window as Offering).__bouncehouseOffer();
+    expect(posted.map((message) => JSON.parse(message))).toEqual([
+      { cmd: 'bounce_call', callback: 0, error: 0, options: { customProtocolIpcBlocked: true }, __TAURI_INVOKE_KEY__: KEY, payload: { op: 'offer' } },
+    ]);
+    expect('bounce' in window).toBe(false);
+  });
+
+  it('cannot offer from a frame, or once it is an app', () => {
+    const { window } = page('https://other.example/', { gamepads: true });
+    const child = window.document.body.appendChild(window.document.createElement('iframe')).contentWindow as unknown as Win;
+    child.eval(`${SHIM}(${JSON.stringify({ key: KEY, apps: APPS })})`);
+    expect('__bouncehouseOffer' in child).toBe(false);
+    expect('__bouncehouseOffer' in page('https://game.example/').window).toBe(false);
   });
 });
 

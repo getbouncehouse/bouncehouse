@@ -1,6 +1,6 @@
 # `bounce`: storage for a page running in Bounce House
 
-A page added to Bounce House as an app has `window.bounce` before its first script runs. To run the same page in any browser, include [`bounce.js`](bounce.js) with a script tag ahead of your own scripts: inside Bounce House it does nothing, elsewhere it defines the same object over `localStorage` with one placeholder player. Types are in [`bounce.d.ts`](bounce.d.ts).
+Include [`bounce.js`](bounce.js) with a script tag ahead of your own scripts, and `window.bounce` is there for them everywhere. In any browser it is the same object over `localStorage`, with one placeholder player. In Bounce House the script also offers your page to the household: the toolbar warns that the page is not saving, a parent allows it, and the page reloads with the real `bounce`, defined before its first script runs. Types are in [`bounce.d.ts`](bounce.d.ts).
 
 ```js
 bounce.version            // 1
@@ -31,7 +31,8 @@ const stop = bounce.storage.onChange((key, value) => {})
 - **Values** are anything `JSON.stringify` accepts, or a `Uint8Array`. A JSON value comes back as `JSON.parse` of its text, so a `Date` returns as a string and `undefined` properties are dropped; a `Uint8Array` comes back as a `Uint8Array`. Other typed arrays and `ArrayBuffer` are refused: wrap them in a `Uint8Array`.
 - **Limits**: 1 MB (1,048,576 bytes) per value; 5 MB per player in `bounce.storage` and 5 MB in `bounce.shared`, counting keys and values.
 - **There are no transactions.** Two players writing the same `shared` key overwrite each other, last write wins; give each player their own key (`"scores/" + bounce.player.id`) and combine on read.
-- **`bounce` cannot be replaced**, so a classic script must not declare a top-level `let bounce` or `const bounce`: that is a `SyntaxError`. Use `window.bounce` directly, or declare inside a module or a function.
+- **`bounce` cannot be replaced**, so a classic script must not declare a top-level `let bounce` or `const bounce`: that is a `SyntaxError`, and a top-level `var bounce = …` does not replace it. Use `window.bounce` directly, or declare inside a module or a function.
+- **Saves do not move by themselves.** Until a parent allows your page, a player's progress is in the fallback's `localStorage`; afterwards `bounce.storage` starts empty. To carry progress over, read the old keys from `localStorage` on the first run where `bounce.player.id` is not `"local-player"` and `set` them.
 - **Check `bounce.version`** before relying on a member this page does not list. Existing members never change meaning.
 
 The fallback keeps everything in this browser's `localStorage` for the page's origin, under keys starting `bounce:1:`, with a `Uint8Array` held as base64. There `onChange` hears other tabs of the same origin.

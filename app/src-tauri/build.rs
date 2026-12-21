@@ -2,7 +2,7 @@ fn main() {
     // Listing the app's commands makes each one need a permission, so only
     // the webviews a capability names can call them: capabilities/toolbar.json.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
-        tauri_build::AppManifest::new().commands(&["get_state", "set_route", "navigate", "pane_history", "add_app", "remove_app", "set_profile", "bounce_call"]),
+        tauri_build::AppManifest::new().commands(&["get_state", "set_route", "navigate", "pane_history", "page_title", "add_app", "remove_app", "set_profile", "bounce_call"]),
     ))
     .expect("failed to run tauri-build");
 }

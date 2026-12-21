@@ -86,6 +86,9 @@ pub struct Storage {
     scripts: [Arc<DocumentScript>; 2],
     /// Store work runs on one thread, in the order the calls arrived.
     jobs: Mutex<mpsc::Sender<Job>>,
+    /// The scope of the page that last offered itself as an app in each pane,
+    /// this run. Nothing but a person's answer turns one into an app.
+    offers: Mutex<[Option<UrlScope>; 2]>,
 }
 
 impl Storage {
@@ -107,6 +110,7 @@ impl Storage {
             directory: RwLock::new(directory),
             scripts: Default::default(),
             jobs: Mutex::new(jobs),
+            offers: Default::default(),
         })
     }
 
@@ -158,12 +162,20 @@ impl Storage {
     pub fn pane_summary(&self, pane: Pane, url: &str) -> PaneSummary {
         let directory = self.directory.read().unwrap();
         let profile = &directory.profiles[pane_index(pane)];
+        let app = directory.resolve(url);
         PaneSummary {
             color: profile.color.clone(),
             avatar: profile.avatar.clone(),
-            app: directory.resolve(url).map(|app| app.title.clone()),
-            can_add: UrlScope::of_page(url).is_some(),
+            app: app.map(|app| app.title.clone()),
+            offered: app.is_none() && self.offered(pane, url),
+            origin: app.map(|app| app.scope.origin.clone()).or_else(|| UrlScope::of_page(url).map(|scope| scope.origin)),
         }
+    }
+
+    /// Whether the page at `url` in a pane has offered itself as an app.
+    fn offered(&self, pane: Pane, url: &str) -> bool {
+        let scope = UrlScope::of_page(url);
+        scope.is_some() && self.offers.lock().unwrap()[pane_index(pane)] == scope
     }
 }
 
@@ -173,8 +185,10 @@ pub struct PaneSummary {
     pub avatar: String,
     /// The title of the app this pane's page is in.
     pub app: Option<String>,
-    /// Whether this pane's page could be added as an app.
-    pub can_add: bool,
+    /// Whether this pane's page, in no app, has offered itself as one.
+    pub offered: bool,
+    /// The origin of that app, or of this pane's page.
+    pub origin: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -256,9 +270,17 @@ pub fn call<R: Runtime>(invoke: Invoke<R>) {
     let webview = invoke.message.webview();
     let Some(pane) = Pane::from_label(webview.label()) else { return };
     let InvokeBody::Json(payload) = invoke.message.payload() else { return };
-    let Ok(call) = serde_json::from_value::<Call>(payload.clone()) else { return };
     let shared = webview.state::<Arc<Shared>>().inner().clone();
     let storage = &shared.storage;
+    if payload.get("op").and_then(|op| op.as_str()) == Some("offer") {
+        // Which page offered is read here, never sent.
+        if let Some(scope) = webview.url().ok().and_then(|url| UrlScope::of_page(url.as_str())) {
+            storage.offers.lock().unwrap()[pane_index(pane)] = Some(scope);
+            crate::notify_toolbar(webview.app_handle(), &shared);
+        }
+        return;
+    }
+    let Ok(call) = serde_json::from_value::<Call>(payload.clone()) else { return };
 
     let stamped = webview.url().ok().and_then(|url| {
         let directory = storage.directory.read().unwrap();
@@ -367,17 +389,24 @@ fn apply<R: Runtime>(handle: &AppHandle<R>, storage: &Storage, stale: impl Fn(Pa
     Ok(())
 }
 
-/// Adds the page a pane shows as an app: its origin and directory as the
-/// scope, its title as the title.
+/// What to call the page a pane shows: its title, or failing that its address.
+pub fn page_title<R: Runtime>(handle: &AppHandle<R>, pane: Pane) -> Result<String, String> {
+    let webview = handle.get_webview(pane.label()).ok_or("pane is not open")?;
+    let url = webview.url().map_err(|e| e.to_string())?;
+    let address = || UrlScope::of_page(url.as_str()).map_or_else(|| url.to_string(), |scope| format!("{}{}", scope.origin, scope.path));
+    Ok(crate::native::document_title(&webview).unwrap_or_else(address).chars().take(200).collect())
+}
+
+/// Adds the page a pane shows as an app, once that page has offered itself:
+/// its origin and directory as the scope, its title as the title.
 pub fn add_app<R: Runtime>(handle: &AppHandle<R>, storage: &Storage, pane: Pane) -> Result<(), String> {
     let webview = handle.get_webview(pane.label()).ok_or("pane is not open")?;
     let url = webview.url().map_err(|e| e.to_string())?;
     let scope = UrlScope::of_page(url.as_str()).ok_or("this page cannot be an app")?;
-    let title: String = crate::native::document_title(&webview)
-        .unwrap_or_else(|| format!("{}{}", scope.origin, scope.path))
-        .chars()
-        .take(200)
-        .collect();
+    if !storage.offered(pane, url.as_str()) {
+        return Err("this page has not asked to save here".into());
+    }
+    let title = page_title(handle, pane)?;
     let added = storage.store.lock().unwrap().add_app(&title, scope).map_err(|e| e.to_string())?;
     apply(handle, storage, |_, url| url::Url::parse(url).is_ok_and(|url| added.scope.contains(&url)))
 }
@@ -453,6 +482,31 @@ mod tests {
         assert_eq!(directory.token(Pane::Left, &app), None);
         assert_eq!(directory.resolve("https://game.example/play/x").map(|a| a.id.as_str()), None);
         assert_eq!(directory.resolve("https://other.example/x").map(|a| a.id.as_str()), Some(other.id.as_str()));
+    }
+
+    #[test]
+    fn an_offer_is_for_one_pane_and_the_scope_it_came_from() {
+        let dir = std::env::temp_dir().join(format!("bounce-offer-test-{}", bounce_store::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Storage::open(&dir.join("store.sqlite3")).unwrap();
+        let page = "https://game.example/play/index.html";
+        assert!(!storage.offered(Pane::Left, page));
+        storage.offers.lock().unwrap()[0] = UrlScope::of_page(page);
+        assert!(storage.offered(Pane::Left, "https://game.example/play/level2.html?x"));
+        assert!(!storage.offered(Pane::Right, page));
+        assert!(!storage.offered(Pane::Left, "https://game.example/other/"));
+        assert!(!storage.offered(Pane::Left, "https://evil.example/play/index.html"));
+        assert!(!storage.offered(Pane::Left, "about:blank"));
+        let summary = storage.pane_summary(Pane::Left, page);
+        assert!(summary.offered && summary.app.is_none());
+        assert_eq!(summary.origin.as_deref(), Some("https://game.example"));
+        // Once it is an app there is nothing left to offer.
+        storage.store.lock().unwrap().add_app("Game", UrlScope::of_page(page).unwrap()).unwrap();
+        storage.reload().unwrap();
+        let summary = storage.pane_summary(Pane::Left, page);
+        assert!(!summary.offered && summary.app.as_deref() == Some("Game"));
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

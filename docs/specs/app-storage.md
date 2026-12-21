@@ -42,9 +42,15 @@ An **app** is a page added to the household: a title, an app ID (a UUID) and a *
 - **Must apply an added or removed app without a restart**: every pane's next document sees it, and a pane showing a page in that app's scope reloads.
 - Apps that share an origin share the browser's same-origin trust: a scope separates their entries, not their scripts.
 
-The toolbar adds a pane's page as an app (☆), with its origin and directory as the scope and its document title as the title, and removes the app a pane's page is in (★). Both are provisional (**storage-next**).
+A page becomes an app by an **offer**: a top-level document outside every app calls `window.__bouncehouseOffer()`, which `sdk/bounce.js` does for it, and the toolbar then warns beside that pane's address that the page is not saving, and asks a parent to allow it.
 
-Source of truth: `resolve` in `crates/bounce-store/src/scope.rs`; `add_app` in `app/src-tauri/src/storage.rs`.
+- **Must add an app only for a page that offered, in the pane it offered from, while that pane still shows a page in the offered scope.** Nothing else adds one: not a page, and not the toolbar by itself.
+- **Must take the app's scope and title in Rust**, the scope from the origin and directory of the pane's URL and the title from its document; an offer carries nothing (rationale).
+- **Must make allowing and stopping household-wide**: one answer covers every profile, and stopping removes the app.
+- **Must say, wherever the toolbar asks, that the page will see each player's avatar and color and nothing else about them, and that the answer is a parent's.** Nothing checks that a parent answered (**storage-next**).
+- **Never copy what `sdk/bounce.js` kept in `localStorage` into the app's entries** (rationale).
+
+Source of truth: `resolve` in `crates/bounce-store/src/scope.rs`; `add_app` and `offered` in `app/src-tauri/src/storage.rs`; `SaveChip` in `app/src/Toolbar.tsx`.
 
 ## Entries
 
@@ -92,7 +98,7 @@ Source of truth: `Store` in `crates/bounce-store/src/lib.rs`; `Storage` in `app/
 
 A page's call leaves through the webview's `postMessage` channel as one Tauri command, `bounce_call`. The answer, and other documents' changes, come back as script the app evaluates in the pane's top frame, which calls `window.__bouncehouseStore`.
 
-- **Must give panes `bounce_call` and nothing else.** `app/src-tauri/capabilities/panes.json` names the two pane webviews and that one permission, and no toolbar command ever joins it.
+- **Must give panes `bounce_call` and nothing else.** `app/src-tauri/capabilities/panes.json` names the two pane webviews and that one permission, and no toolbar command ever joins it. An offer ("Apps") is a `bounce_call` too, the only one served outside an app.
 - **Must stamp the app and the profile in Rust, from the pane's label and its top-level URL as the message arrives**, on the main thread before any other thread touches it, and never from anything the page sends (rationale).
 - **Must refuse a call that does not carry the token issued to that pane for that app.** A token is random, made per run, and narrows the stamp without replacing it: it keeps a document that was unloaded, or that moved its URL into another app's scope, from being taken for the app now showing (rationale).
 - **Never depend on a request the page's Content-Security-Policy can veto**: no `fetch`, no custom protocol (rationale).
@@ -109,7 +115,8 @@ Source of truth: `call` in `app/src-tauri/src/storage.rs`; `DocumentScript` in `
 **Scope: storage-next** — near-term, in order:
 
 1. **Run it on macOS.** Nothing in "Bridge" has run on WKWebView; check it there with `app/storagetest.html` before a release.
-2. **Parent settings** in place of the toolbar's ☆ and profile chip: an app's title and scope, a profile's nickname and role, an avatar picker.
-3. **Prior versions for a parent**: restore and export.
-4. **Sync** between the devices of a household, merging on the reserved metadata.
-5. **A window a page opens** is a top-level document of its own: decide whether it has `bounce` once `docs/specs/panes.md` settles where it opens.
+2. **A parent gate**: a PIN, or the like, that the toolbar checks before it allows or stops an app.
+3. **Parent settings** in place of the toolbar's profile chip: an app's title and scope, a profile's nickname and role, an avatar picker.
+4. **Prior versions for a parent**: restore and export.
+5. **Sync** between the devices of a household, merging on the reserved metadata.
+6. **A window a page opens** is a top-level document of its own: decide whether it has `bounce` once `docs/specs/panes.md` settles where it opens.

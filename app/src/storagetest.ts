@@ -1,6 +1,7 @@
 // The storage check: exercises every member of `window.bounce` in this pane,
-// so the API can be seen working without an app. Add this page as an app
-// from the toolbar first; until then it shows that `bounce` is absent.
+// so the API can be seen working without an app. It asks to be an app, as a
+// page with the fallback script does; until someone agrees in the toolbar it
+// shows that `bounce` is absent.
 import type { Bounce, BounceArea, BounceValue } from '../../sdk/bounce';
 import './storagetest.css';
 
@@ -265,11 +266,13 @@ function workbench(bounce: Bounce) {
   ]);
 }
 
+// What `sdk/bounce.js` does where the page is not an app yet: ask to become one.
+(window as { __bouncehouseOffer?: () => void }).__bouncehouseOffer?.();
 const bounce = window.bounce;
 root.append(el('h1', { textContent: 'Storage check' }));
 if (!bounce) {
   root.append(
-    el('p', { className: 'empty', id: 'absent', textContent: 'This page has no window.bounce: it is not an app yet. Add it with ☆ in the toolbar, and it reloads with one.' }),
+    el('p', { className: 'empty', id: 'absent', textContent: 'This page has no window.bounce: it is not an app yet. It has asked to be one: choose “Not saving” in the toolbar, and it reloads with one.' }),
   );
 } else {
   const list = el('ol', { className: 'checks' });

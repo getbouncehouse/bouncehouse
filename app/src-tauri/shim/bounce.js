@@ -1,6 +1,7 @@
 // Bounce House storage shim: defines `window.bounce` at document start in a
 // top-level document inside an app's URL scope, and in its same-origin
-// frames. This file is one function; the app calls it with the pane's apps
+// frames. A top-level document outside every app gets one thing instead: a
+// way to offer itself as an app. This file is one function; the app calls it with the pane's apps
 // and installs the result as a document-start script of every frame.
 // Contract: docs/specs/app-storage.md -> "The bounce object".
 ((cfg) => {
@@ -10,11 +11,13 @@
   const STORE = '__bouncehouseStore';
   // The gamepad shim's hook for same-origin windows no script ran in.
   const ADOPT = '__bouncehouseAdopt';
+  // What `sdk/bounce.js` calls, in a document that is not an app, to ask to be one.
+  const OFFER = '__bouncehouseOffer';
   const MAX_KEY_BYTES = 256;
   const MAX_VALUE_BYTES = 1 << 20;
 
   const hasOwn = (object, name) => Object.prototype.hasOwnProperty.call(object, name);
-  if (hasOwn(window, STORE) || hasOwn(window, 'bounce')) return;
+  if (hasOwn(window, STORE) || hasOwn(window, OFFER) || hasOwn(window, 'bounce')) return;
 
   if (window !== window.top) {
     // A frame has `bounce` only as a same-origin frame of an app's document:
@@ -35,7 +38,6 @@
     if (candidate.origin !== origin || !location.pathname.startsWith(candidate.path)) continue;
     if (!app || candidate.path.length > app.path.length) app = candidate;
   }
-  if (!app) return;
 
   // Everything a call's envelope passes through is taken now, before any page
   // script runs, and the envelope is built from strings alone: a page that
@@ -54,9 +56,25 @@
     const ipc = window.ipc;
     return ipc && typeof ipc.postMessage === 'function' ? (message) => ipc.postMessage(message) : null;
   })();
-  const head =
+  const envelope =
     '{"cmd":"bounce_call","callback":0,"error":0,"options":{"customProtocolIpcBlocked":true},' +
-    `"__TAURI_INVOKE_KEY__":${stringify(String(cfg.key))},"payload":{"token":${stringify(String(app.token))},"doc":`;
+    `"__TAURI_INVOKE_KEY__":${stringify(String(cfg.key))},"payload":`;
+
+  if (!app) {
+    // An offer says only that it was made: the app reads which page made it
+    // from the pane, and a person decides.
+    let offered = false;
+    Object.defineProperty(window, OFFER, {
+      value: () => {
+        if (offered || !post) return;
+        offered = true;
+        post(`${envelope}{"op":"offer"}}`);
+      },
+    });
+    return;
+  }
+
+  const head = `${envelope}{"token":${stringify(String(app.token))},"doc":`;
   const field = (name, value) => (value === undefined ? '' : `,"${name}":${stringify(value)}`);
 
   const btoa = window.btoa.bind(window);

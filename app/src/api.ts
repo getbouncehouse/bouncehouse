@@ -17,8 +17,10 @@ export interface PaneState {
   avatar: string;
   /** The title of the app this pane's page is in, if it is in one. */
   app: string | null;
-  /** Whether this pane's page could be added as an app. */
-  can_add: boolean;
+  /** Whether this pane's page, in no app, has asked to save here. */
+  offered: boolean;
+  /** The origin of that app, or of this pane's page. */
+  origin: string | null;
 }
 
 export interface ToolbarState {
@@ -32,6 +34,7 @@ export const setRoute = (pad: number, route: Route) => invoke<void>('set_route',
 export const navigate = (pane: PaneName, address: string) => invoke<void>('navigate', { pane, address });
 export const paneHistory = (pane: PaneName, action: 'back' | 'forward' | 'reload') =>
   invoke<void>('pane_history', { pane, action });
+export const pageTitle = (pane: PaneName) => invoke<string>('page_title', { pane });
 export const addApp = (pane: PaneName) => invoke<void>('add_app', { pane });
 export const removeApp = (pane: PaneName) => invoke<void>('remove_app', { pane });
 export const setProfile = (pane: PaneName, look: { color?: string; avatar?: string }) => invoke<void>('set_profile', { pane, ...look });
