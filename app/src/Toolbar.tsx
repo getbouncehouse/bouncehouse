@@ -214,8 +214,8 @@ function CategorySelect({ label, choice, onPick }: { label: string; choice: Cate
   );
 }
 
-/** Picks a daily limit in minutes, or none. */
-function LimitSelect({ label, none, ms, onPick }: { label: string; none: string; ms: number | null; onPick: (minutes: number | null) => void }) {
+/** Picks a daily limit in minutes, or none. Each option names what it limits, as `prefix` does. */
+function LimitSelect({ label, prefix, none, ms, onPick }: { label: string; prefix: string; none: string; ms: number | null; onPick: (minutes: number | null) => void }) {
   const current = ms === null ? '' : String(Math.round(ms / 60_000));
   const options = LIMITS.filter((m): m is number => m !== null);
   if (current !== '' && !options.includes(Number(current))) options.push(Number(current));
@@ -224,7 +224,8 @@ function LimitSelect({ label, none, ms, onPick }: { label: string; none: string;
       <option value="">{none}</option>
       {options.sort((a, b) => a - b).map((minutes) => (
         <option key={minutes} value={String(minutes)}>
-          {limitLabel(minutes)}
+          {prefix}
+          {limitLabel(minutes)} a day
         </option>
       ))}
     </select>
@@ -280,7 +281,7 @@ function TitlePromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; s
         </div>
         <span className="limits">
           <CategorySelect label="Category" choice={choice} onPick={setCategory} />
-          <LimitSelect label="Its own daily limit" none="No own limit" ms={limit === null ? null : limit * 60_000} onPick={setLimit} />
+          <LimitSelect label="Its own daily limit" prefix="Own limit: " none="No own limit" ms={limit === null ? null : limit * 60_000} onPick={setLimit} />
         </span>
         <button type="button" className="primary" onClick={() => run(allowTitle(prompt.pane, category, limit))}>
           I’m a parent, allow
@@ -305,9 +306,10 @@ function TitlePromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; s
       </div>
       <span className="limits">
         <CategorySelect label="Category" choice={playing.category} onPick={(c) => stay(setTitleCategory(prompt.pane, c))} />
-        <LimitSelect label="Its own daily limit" none="No own limit" ms={playing.ownLimitMs} onPick={(m) => stay(setTitleLimit(prompt.pane, m))} />
+        <LimitSelect label="Its own daily limit" prefix="Own limit: " none="No own limit" ms={playing.ownLimitMs} onPick={(m) => stay(setTitleLimit(prompt.pane, m))} />
         <LimitSelect
           label={`Daily limit for all ${CATEGORY[current].label}`}
+          prefix={`${CATEGORY[current].label}: `}
           none={`${CATEGORY[current].label}: no limit`}
           ms={playing.categoryLimitMs}
           onPick={(m) => stay(setCategoryLimit(current, m))}
@@ -386,11 +388,12 @@ function PromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; state:
               value={categories.default}
               onChange={(event) => stay(setDefaultCategory(event.target.value as Category))}
             >
-              <option value="candy">Default: {CATEGORY.candy.label}</option>
-              <option value="veggies">Default: {CATEGORY.veggies.label}</option>
+              <option value="candy">Sites default to {CATEGORY.candy.label}</option>
+              <option value="veggies">Sites default to {CATEGORY.veggies.label}</option>
             </select>
             <LimitSelect
               label={`Daily limit for all ${CATEGORY[shown].label}`}
+              prefix={`${CATEGORY[shown].label}: `}
               none={`${CATEGORY[shown].label}: no limit`}
               ms={categories.limits[shown]}
               onPick={(m) => stay(setCategoryLimit(shown, m))}
