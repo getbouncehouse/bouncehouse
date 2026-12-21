@@ -1,5 +1,4 @@
-//! Panes, their layout in the window, their browsing profiles, and what the
-//! address bar accepts. No Tauri and no platform code: the app crate turns
+//! Panes, their layout in the window, and what the address bar accepts. No Tauri and no platform code: the app crate turns
 //! these into webviews.
 
 use std::fmt;
@@ -26,20 +25,14 @@ impl Pane {
         Pane::ALL.into_iter().find(|p| p.label() == label)
     }
 
-    /// The browsing profile this pane opens with. Never change these bytes:
-    /// they name the on-disk WKWebsiteDataStore / WebView2 profile, so a new
-    /// value silently loses every login and save made in the old one.
-    pub fn profile_id(self) -> [u8; 16] {
-        match self {
-            // 9b1d6a1e-6c55-4a4e-9b54-6c0b4e8f1a01
-            Pane::Left => [
-                0x9b, 0x1d, 0x6a, 0x1e, 0x6c, 0x55, 0x4a, 0x4e, 0x9b, 0x54, 0x6c, 0x0b, 0x4e, 0x8f, 0x1a, 0x01,
-            ],
-            // 9b1d6a1e-6c55-4a4e-9b54-6c0b4e8f1a02
-            Pane::Right => [
-                0x9b, 0x1d, 0x6a, 0x1e, 0x6c, 0x55, 0x4a, 0x4e, 0x9b, 0x54, 0x6c, 0x0b, 0x4e, 0x8f, 0x1a, 0x02,
-            ],
-        }
+    /// The pane the toolbar and the store call by this name.
+    pub fn from_name(name: &str) -> Option<Pane> {
+        Pane::ALL.into_iter().find(|p| p.to_string() == name)
+    }
+
+    /// This pane's place in a list of both.
+    pub fn index(self) -> usize {
+        self as usize
     }
 }
 
@@ -177,12 +170,14 @@ mod tests {
     }
 
     #[test]
-    fn panes_have_distinct_profiles_and_labels() {
-        assert_ne!(Pane::Left.profile_id(), Pane::Right.profile_id());
-        for p in Pane::ALL {
+    fn panes_have_distinct_labels_and_names() {
+        for (i, p) in Pane::ALL.into_iter().enumerate() {
             assert_eq!(Pane::from_label(p.label()), Some(p));
+            assert_eq!(Pane::from_name(&p.to_string()), Some(p));
+            assert_eq!(p.index(), i);
         }
         assert_eq!(Pane::from_label("toolbar"), None);
+        assert_eq!(Pane::from_name("pane-left"), None);
     }
 
     #[test]

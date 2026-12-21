@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { displayAddress } from './address';
+import { chipTitle, nicknameEdit, paneProfile, panesOn, sharesProfile } from './profiles';
 import {
   addApp,
+  addProfile,
   getState,
   navigate,
   pageTitle,
@@ -10,9 +12,11 @@ import {
   removeApp,
   setProfile,
   setRoute,
+  switchProfile,
   type PadSummary,
   type PaneName,
   type PaneState,
+  type ProfileSummary,
   type Route,
   type ToolbarState,
 } from './api';
@@ -24,38 +28,137 @@ const ROUTES: { route: Route; label: string; title: string }[] = [
   { route: 'off', label: 'Off', title: 'No pane' },
 ];
 
-/** Whose pane this is: the profile's avatar ringed in its color. Both can be changed here. */
-function ProfileChip({ pane, color, avatar }: { pane: PaneName; color: string; avatar: string }) {
+/** Whose pane this is: the profile's avatar ringed in its color, with its nickname. It opens the profile bar. */
+function ProfileChip({ pane, profile, shared, onOpen }: { pane: PaneName; profile: ProfileSummary; shared: boolean; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      className={`profile${shared ? ' shared' : ''}`}
+      style={{ color: profile.color }}
+      aria-label={`${pane} pane player: ${profile.nickname}`}
+      title={chipTitle(profile, shared)}
+      onClick={onOpen}
+    >
+      <span className="avatar">{profile.avatar}</span>
+      <span className="nickname">{profile.nickname}</span>
+    </button>
+  );
+}
+
+/** A text field that saves when it is left or Enter is pressed, and Escape puts back. */
+function EditField({ label, title, className, value, onSave }: { label: string; title: string; className: string; value: string; onSave: (draft: string) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      className={className}
+      aria-label={label}
+      title={title}
+      value={draft ?? value}
+      onChange={(event) => setDraft(event.target.value)}
+      onFocus={(event) => event.target.select()}
+      onBlur={() => {
+        if (draft !== null) onSave(draft);
+        setDraft(null);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur();
+        if (event.key === 'Escape') {
+          setDraft(null);
+          event.stopPropagation();
+        }
+      }}
+    />
+  );
+}
+
+/**
+ * Who a pane is: every profile to switch to, a new one to add, and the
+ * current one's nickname, avatar and color to change. In place of the toolbar,
+ * which cannot draw over the panes.
+ */
+function ProfileBar({ pane, state, onClose }: { pane: PaneName; state: ToolbarState; onClose: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const current = paneProfile(state, pane);
+  const run = (action: Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    void action.catch((e: unknown) => setError(String(e))).finally(() => setBusy(false));
+  };
   const picker = useRef<HTMLInputElement>(null);
   useEffect(() => {
     // The native event: it fires once the picker closes, React's on every drag.
-    const input = picker.current!;
-    const commit = () => void setProfile(pane, { color: input.value }).catch(() => {});
+    const input = picker.current;
+    if (!input) return;
+    const commit = () => run(setProfile(pane, { color: input.value }));
     input.addEventListener('change', commit);
     return () => input.removeEventListener('change', commit);
-  }, [pane]);
-  const commitAvatar = () => {
-    if (draft !== null && draft !== avatar) void setProfile(pane, { avatar: draft }).catch(() => {});
-    setDraft(null);
-  };
+  }, [pane, current?.id]);
   return (
-    <span className="profile" style={{ borderColor: color }}>
-      <input
-        className="avatar"
-        aria-label={`${pane} player avatar`}
-        title="Avatar: any one character"
-        value={draft ?? avatar}
-        onChange={(event) => setDraft(event.target.value)}
-        onFocus={(event) => event.target.select()}
-        onBlur={commitAvatar}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-          if (event.key === 'Escape') setDraft(null);
-        }}
-      />
-      <input ref={picker} type="color" aria-label={`${pane} player color`} title="Color" defaultValue={color} key={color} />
-    </span>
+    <header className="toolbar profiles" role="dialog" aria-label={`${pane} pane player`}>
+      <strong className="profiles-pane">{pane === 'left' ? '◧ Left pane' : '◨ Right pane'}</strong>
+      <div className="profile-list" role="group" aria-label="Players">
+        {state.profiles.map((profile) => (
+          <button
+            key={profile.id}
+            type="button"
+            className="player"
+            style={{ borderColor: profile.color }}
+            aria-pressed={profile.id === current?.id}
+            disabled={busy}
+            title={profile.id === current?.id ? `${profile.nickname} is in this pane` : `Switch this pane to ${profile.nickname}`}
+            onClick={() => profile.id !== current?.id && run(switchProfile(pane, profile.id))}
+          >
+            <span>{profile.avatar}</span>
+            <span className="nickname">{profile.nickname}</span>
+            {panesOn(state, profile.id).map((on) => (
+              <span key={on} className="on-pane" title={`In the ${on} pane`}>
+                {on === 'left' ? 'L' : 'R'}
+              </span>
+            ))}
+          </button>
+        ))}
+        <button type="button" className="player add" disabled={busy} title="A new player, with sign-ins and saves of their own, in this pane" onClick={() => run(addProfile(pane))}>
+          ＋ Add a player
+        </button>
+      </div>
+      {error ? (
+        <span className="prompt-error" title={error}>
+          {error}
+        </span>
+      ) : (
+        current && (
+          <span className="profile-edit" key={current.id}>
+            <EditField
+              className="nickname-field"
+              label="Nickname"
+              title="Nickname"
+              value={current.nickname}
+              onSave={(draft) => {
+                const nickname = nicknameEdit(draft, current.nickname);
+                if (nickname !== null) run(setProfile(pane, { nickname }));
+              }}
+            />
+            <EditField
+              className="avatar-field"
+              label="Avatar"
+              title="Avatar: any one character"
+              value={current.avatar}
+              onSave={(draft) => draft !== current.avatar && run(setProfile(pane, { avatar: draft }))}
+            />
+            <input ref={picker} type="color" aria-label="Color" title="Color" defaultValue={current.color} key={current.color} />
+          </span>
+        )
+      )}
+      <button type="button" autoFocus onClick={onClose}>
+        Done
+      </button>
+    </header>
   );
 }
 
@@ -123,7 +226,17 @@ function PromptBar({ prompt, state, onClose }: { prompt: Prompt; state: PaneStat
   );
 }
 
-function AddressBar({ pane, state, onPrompt }: { pane: PaneName; state: PaneState | null; onPrompt: (prompt: Prompt) => void }) {
+interface AddressBarProps {
+  pane: PaneName;
+  state: PaneState | null;
+  profile: ProfileSummary | null;
+  /** Whether the other pane is on this profile too. */
+  shared: boolean;
+  onPrompt: (prompt: Prompt) => void;
+  onProfiles: (pane: PaneName) => void;
+}
+
+function AddressBar({ pane, state, profile, shared, onPrompt, onProfiles }: AddressBarProps) {
   const url = state?.url ?? '';
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +244,7 @@ function AddressBar({ pane, state, onPrompt }: { pane: PaneName; state: PaneStat
   return (
     <form
       className={`address${error ? ' address-error' : ''}`}
+      style={{ borderBottomColor: profile?.color }}
       onSubmit={(event) => {
         event.preventDefault();
         navigate(pane, shown).then(
@@ -143,7 +257,7 @@ function AddressBar({ pane, state, onPrompt }: { pane: PaneName; state: PaneStat
         );
       }}
     >
-      {state && <ProfileChip pane={pane} color={state.color} avatar={state.avatar} />}
+      {profile && <ProfileChip pane={pane} profile={profile} shared={shared} onOpen={() => onProfiles(pane)} />}
       <button type="button" className="icon" title="Back" onClick={() => paneHistory(pane, 'back')}>
         ‹
       </button>
@@ -214,19 +328,32 @@ export function Toolbar() {
   }, []);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const close = useCallback(() => setPrompt(null), []);
+  const [picking, setPicking] = useState<PaneName | null>(null);
+  const donePicking = useCallback(() => setPicking(null), []);
   // A question about a page the pane has since left is no longer a question.
   const asked = prompt && state ? state[prompt.pane] : null;
   if (prompt && asked && (prompt.kind === 'allow' ? asked.offered : asked.app !== null)) {
     return <PromptBar prompt={prompt} state={asked} onClose={close} />;
   }
+  if (picking && state) return <ProfileBar pane={picking} state={state} onClose={donePicking} />;
+  const bar = (pane: PaneName) => (
+    <AddressBar
+      pane={pane}
+      state={state?.[pane] ?? null}
+      profile={state && paneProfile(state, pane)}
+      shared={state !== null && sharesProfile(state)}
+      onPrompt={setPrompt}
+      onProfiles={setPicking}
+    />
+  );
   return (
     <header className="toolbar">
-      <AddressBar pane="left" state={state?.left ?? null} onPrompt={setPrompt} />
+      {bar('left')}
       <div className="pads" aria-label="Controllers">
         {state && state.pads.length === 0 && <span className="hint">Connect a controller</span>}
         {state?.pads.map((pad) => <PadChip key={pad.id} pad={pad} />)}
       </div>
-      <AddressBar pane="right" state={state?.right ?? null} onPrompt={setPrompt} />
+      {bar('right')}
     </header>
   );
 }
