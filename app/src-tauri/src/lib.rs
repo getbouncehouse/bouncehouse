@@ -8,6 +8,7 @@ mod gamepad;
 mod native;
 mod problems;
 mod storage;
+mod titles;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,6 +33,7 @@ pub struct Shared {
     router: Mutex<Router>,
     urls: Mutex<[String; 2]>,
     storage: storage::Storage,
+    titles: titles::Titles,
     /// What isn't working this run: one per code and pane.
     problems: Mutex<Vec<Problem>>,
     /// Each pane open on a temporary profile in place of its own.
@@ -46,6 +48,7 @@ impl Shared {
             router: Mutex::new(Router::new()),
             urls: Mutex::new([String::new(), String::new()]),
             storage,
+            titles: titles::Titles::default(),
             problems: Mutex::new(Vec::new()),
             temporary: Mutex::new([false; 2]),
             report_open: AtomicBool::new(false),
@@ -79,6 +82,8 @@ struct PaneState {
     url: String,
     #[serde(flatten)]
     summary: storage::PaneSummary,
+    #[serde(flatten)]
+    titles: titles::PaneTitles,
     /// Whether this pane is on a temporary profile, its own having failed to open.
     temporary: bool,
 }
@@ -91,6 +96,7 @@ struct ToolbarState {
     profiles: Vec<storage::ProfileSummary>,
     left: PaneState,
     right: PaneState,
+    categories: titles::Categories,
     /// False while the household store could not be opened.
     saving: bool,
     /// What isn't working, oldest first.
@@ -103,11 +109,14 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
     let temporary = *lock(&shared.temporary);
     let state = |pane: Pane| {
         let url = urls[pane.index()].clone();
-        PaneState { summary: shared.storage.pane_summary(pane, &url), url, temporary: temporary[pane.index()] }
+        let app = shared.storage.app_at(&url);
+        let titles = shared.titles.pane_summary(&shared.storage, pane, app.as_deref());
+        PaneState { summary: shared.storage.pane_summary(pane, &url), titles, url, temporary: temporary[pane.index()] }
     };
     let (left, right) = (state(Pane::Left), state(Pane::Right));
     let problems = lock(&shared.problems).clone();
-    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, saving: shared.storage.saving, problems }
+    let categories = titles::categories(&shared.storage);
+    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, categories, saving: shared.storage.saving, problems }
 }
 
 /// Tell the toolbar, and only the toolbar, what changed.
@@ -215,6 +224,71 @@ async fn remove_app<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>
 }
 
 #[tauri::command]
+async fn allow_title<R: Runtime>(
+    app: AppHandle<R>,
+    shared: State<'_, Arc<Shared>>,
+    pane: String,
+    category: Option<String>,
+    limit_minutes: Option<u32>,
+) -> Result<(), String> {
+    let category = category.as_deref().map(titles::parse_category).transpose()?;
+    let result = titles::allow(&app, &shared, parse_pane(&pane)?, category, limit_minutes);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+fn dismiss_title<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+    titles::dismiss(&shared, parse_pane(&pane)?);
+    notify_toolbar(&app, &shared);
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_title_limit<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, limit_minutes: Option<u32>) -> Result<(), String> {
+    let result = titles::set_limit(&app, &shared, parse_pane(&pane)?, limit_minutes);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_title_category<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, category: Option<String>) -> Result<(), String> {
+    let category = category.as_deref().map(titles::parse_category).transpose()?;
+    let result = titles::set_title_category(&app, &shared, parse_pane(&pane)?, category);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_app_category<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, category: Option<String>) -> Result<(), String> {
+    let category = category.as_deref().map(titles::parse_category).transpose()?;
+    let result = titles::set_app_category(&app, &shared, parse_pane(&pane)?, category);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_default_category<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, category: String) -> Result<(), String> {
+    let result = titles::set_default_category(&app, &shared, titles::parse_category(&category)?);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn set_category_limit<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, category: String, limit_minutes: Option<u32>) -> Result<(), String> {
+    let result = titles::set_category_limit(&app, &shared, titles::parse_category(&category)?, limit_minutes);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
+async fn disallow_title<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+    let result = titles::disallow(&app, &shared, parse_pane(&pane)?);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+#[tauri::command]
 async fn set_profile<R: Runtime>(
     app: AppHandle<R>,
     shared: State<'_, Arc<Shared>>,
@@ -308,8 +382,10 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
     let builder = WebviewBuilder::new(pane.label(), WebviewUrl::App(START_PAGE.into()))
         .initialization_script_for_all_frames(GAMEPAD_SHIM)
         .on_page_load(move |webview, payload| {
-            if payload.event() == PageLoadEvent::Finished {
-                lock(&shared.urls)[pane.index()] = payload.url().to_string();
+            match payload.event() {
+                PageLoadEvent::Finished => lock(&shared.urls)[pane.index()] = payload.url().to_string(),
+                // Whatever the old document was playing stops counting.
+                PageLoadEvent::Started => shared.titles.page_left(&shared.storage, pane),
             }
             let app = webview.app_handle();
             let changed = Changed { left: pane == Pane::Left, right: pane == Pane::Right };
@@ -457,7 +533,8 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
     if let Err(problem) = open_window(app, &shared) {
         alert::fatal(&problem);
     }
-    gamepad::spawn(app.handle().clone(), shared);
+    gamepad::spawn(app.handle().clone(), shared.clone());
+    titles::spawn(app.handle().clone(), shared);
 }
 
 pub fn run() {
@@ -473,6 +550,14 @@ pub fn run() {
         set_profile,
         switch_profile,
         add_profile,
+        allow_title,
+        dismiss_title,
+        set_title_limit,
+        set_title_category,
+        set_app_category,
+        set_default_category,
+        set_category_limit,
+        disallow_title,
         show_report,
         open_issue_search,
         copy_details

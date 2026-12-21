@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Retro</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <main class="library">
+      <header>
+        <span class="me" aria-label="This player"></span>
+        <h1>Games</h1>
+      </header>
+      <ul class="shelf" aria-label="Games on this shelf"></ul>
+      <p class="note">Load your own game files. They stay on this computer, and a parent allows each one.</p>
+      <input id="picker" type="file" multiple hidden />
+      <div class="toast" role="status" hidden></div>
+    </main>
+    <section class="stage" hidden>
+      <canvas id="screen"></canvas>
+      <div class="hud"><span class="time" hidden></span><span class="hint">Hold Select + Start to quit</span></div>
+    </section>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

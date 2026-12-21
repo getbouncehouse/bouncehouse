@@ -29,7 +29,7 @@ const STORE_GLOBAL: &str = "__bouncehouseStore";
 
 /// What stamping a call needs, kept out of the database so the main thread
 /// never waits on it.
-struct Directory {
+pub(crate) struct Directory {
     household: String,
     apps: Vec<App>,
     /// Every profile, oldest first.
@@ -57,12 +57,12 @@ impl Directory {
         Ok(directory)
     }
 
-    fn token(&self, pane: Pane, app: &str) -> Option<&str> {
+    pub(crate) fn token(&self, pane: Pane, app: &str) -> Option<&str> {
         self.tokens.get(&(pane.index(), app.to_string())).map(String::as_str)
     }
 
     /// The profile a pane is on.
-    fn profile(&self, pane: Pane) -> &Profile {
+    pub(crate) fn profile(&self, pane: Pane) -> &Profile {
         let id = &self.panes[pane.index()];
         self.profiles.iter().find(|profile| &profile.id == id).expect("a pane is on one of the profiles")
     }
@@ -81,7 +81,7 @@ impl Directory {
         sees.then(|| self.token(pane, app)).flatten()
     }
 
-    fn resolve(&self, url: &str) -> Option<&App> {
+    pub(crate) fn resolve(&self, url: &str) -> Option<&App> {
         bounce_store::resolve(&self.apps, url)
     }
 }
@@ -93,8 +93,8 @@ fn uuid_like() -> String {
 type Job = Box<dyn FnOnce() + Send>;
 
 pub struct Storage {
-    store: Mutex<Store>,
-    directory: RwLock<Directory>,
+    pub(crate) store: Mutex<Store>,
+    pub(crate) directory: RwLock<Directory>,
     /// Each pane's script in the webview the pane has now.
     scripts: Mutex<[Arc<DocumentScript>; 2]>,
     /// Held while a pane's webview is replaced: one pane at a time.
@@ -168,13 +168,13 @@ impl Storage {
         }
     }
 
-    fn refuse_unsaved(&self) -> Result<(), String> {
+    pub(crate) fn refuse_unsaved(&self) -> Result<(), String> {
         if self.saving { Ok(()) } else { Err(NOT_SAVING.into()) }
     }
 
     /// Reads the apps, the profiles and each pane's profile again after one
     /// changed. A pane whose webview was replaced gets new tokens.
-    fn reload(&self, replaced: Option<Pane>) -> Result<(), Error> {
+    pub(crate) fn reload(&self, replaced: Option<Pane>) -> Result<(), Error> {
         let store = lock(&self.store);
         let mut directory = write(&self.directory);
         let mut tokens = std::mem::take(&mut directory.tokens);
@@ -274,6 +274,11 @@ impl Storage {
     }
 
     /// What the toolbar shows of a pane: its profile, and the app its page is in.
+    /// The ID of the app a URL is in.
+    pub fn app_at(&self, url: &str) -> Option<String> {
+        read(&self.directory).resolve(url).map(|app| app.id.clone())
+    }
+
     pub fn pane_summary(&self, pane: Pane, url: &str) -> PaneSummary {
         let directory = read(&self.directory);
         let app = directory.resolve(url);
@@ -313,12 +318,16 @@ pub struct PaneSummary {
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 enum Op {
     Get,
     Set,
     Delete,
     Keys,
+    /// `bounce.titles`: docs/specs/titles.md.
+    TitleGet,
+    TitleRequest,
+    TitlePlay,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -344,8 +353,12 @@ struct Call {
     doc: String,
     id: u64,
     op: Op,
-    area: Area,
+    /// Which entries: for every op but a title's.
+    area: Option<Area>,
     key: Option<String>,
+    /// A title's ID and name.
+    title: Option<String>,
+    name: Option<String>,
     json: Option<String>,
     b64: Option<String>,
     prefix: Option<String>,
@@ -370,7 +383,7 @@ fn wire(value: &Value) -> serde_json::Value {
     }
 }
 
-fn to_shim<R: Runtime>(webview: &Webview<R>, message: serde_json::Value) {
+pub(crate) fn to_shim<R: Runtime>(webview: &Webview<R>, message: serde_json::Value) {
     let _ = webview.eval(format!("window.{STORE_GLOBAL}&&window.{STORE_GLOBAL}({message})"));
 }
 
@@ -419,9 +432,18 @@ pub fn call<R: Runtime>(invoke: Invoke<R>) {
     };
 
     let job_shared = shared.clone();
+    if matches!(call.op, Op::TitleGet | Op::TitleRequest | Op::TitlePlay) {
+        let job: Job = Box::new(move || title_call(&webview, &job_shared, pane, &app, &profile, &call));
+        storage.run(job);
+        return;
+    }
+    let Some(area) = call.area else {
+        answer(&webview, &call, Err(("TypeError", "no such area".into())));
+        return;
+    };
     let job: Job = Box::new(move || {
         let storage = &job_shared.storage;
-        let owner = match call.area {
+        let owner = match area {
             Area::Storage => Owner::Profile(&profile),
             Area::Shared => Owner::Household,
         };
@@ -453,15 +475,50 @@ pub fn call<R: Runtime>(invoke: Invoke<R>) {
                     Ok(json!({}))
                 }
                 Op::Keys => Ok(json!({ "keys": store.keys(slot, call.prefix.as_deref()).map_err(refusal)? })),
+                Op::TitleGet | Op::TitleRequest | Op::TitlePlay => Err(("Error", "a title call reached the entries".into())),
             }
         })();
         answer(&webview, &call, result);
         if let Some(value) = changed {
             let key = call.key.as_deref().unwrap_or_default();
-            push_change(&webview.app_handle().clone(), storage, &app, call.area, &profile, key, &call.doc, value);
+            push_change(&webview.app_handle().clone(), storage, &app, area, &profile, key, &call.doc, value);
         }
     });
     storage.run(job);
+}
+
+/// A page's `bounce.titles` call, on the store thread.
+fn title_call<R: Runtime>(webview: &Webview<R>, shared: &Arc<Shared>, pane: Pane, app: &str, profile: &str, call: &Call) {
+    let titles = &shared.titles;
+    let storage = &shared.storage;
+    let id = call.title.as_deref();
+    let checked = || -> Result<&str, Refusal> {
+        let id = id.ok_or(("TypeError", "a title ID is a string".to_string()))?;
+        bounce_store::check_title_id(id).map_err(|e| ("TypeError", e.to_string()))?;
+        Ok(id)
+    };
+    let result = match call.op {
+        Op::TitleGet => checked().and_then(|id| titles.get(storage, app, profile, id).map_err(refusal)),
+        Op::TitleRequest => checked().and_then(|id| {
+            let name = call.name.as_deref().ok_or(("TypeError", "a title name is a string".to_string()))?;
+            let (reply, ask) = titles.request(storage, pane, app, profile, id, name).map_err(|e| match e {
+                Error::BadTitle => ("TypeError", e.to_string()),
+                e => refusal(e),
+            })?;
+            if ask {
+                crate::notify_toolbar(webview.app_handle(), shared);
+            }
+            Ok(reply)
+        }),
+        Op::TitlePlay => {
+            let id = if id.is_some() { checked().map(Some) } else { Ok(None) };
+            let result = id.and_then(|id| titles.play(storage, pane, app, profile, id));
+            crate::notify_toolbar(webview.app_handle(), shared);
+            result
+        }
+        _ => Err(("Error", "not a title call".into())),
+    };
+    answer(webview, call, result.map(|title| json!({ "title": title })));
 }
 
 /// Tells every pane whose document can see an entry that it changed. The
@@ -728,8 +785,10 @@ mod tests {
     #[test]
     fn a_call_is_read_from_what_the_shim_sends() {
         let call: Call = serde_json::from_str(r#"{"token":"t","doc":"d","id":3,"op":"set","area":"shared","key":"k","b64":"AQL/"}"#).unwrap();
-        assert!(call.op == Op::Set && call.area == Area::Shared && call.json.is_none());
+        assert!(call.op == Op::Set && call.area == Some(Area::Shared) && call.json.is_none());
         assert_eq!(BASE64.decode(call.b64.unwrap()).unwrap(), [1, 2, 255]);
+        let call: Call = serde_json::from_str(r#"{"token":"t","doc":"d","id":4,"op":"title_request","title":"abc","name":"Game"}"#).unwrap();
+        assert!(call.op == Op::TitleRequest && call.area.is_none() && call.title.as_deref() == Some("abc"));
         assert!(serde_json::from_str::<Call>(r#"{"token":"t","doc":"d","id":3,"op":"drop","area":"shared"}"#).is_err());
         assert!(serde_json::from_str::<Call>(r#"{"token":"t","doc":"d","id":3,"op":"get","area":"toolbar"}"#).is_err());
     }

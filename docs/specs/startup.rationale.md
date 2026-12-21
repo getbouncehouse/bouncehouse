@@ -6,6 +6,8 @@ Measured on Windows 11 (10.0.26300) with WebView2 runtime 159.0.4402.72, 2026-12
 
 Real failures run, not forced: a store file of 4,096 bytes of garbage gave `BH-STORE-OPEN` with "file is not a database", and the file's hash was the same afterwards, with no `-wal` or `-shm` beside it. A pane's WebView2 profile folder replaced by a file did not fail: WebView2 opened the pane on that profile anyway, so on Windows a damaged profile folder is not a way to reach `BH-PROFILE-OPEN`; a profile record whose browsing-data identifier is not 32 hex digits is.
 
+With saving off, daily limits are off rather than applied from memory: the limits, the categories and the time each profile has played today are all in the file that would not open, so a store in memory knows none of them, and limits made up there would stop a game for a rule no parent set. Pages there have no `bounce` and play through `sdk/bounce.js`, which allows every title. Measured on the merge with the retro player (#4), 2026-12: a test runs the title calls against the store in memory, and none panics or counts time.
+
 A panic in the gamepad thread is caught there rather than left to end that thread silently, so the toolbar can say controllers are off and the pads it held are released.
 
 ## Telling a parent

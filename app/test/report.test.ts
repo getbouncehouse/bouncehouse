@@ -3,9 +3,9 @@ import { JSDOM } from 'jsdom';
 import type { PadSummary, PaneState, Problem, ToolbarState } from '../src/api';
 import { copyText, noticeTitle, padsHint } from '../src/report';
 
-const pane: PaneState = { url: '', profile: 'a', app: null, offered: false, origin: null, temporary: false };
+const pane: PaneState = { url: '', profile: 'a', app: null, offered: false, origin: null, temporary: false, category: null, request: null, playing: null };
 const problem = (code: string, title: string): Problem => ({ code, pane: null, title, body: '', details: `Code: ${code}`, search: '' });
-const state = (pads: PadSummary[], problems: Problem[]): ToolbarState => ({ pads, profiles: [], left: pane, right: pane, saving: true, problems });
+const state = (pads: PadSummary[], problems: Problem[]): ToolbarState => ({ pads, profiles: [], left: pane, right: pane, saving: true, problems, categories: { default: 'candy', limits: { candy: null, veggies: null } } });
 const pad: PadSummary = { id: 0, name: 'Pad', route: 'left' };
 
 describe('the toolbar’s middle', () => {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dismiss-title"
+description = "Enables the dismiss_title command without any pre-configured scope."
+commands.allow = ["dismiss_title"]
+
+[[permission]]
+identifier = "deny-dismiss-title"
+description = "Denies the dismiss_title command without any pre-configured scope."
+commands.deny = ["dismiss_title"]

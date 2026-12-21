@@ -3,8 +3,10 @@
 //! owns. No Tauri and no webview: the app crate stamps who is calling and
 //! carries values to and from pages.
 
+mod categories;
 mod json;
 mod scope;
+mod titles;
 
 use std::fmt;
 use std::path::Path;
@@ -14,7 +16,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use unicode_segmentation::UnicodeSegmentation;
 
+pub use categories::{Category, Choice};
 pub use scope::{UrlScope, resolve};
+pub use titles::{MAX_TITLE_ID_BYTES, MAX_TITLE_NAME_CHARS, Title, check_title_id, normalize_title_name};
 
 /// The longest key, in UTF-8 bytes.
 pub const MAX_KEY_BYTES: usize = 256;
@@ -58,6 +62,10 @@ pub enum Error {
     BadColor,
     /// Empty, or over `MAX_NICKNAME_CHARS`.
     BadNickname,
+    /// A title ID, name or daily limit out of bounds.
+    BadTitle,
+    NoSuchTitle,
+    BadLimit,
     Db(rusqlite::Error),
 }
 
@@ -73,6 +81,9 @@ impl fmt::Display for Error {
             Error::BadAvatar => f.write_str("an avatar is exactly one character"),
             Error::BadColor => f.write_str("a color is #rrggbb"),
             Error::BadNickname => write!(f, "a nickname is 1 to {MAX_NICKNAME_CHARS} characters"),
+            Error::BadTitle => write!(f, "a title ID is 1 to {MAX_TITLE_ID_BYTES} bytes and a name 1 to {MAX_TITLE_NAME_CHARS} characters"),
+            Error::NoSuchTitle => f.write_str("no such title"),
+            Error::BadLimit => f.write_str("a daily limit cannot be negative"),
             Error::Db(e) => write!(f, "the store failed: {e}"),
         }
     }
@@ -313,6 +324,46 @@ PRAGMA user_version = 2;
 /// The panes a version 1 store had, and the browsing data each one's profile has.
 const VERSION_1_PANES: [(&str, &str); 2] = [("left", PILOT_BROWSING_ID), ("right", LEGACY_RIGHT_BROWSING_ID)];
 
+/// Version 3: titles a parent allowed, candy and veggies, and each
+/// profile's daily play time.
+const SCHEMA_3: &str = "
+ALTER TABLE household ADD COLUMN default_category TEXT NOT NULL DEFAULT 'candy' CHECK (default_category IN ('candy', 'veggies'));
+-- category: NULL inherits.
+ALTER TABLE app ADD COLUMN category TEXT CHECK (category IN ('candy', 'veggies'));
+-- A category with no row has no limit.
+CREATE TABLE category_limit (
+    category TEXT PRIMARY KEY CHECK (category IN ('candy', 'veggies')),
+    daily_limit_ms INTEGER NOT NULL
+);
+CREATE TABLE title (
+    app_id TEXT NOT NULL REFERENCES app (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT CHECK (category IN ('candy', 'veggies')),
+    daily_limit_ms INTEGER,
+    PRIMARY KEY (app_id, id)
+);
+-- day: the local date, YYYY-MM-DD.
+CREATE TABLE play_time (
+    app_id TEXT NOT NULL,
+    title_id TEXT NOT NULL,
+    profile_id TEXT NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    played_ms INTEGER NOT NULL,
+    PRIMARY KEY (app_id, title_id, profile_id, day),
+    FOREIGN KEY (app_id, title_id) REFERENCES title (app_id, id) ON DELETE CASCADE
+);
+-- Kept when what was played is disallowed or removed: the time was spent.
+CREATE TABLE category_time (
+    profile_id TEXT NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    category TEXT NOT NULL CHECK (category IN ('candy', 'veggies')),
+    played_ms INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, day, category)
+);
+PRAGMA user_version = 3;
+";
+
 pub struct Store {
     conn: Connection,
     household: String,
@@ -351,6 +402,9 @@ impl Store {
                 )?;
             }
             tx.commit()?;
+        }
+        if version < 3 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA_3} COMMIT;"))?;
         }
         let household = conn.query_row("SELECT id FROM household", [], |r| r.get(0))?;
         let device = conn.query_row("SELECT id FROM device", [], |r| r.get(0))?;
@@ -962,6 +1016,25 @@ mod tests {
         store.add_app("Nested", UrlScope::of_page("https://game.example/play/deep/").unwrap()).unwrap();
         store.add_app("Outer", UrlScope::of_page("https://game.example/").unwrap()).unwrap();
         assert_eq!(store.apps().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn an_older_database_gains_titles_and_keeps_its_data() {
+        let dir = temp_dir();
+        let path = dir.join("store.sqlite3");
+        version_1(&path);
+        Connection::open(&path).unwrap().execute("INSERT INTO app (id, title, origin, path) VALUES ('a', 'Game', 'https://game.example', '/')", []).unwrap();
+        let mut store = Store::open(&path, "Den PC").unwrap();
+        assert_eq!(store.household_id(), "house");
+        assert_eq!(store.apps().unwrap().len(), 1);
+        store.allow_title("a", "rom", "Game", None, None).unwrap();
+        assert_eq!(store.app_category("a").unwrap(), Choice { own: None, inherited: Category::Candy });
+        let version: i64 = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 3);
+        drop(store);
+        // Opening again migrates nothing twice.
+        assert_eq!(Store::open(&path, "Den PC").unwrap().titles("a").unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

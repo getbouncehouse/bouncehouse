@@ -26,6 +26,8 @@ gilrs = "0.11"
 bounce-store.workspace = true
 base64 = "0.23"
 url = "2"
+# The local date play time is counted under: docs/specs/titles.md.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [target.'cfg(windows)'.dependencies]
 # The versions Tauri itself builds against: PlatformWebview hands out their types.

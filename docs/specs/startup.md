@@ -1,6 +1,6 @@
 # Startup
 
-> - Owns what the app does when a part of it fails to start or stops: which failures it runs on through, how it tells a parent, the log, and how to force a failure. What each part loses is that part's spec's: the store in `docs/specs/app-storage.md` -> "Local store", a pane's profile in `docs/specs/panes.md` -> "Profiles", the controllers in `docs/specs/gamepad-routing.md` -> "Device reader".
+> - Owns what the app does when a part of it fails to start or stops: which failures it runs on through, how it tells a parent, the log, and how to force a failure. What each part loses is that part's spec's: the store in `docs/specs/app-storage.md` -> "Local store", a pane's profile in `docs/specs/panes.md` -> "Profiles", the controllers in `docs/specs/gamepad-routing.md` -> "Device reader", play time in `docs/specs/titles.md` -> "The titles object".
 
 ## Degraded start
 
@@ -8,10 +8,11 @@ The app always starts: each failure costs the least it can, and the rest runs. E
 
 | Code | What failed | What runs |
 |---|---|---|
-| `BH-STORE-OPEN` | The household store, or the directory it is in | Both panes, with saving off |
+| `BH-STORE-OPEN` | The household store, or the directory it is in | Both panes, with saving and daily limits off |
 | `BH-PROFILE-OPEN` | A pane's profile's browsing data | That pane, on a temporary profile |
 | `BH-PANE-OPEN` | A pane's webview, on its profile and on a temporary one | Everything but that pane |
 | `BH-PADS` | The controller reader, at start or later | Both panes, by mouse and keyboard |
+| `BH-PLAY-TIME` | The play-time counter, at start or later | Both panes, with daily limits off |
 | `BH-TOOLBAR` | The toolbar's webview | Both panes, pads on their default routes |
 | `BH-WEBVIEW` | Every webview | Nothing |
 | `BH-WINDOW` | The window | Nothing |
@@ -59,6 +60,7 @@ Source of truth: `log` and `install_panic_hook` in `app/src-tauri/src/problems.r
 | `pane-left`, `pane-right` | `BH-PANE-OPEN` |
 | `pads` | `BH-PADS` at start |
 | `pads-panic` | `BH-PADS` from a panic holding the router's lock |
+| `play-time` | `BH-PLAY-TIME`, a second after start |
 | `toolbar` | `BH-TOOLBAR` |
 | `webview` | `BH-WEBVIEW` |
 | `window` | `BH-WINDOW` |

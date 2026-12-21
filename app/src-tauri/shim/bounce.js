@@ -15,6 +15,7 @@
   const OFFER = '__bouncehouseOffer';
   const MAX_KEY_BYTES = 256;
   const MAX_VALUE_BYTES = 1 << 20;
+  const MAX_TITLE_ID_BYTES = 128;
 
   const hasOwn = (object, name) => Object.prototype.hasOwnProperty.call(object, name);
   if (hasOwn(window, STORE) || hasOwn(window, OFFER) || hasOwn(window, 'bounce')) return;
@@ -144,7 +145,7 @@
   let sequence = 0;
   /** call id -> { doc, settle } */
   const pending = new Map();
-  /** document id -> { w, realm, listeners: { storage, shared } } */
+  /** document id -> { w, realm, listeners: { storage, shared, titles } } */
   const facades = new Map();
 
   /** A stored value as an object of the window that asked for it. */
@@ -161,7 +162,7 @@
   const install = (w) => {
     if (hasOwn(w, 'bounce')) return;
     const doc = newId();
-    const listeners = { storage: new Set(), shared: new Set() };
+    const listeners = { storage: new Set(), shared: new Set(), titles: new Set() };
     facades.set(doc, { w, realm: w.Object, listeners });
 
     const error = (name, message) => {
@@ -181,7 +182,8 @@
           doc,
           settle: (reply) => (reply.e ? reject(error(reply.e.name, reply.e.message)) : resolve(done(reply))),
         });
-        post(`${head}${stringify(doc)},"id":${id},"op":"${op}","area":"${area}"${fields}}}`);
+        const where = area ? `,"area":"${area}"` : '';
+        post(`${head}${stringify(doc)},"id":${id},"op":"${op}"${where}${fields}}}`);
       });
 
     const area = (name) => {
@@ -220,6 +222,38 @@
       return w.Object.freeze(methods);
     };
 
+    // bounce.titles: docs/specs/titles.md.
+    const titleProblem = (id) => {
+      if (typeof id !== 'string') return 'a title ID is a string';
+      const length = utf8Length(id);
+      if (length < 1 || length > MAX_TITLE_ID_BYTES) return `a title ID is 1 to ${MAX_TITLE_ID_BYTES} UTF-8 bytes`;
+      return null;
+    };
+    const titles = new w.Object();
+    titles.get = (id) => {
+      const problem = titleProblem(id);
+      return problem ? refuse('TypeError', problem) : call('title_get', null, field('title', id), (reply) => titleOf(w, reply.title));
+    };
+    titles.request = (title) => {
+      const id = title === null || typeof title !== 'object' ? undefined : title.id;
+      const name = title === null || typeof title !== 'object' ? undefined : title.name;
+      const problem = titleProblem(id) || (typeof name === 'string' && utf8Length(name) >= 0 ? null : 'a title name is a string');
+      return problem ? refuse('TypeError', problem) : call('title_request', null, field('title', id) + field('name', name), (reply) => titleOf(w, reply.title));
+    };
+    titles.play = (id) => {
+      if (id === null || id === undefined) return call('title_play', null, '', () => undefined);
+      const problem = titleProblem(id);
+      return problem ? refuse('TypeError', problem) : call('title_play', null, field('title', id), (reply) => titleOf(w, reply.title));
+    };
+    titles.onChange = (listener) => {
+      if (typeof listener !== 'function') throw new w.TypeError('onChange takes a function');
+      const entry = { listener };
+      listeners.titles.add(entry);
+      return () => {
+        listeners.titles.delete(entry);
+      };
+    };
+
     const player = new w.Object();
     player.id = String(app.player.id);
     player.color = String(app.player.color);
@@ -229,6 +263,7 @@
     bounce.player = w.Object.freeze(player);
     bounce.storage = area('storage');
     bounce.shared = area('shared');
+    bounce.titles = w.Object.freeze(titles);
     // Not writable and not configurable: a page cannot replace it.
     Object.defineProperty(w, 'bounce', { value: w.Object.freeze(bounce), enumerable: true });
 
@@ -239,12 +274,47 @@
     } catch {}
   };
 
+  /** A title's status as a frozen object of the window that asked. */
+  const titleOf = (w, t) => {
+    const title = new w.Object();
+    title.id = String(t.id);
+    title.approved = t.approved === true;
+    title.remainingMs = typeof t.remainingMs === 'number' ? t.remainingMs : null;
+    return w.Object.freeze(title);
+  };
+
   const answer = (reply) => {
     const call = pending.get(reply.id);
     // An answer to the document that was here before this one is not ours.
     if (!call || call.doc !== reply.doc) return;
     pending.delete(reply.id);
     call.settle(reply);
+  };
+
+  /** Each live document of this app, dropping those that are gone. */
+  const live = function* () {
+    for (const [doc, facade] of facades) {
+      let alive = false;
+      try {
+        alive = !facade.w.closed && facade.w.Object === facade.realm;
+      } catch {}
+      if (alive) yield [doc, facade];
+      else facades.delete(doc);
+    }
+  };
+
+  /** A title's status changed: every document of this app hears it. */
+  const titleChanged = (t) => {
+    if (t.token !== app.token) return;
+    for (const [, facade] of live()) {
+      for (const entry of Array.from(facade.listeners.titles)) {
+        try {
+          entry.listener(titleOf(facade.w, t.title));
+        } catch (e) {
+          console.error(e);
+        }
+      }
+    }
   };
 
   const change = (c) => {
@@ -281,6 +351,7 @@
         if (message.adopt) install(message.adopt);
         else if (message.r) answer(message.r);
         else if (message.c) change(message.c);
+        else if (message.t) titleChanged(message.t);
       } catch {}
     },
   });

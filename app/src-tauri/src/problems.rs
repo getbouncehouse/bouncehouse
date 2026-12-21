@@ -17,8 +17,8 @@ pub const ISSUES: &str = "github.com/getbouncehouse/bouncehouse/issues";
 /// The variable that forces failures: a comma-separated list of `FORCEABLE`.
 pub const FORCE_VAR: &str = "BOUNCEHOUSE_FAIL";
 /// What `FORCE_VAR` may name.
-pub const FORCEABLE: [&str; 11] =
-    ["store", "profile-left", "profile-right", "pane-left", "pane-right", "pads", "pads-panic", "toolbar", "webview", "window", "crash"];
+pub const FORCEABLE: [&str; 12] =
+    ["store", "profile-left", "profile-right", "pane-left", "pane-right", "pads", "pads-panic", "play-time", "toolbar", "webview", "window", "crash"];
 const LOG_FILE: &str = "bouncehouse.log";
 /// A log over this many bytes is moved aside to `bouncehouse.old.log` before the next line.
 const LOG_MAX_BYTES: u64 = 1 << 20;
@@ -34,6 +34,8 @@ pub enum Code {
     PaneOpen,
     #[serde(rename = "BH-PADS")]
     Pads,
+    #[serde(rename = "BH-PLAY-TIME")]
+    PlayTime,
     #[serde(rename = "BH-TOOLBAR")]
     Toolbar,
     #[serde(rename = "BH-WEBVIEW")]
@@ -48,8 +50,8 @@ pub enum Code {
 
 impl Code {
     #[cfg(test)]
-    pub const ALL: [Code; 9] =
-        [Code::StoreOpen, Code::ProfileOpen, Code::PaneOpen, Code::Pads, Code::Toolbar, Code::Webview, Code::Window, Code::Start, Code::Crash];
+    pub const ALL: [Code; 10] =
+        [Code::StoreOpen, Code::ProfileOpen, Code::PaneOpen, Code::Pads, Code::PlayTime, Code::Toolbar, Code::Webview, Code::Window, Code::Start, Code::Crash];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -57,6 +59,7 @@ impl Code {
             Code::ProfileOpen => "BH-PROFILE-OPEN",
             Code::PaneOpen => "BH-PANE-OPEN",
             Code::Pads => "BH-PADS",
+            Code::PlayTime => "BH-PLAY-TIME",
             Code::Toolbar => "BH-TOOLBAR",
             Code::Webview => "BH-WEBVIEW",
             Code::Window => "BH-WINDOW",
@@ -75,14 +78,18 @@ impl Code {
         let pane = pane.map_or("A", |pane| if pane == Pane::Left { "The left" } else { "The right" });
         match self {
             Code::StoreOpen => (
-                "Saving is off.".into(),
-                "Bounce House couldn't open its saved data, so games can't save progress in Bounce House and players can't be added or changed. Games still play in both panes. The saved data was left as it was, so a fix can bring it back.",
+                "Saving and daily time limits are off.".into(),
+                "Bounce House couldn't open its saved data, so games can't save progress in Bounce House, players can't be added or changed, and daily play-time limits are off: games aren't asked about or stopped. Games still play in both panes. The saved data was left as it was, so a fix can bring it back.",
             ),
             Code::ProfileOpen => (
                 format!("{pane} pane is on a temporary player."),
                 "Bounce House couldn't open this player's sign-ins and site data, so the pane uses a temporary set that is gone when Bounce House closes. Games still play there, and progress saved in Bounce House still goes to the player. Their data was left as it was.",
             ),
             Code::PaneOpen => (format!("{pane} pane couldn't open."), "Bounce House couldn't show a web page there. Everything else still works."),
+            Code::PlayTime => (
+                "Daily play-time limits are off.".into(),
+                "Bounce House stopped counting play time, so games aren't stopped when their time is up until it is opened again. Games still play, and progress still saves.",
+            ),
             Code::Pads => ("Controllers are off.".into(), "Bounce House couldn't read game controllers. Both panes still work with a mouse and keyboard."),
             Code::Toolbar => (
                 "The toolbar couldn't open.".into(),
