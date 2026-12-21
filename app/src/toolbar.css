@@ -77,3 +77,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .segments button { border: 0; padding: 4px 8px; background: transparent; }
 .segments button + button { border-left: 1px solid var(--line); }
 .segments button.on { background: var(--accent); color: var(--accent-fg); }
+.limits { display: flex; gap: 4px; flex: none; }
+.limits button { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; white-space: nowrap; }
+.limits button.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }

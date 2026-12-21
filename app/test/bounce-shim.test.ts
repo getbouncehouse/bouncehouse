@@ -21,8 +21,10 @@ interface Call {
   token: string;
   doc: string;
   id: number;
-  op: 'get' | 'set' | 'delete' | 'keys';
+  op: 'get' | 'set' | 'delete' | 'keys' | 'title_get' | 'title_request' | 'title_play';
   area: 'storage' | 'shared';
+  title?: string;
+  name?: string;
   key?: string;
   json?: string;
   b64?: string;
@@ -44,6 +46,15 @@ function page(url: string, options: { gamepads?: boolean; before?: string; answe
       const call: Call = envelope.payload;
       calls.push(call);
       if (options.answer === false || (call.op as string) === 'offer') return;
+      if (call.op.startsWith('title_')) {
+        // A stand-in that allows "ok" with ten minutes left, and nothing else.
+        const title = call.title === undefined ? null : { id: call.title, approved: call.title === 'ok', remainingMs: call.title === 'ok' ? 600_000 : null };
+        setTimeout(() => {
+          if (call.op === 'title_play' && call.title !== undefined && call.title !== 'ok') reply(call, { e: { name: 'Error', message: 'a parent has not allowed this title' } });
+          else reply(call, { title });
+        });
+        return;
+      }
       const at = `${call.area}:${call.key}`;
       // Answers and changes arrive later, as evaluated script does.
       setTimeout(() => {
@@ -76,7 +87,9 @@ describe('where bounce is defined', () => {
     const { window } = page('https://game.example/about.html');
     expect(window.bounce.version).toBe(1);
     expect({ ...window.bounce.player }).toEqual(player('root-player'));
-    expect(Object.keys(window.bounce)).toEqual(['version', 'player', 'storage', 'shared']);
+    expect(Object.keys(window.bounce)).toEqual(['version', 'player', 'storage', 'shared', 'titles']);
+    expect(Object.keys(window.bounce.titles)).toEqual(['get', 'request', 'play', 'onChange']);
+    expect(Object.isFrozen(window.bounce.titles)).toBe(true);
   });
 
   it('takes the app with the longest path prefix', () => {
@@ -377,5 +390,46 @@ describe('same-origin frames', () => {
     await window.bounce.shared.set('k', 1);
     await settle();
     expect(heard).toEqual([]);
+  });
+});
+
+describe('titles', () => {
+  const url = 'https://game.example/';
+
+  it('go out as bounce_call with no area, and come back as frozen statuses', async () => {
+    const { window, calls } = page(url);
+    const status = await window.bounce.titles.request({ id: 'rom', name: 'Game' });
+    expect({ ...status }).toEqual({ id: 'rom', approved: false, remainingMs: null });
+    expect(Object.isFrozen(status)).toBe(true);
+    expect(calls[0]).toMatchObject({ op: 'title_request', title: 'rom', name: 'Game', token: 'token-root' });
+    expect('area' in calls[0]).toBe(false);
+    expect({ ...(await window.bounce.titles.get('ok')) }).toEqual({ id: 'ok', approved: true, remainingMs: 600_000 });
+  });
+
+  it('play an allowed title, refuse another, and stop with null', async () => {
+    const { window, calls } = page(url);
+    expect((await window.bounce.titles.play('ok'))?.remainingMs).toBe(600_000);
+    expect((await failure(window.bounce.titles.play('rom')))?.message).toMatch(/not allowed/);
+    expect(await window.bounce.titles.play(null)).toBeUndefined();
+    expect(calls.at(-1)).not.toHaveProperty('title');
+  });
+
+  it('reject a bad ID or name with TypeError, sending nothing', async () => {
+    const { window, calls } = page(url);
+    for (const bad of [failure(window.bounce.titles.get('')), failure(window.bounce.titles.get('x'.repeat(129))), failure(window.bounce.titles.play(3 as unknown as string)), failure(window.bounce.titles.request({ id: 'rom' } as never)), failure(window.bounce.titles.request(null as never))]) {
+      expect((await bad)?.name).toBe('TypeError');
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('report changes to every document of the app, and only of that app', () => {
+    const { window } = page(url);
+    const heard: unknown[] = [];
+    const stop = window.bounce.titles.onChange((title) => heard.push({ ...title }));
+    window.__bouncehouseStore({ t: { token: 'token-root', title: { id: 'rom', approved: true, remainingMs: 0 } } });
+    window.__bouncehouseStore({ t: { token: 'token-play', title: { id: 'rom', approved: true, remainingMs: 5 } } });
+    stop();
+    window.__bouncehouseStore({ t: { token: 'token-root', title: { id: 'rom', approved: false, remainingMs: null } } });
+    expect(heard).toEqual([{ id: 'rom', approved: true, remainingMs: 0 }]);
   });
 });

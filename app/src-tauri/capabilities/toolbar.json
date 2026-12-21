@@ -13,6 +13,10 @@
     "allow-page-title",
     "allow-add-app",
     "allow-remove-app",
-    "allow-set-profile"
+    "allow-set-profile",
+    "allow-allow-title",
+    "allow-dismiss-title",
+    "allow-set-title-limit",
+    "allow-disallow-title"
   ]
 }

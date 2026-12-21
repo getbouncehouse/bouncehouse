@@ -5,6 +5,7 @@
 
 mod json;
 mod scope;
+mod titles;
 
 use std::fmt;
 use std::path::Path;
@@ -15,6 +16,7 @@ use sha2::{Digest, Sha256};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub use scope::{UrlScope, resolve};
+pub use titles::{MAX_TITLE_ID_BYTES, MAX_TITLE_NAME_CHARS, Title, check_title_id, normalize_title_name};
 
 /// The longest key, in UTF-8 bytes.
 pub const MAX_KEY_BYTES: usize = 256;
@@ -41,6 +43,9 @@ pub enum Error {
     BadAvatar,
     /// Not `#rrggbb`.
     BadColor,
+    /// A title ID, name or daily limit out of bounds.
+    BadTitle,
+    NoSuchTitle,
     Db(rusqlite::Error),
 }
 
@@ -55,6 +60,8 @@ impl fmt::Display for Error {
             Error::NoSuchProfile => f.write_str("no such profile"),
             Error::BadAvatar => f.write_str("an avatar is exactly one character"),
             Error::BadColor => f.write_str("a color is #rrggbb"),
+            Error::BadTitle => write!(f, "a title ID is 1 to {MAX_TITLE_ID_BYTES} bytes and a name 1 to {MAX_TITLE_NAME_CHARS} characters"),
+            Error::NoSuchTitle => f.write_str("no such title"),
             Error::Db(e) => write!(f, "the store failed: {e}"),
         }
     }
@@ -260,6 +267,28 @@ CREATE INDEX prior_entry ON prior (entry_id, id);
 PRAGMA user_version = 1;
 ";
 
+/// Version 2: titles a parent allowed, and each profile's daily play time with them.
+const SCHEMA_2: &str = "
+CREATE TABLE title (
+    app_id TEXT NOT NULL REFERENCES app (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    daily_limit_ms INTEGER,
+    PRIMARY KEY (app_id, id)
+);
+-- day: the local date, YYYY-MM-DD.
+CREATE TABLE play_time (
+    app_id TEXT NOT NULL,
+    title_id TEXT NOT NULL,
+    profile_id TEXT NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    played_ms INTEGER NOT NULL,
+    PRIMARY KEY (app_id, title_id, profile_id, day),
+    FOREIGN KEY (app_id, title_id) REFERENCES title (app_id, id) ON DELETE CASCADE
+);
+PRAGMA user_version = 2;
+";
+
 pub struct Store {
     conn: Connection,
     household: String,
@@ -287,6 +316,9 @@ impl Store {
             conn.execute_batch(&format!("BEGIN; {SCHEMA} COMMIT;"))?;
             conn.execute("INSERT INTO household (id) VALUES (?1)", [new_id()])?;
             conn.execute("INSERT INTO device (id, name) VALUES (?1, ?2)", [new_id().as_str(), device_name])?;
+        }
+        if version < 2 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA_2} COMMIT;"))?;
         }
         let household = conn.query_row("SELECT id FROM household", [], |r| r.get(0))?;
         let device = conn.query_row("SELECT id FROM device", [], |r| r.get(0))?;
@@ -739,6 +771,30 @@ mod tests {
         store.add_app("Nested", UrlScope::of_page("https://game.example/play/deep/").unwrap()).unwrap();
         store.add_app("Outer", UrlScope::of_page("https://game.example/").unwrap()).unwrap();
         assert_eq!(store.apps().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_version_1_database_gains_titles_and_keeps_its_data() {
+        let dir = std::env::temp_dir().join(format!("bounce-store-test-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("BEGIN; {SCHEMA} COMMIT;")).unwrap();
+            conn.execute("INSERT INTO household (id) VALUES ('h')", []).unwrap();
+            conn.execute("INSERT INTO device (id, name) VALUES ('d', 'Den PC')", []).unwrap();
+            conn.execute("INSERT INTO app (id, title, origin, path) VALUES ('a', 'Game', 'https://game.example', '/')", []).unwrap();
+        }
+        let mut store = Store::open(&path, "Den PC").unwrap();
+        assert_eq!(store.household_id(), "h");
+        assert_eq!(store.apps().unwrap().len(), 1);
+        store.allow_title("a", "rom", "Game", None).unwrap();
+        let version: i64 = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 2);
+        drop(store);
+        // Opening again migrates nothing twice.
+        assert_eq!(Store::open(&path, "Den PC").unwrap().titles("a").unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

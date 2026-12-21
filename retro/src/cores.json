@@ -1,0 +1,8 @@
+{
+  "version": "1.22.2",
+  "sha256": {
+    "nestopia": "b121e48287e98f1a32fa85393e44129b3821be8dff87e209467e16aa91e8cdd1",
+    "gambatte": "a4c40420e8997fb35fe1054452b52c965cc8dd0ab202908e4609f72d560cf5a3",
+    "mgba": "d195371c3ea626c9246e9d3ab82ded4d93f3f99f85634af1588724cc44d47644"
+  }
+}

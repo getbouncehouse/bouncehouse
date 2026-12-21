@@ -21,6 +21,10 @@ export interface PaneState {
   offered: boolean;
   /** The origin of that app, or of this pane's page. */
   origin: string | null;
+  /** The title this pane's page asked a parent to allow. */
+  request: string | null;
+  /** The title this pane's page is playing, with its daily limit and what is left of it today. */
+  playing: { name: string; limitMs: number | null; remainingMs: number | null } | null;
 }
 
 export interface ToolbarState {
@@ -40,3 +44,7 @@ export const removeApp = (pane: PaneName) => invoke<void>('remove_app', { pane }
 export const setProfile = (pane: PaneName, look: { color?: string; avatar?: string }) => invoke<void>('set_profile', { pane, ...look });
 export const onState = (handler: (state: ToolbarState) => void): Promise<UnlistenFn> =>
   listen<ToolbarState>('state', (event) => handler(event.payload));
+export const allowTitle = (pane: PaneName, limitMinutes: number | null) => invoke<void>('allow_title', { pane, limitMinutes });
+export const dismissTitle = (pane: PaneName) => invoke<void>('dismiss_title', { pane });
+export const setTitleLimit = (pane: PaneName, limitMinutes: number | null) => invoke<void>('set_title_limit', { pane, limitMinutes });
+export const disallowTitle = (pane: PaneName) => invoke<void>('disallow_title', { pane });
