@@ -1,0 +1,136 @@
+// A stand-in for the Rust side of the toolbar: answers its commands from a
+// `ToolbarState` held in memory and sends it back as the app does, so a story
+// can be clicked through. Categories and time left are worked out as
+// docs/specs/titles.md says; nothing is counted down.
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { emit } from '@tauri-apps/api/event';
+import type { Category, CategoryChoice, PaneName, PaneState, ProfileSummary, Route, ToolbarState } from '../src/api';
+
+/** What a story's backend starts from, and how it answers what the fixture alone cannot. */
+export interface Backend {
+  state: ToolbarState;
+  /** Minutes each pane's player has spent today on what it plays, and on its category. */
+  played?: Partial<Record<PaneName, { title: number; category: number }>>;
+  /** The page title `page_title` answers. */
+  pageTitle?: string;
+  /** Commands that fail, with the message the toolbar shows. */
+  failures?: Record<string, string>;
+}
+
+const effective = (choice: CategoryChoice): Category => choice.own ?? choice.inherited;
+
+/** Fills in what follows from the rest: inherited categories, limits and time left. */
+function settle(state: ToolbarState, played: Backend['played']) {
+  for (const pane of ['left', 'right'] as const) {
+    const p = state[pane];
+    if (p.category) p.category.inherited = state.categories.default;
+    if (p.playing) {
+      p.playing.category.inherited = p.category ? effective(p.category) : state.categories.default;
+      const category = effective(p.playing.category);
+      p.playing.categoryLimitMs = state.categories.limits[category];
+      const spent = played?.[pane] ?? { title: 0, category: 0 };
+      const left = [
+        p.playing.ownLimitMs === null ? null : p.playing.ownLimitMs - spent.title * 60_000,
+        p.playing.categoryLimitMs === null ? null : p.playing.categoryLimitMs - spent.category * 60_000,
+      ].filter((ms): ms is number => ms !== null);
+      p.playing.remainingMs = left.length ? Math.max(0, Math.min(...left)) : null;
+    }
+  }
+}
+
+const minutes = (m: unknown) => (m === null || m === undefined ? null : Number(m) * 60_000);
+
+/** Answers the toolbar's commands for one story. Call again for the next. */
+export function mockBackend(backend: Backend) {
+  clearMocks();
+  document.documentElement.style.removeProperty('--toolbar-height');
+  const state: ToolbarState = structuredClone(backend.state);
+  settle(state, backend.played);
+  const push = () => {
+    settle(state, backend.played);
+    void emit('state', structuredClone(state));
+  };
+  let nextProfile = 1;
+
+  mockIPC(
+    (cmd, payload) => {
+      const args = (payload ?? {}) as Record<string, unknown>;
+      const failure = backend.failures?.[cmd];
+      if (failure) throw failure;
+      const pane = args.pane as PaneName;
+      const p: PaneState | undefined = pane ? state[pane] : undefined;
+      switch (cmd) {
+        case 'get_state':
+          return structuredClone(state);
+        case 'page_title':
+          return backend.pageTitle ?? 'A page';
+        case 'navigate':
+          p!.url = String(args.address).includes('://') ? String(args.address) : `https://${String(args.address)}/`;
+          break;
+        case 'pane_history':
+          return;
+        case 'set_route': {
+          const pad = state.pads.find((x) => x.id === args.pad);
+          if (pad) pad.route = args.route as Route;
+          break;
+        }
+        case 'add_app':
+          Object.assign(p!, { app: backend.pageTitle ?? 'A page', offered: false, category: { own: null, inherited: state.categories.default } });
+          break;
+        case 'remove_app':
+          Object.assign(p!, { app: null, category: null, request: null, playing: null });
+          break;
+        case 'switch_profile':
+          p!.profile = String(args.profile);
+          break;
+        case 'add_profile': {
+          const added: ProfileSummary = { id: `new-${nextProfile}`, nickname: `Player ${state.profiles.length + 1}`, color: '#2c9a4b', avatar: '🐢' };
+          nextProfile += 1;
+          state.profiles.push(added);
+          p!.profile = added.id;
+          break;
+        }
+        case 'set_profile': {
+          const profile = state.profiles.find((x) => x.id === p!.profile)!;
+          for (const key of ['nickname', 'avatar', 'color'] as const) {
+            if (typeof args[key] === 'string') profile[key] = args[key] as string;
+          }
+          break;
+        }
+        case 'allow_title':
+          p!.request = null;
+          break;
+        case 'dismiss_title':
+          p!.request = null;
+          break;
+        case 'set_title_limit':
+          p!.playing!.ownLimitMs = minutes(args.limitMinutes);
+          break;
+        case 'set_title_category':
+          p!.playing!.category.own = (args.category as Category | null) ?? null;
+          break;
+        case 'set_app_category':
+          p!.category!.own = (args.category as Category | null) ?? null;
+          break;
+        case 'set_default_category':
+          state.categories.default = args.category as Category;
+          break;
+        case 'set_category_limit':
+          state.categories.limits[args.category as Category] = minutes(args.limitMinutes);
+          break;
+        case 'disallow_title':
+          p!.playing = null;
+          break;
+        case 'show_report':
+          // The app makes the toolbar taller while it shows the report; the stories' window follows this.
+          document.documentElement.style.setProperty('--toolbar-height', args.open ? '300px' : '56px');
+          return;
+        default:
+          // Event plumbing is answered by the mocks themselves.
+          return;
+      }
+      push();
+    },
+    { shouldMockEvents: true },
+  );
+}

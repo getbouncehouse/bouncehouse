@@ -7,7 +7,7 @@ import { watchPads, type PadAction } from './pad';
 import { Saves } from './saves';
 import { Session } from './session';
 import { ACCEPT } from './systems';
-import { statusText, tileState } from './status';
+import { renderShelf } from './shelf';
 import './style.css';
 
 const bounce = window.bounce as Bounce;
@@ -52,55 +52,7 @@ function say(message: string) {
 }
 
 function render() {
-  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.id : undefined;
-  shelf.replaceChildren(
-    ...games.map((game) => {
-      const status = statuses.get(game.id);
-      const item = document.createElement('li');
-      const tile = document.createElement('button');
-      tile.type = 'button';
-      tile.className = `tile ${tileState(status)}`;
-      tile.dataset.id = game.id;
-      const name = document.createElement('span');
-      name.className = 'name';
-      name.textContent = game.name;
-      const kind = document.createElement('span');
-      kind.className = 'kind';
-      kind.textContent = `.${game.fileName.split('.').pop()?.toLowerCase()}`;
-      const state = document.createElement('span');
-      state.className = 'state';
-      state.textContent = statusText(status);
-      tile.append(name, kind, state);
-      tile.addEventListener('click', () => void play(game));
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'remove';
-      remove.title = `Remove “${game.name}” from this shelf`;
-      remove.textContent = '×';
-      remove.addEventListener('click', () => {
-        if (remove.dataset.armed) void forget(game);
-        else {
-          remove.dataset.armed = '1';
-          remove.textContent = 'Remove?';
-        }
-      });
-      item.append(tile, remove);
-      return item;
-    }),
-    (() => {
-      const item = document.createElement('li');
-      const add = document.createElement('button');
-      add.type = 'button';
-      add.className = 'tile add';
-      add.dataset.id = 'add';
-      add.textContent = '+ Add a game';
-      add.addEventListener('click', () => picker.click());
-      item.append(add);
-      return item;
-    })(),
-  );
-  const again = focused && shelf.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused)}"]`);
-  (again || shelf.querySelector<HTMLElement>('.tile'))?.focus({ preventScroll: true });
+  renderShelf(shelf, games, statuses, { play: (game) => void play(game), forget: (game) => void forget(game), add: () => picker.click() });
 }
 
 async function refresh(id: string) {

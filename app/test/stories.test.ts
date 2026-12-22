@@ -1,0 +1,31 @@
+// @vitest-environment jsdom
+// Every story renders, and its play function passes, so a story cannot rot
+// unnoticed: the stories are the checklist of the app's notable screens.
+import { composeStories, setProjectAnnotations } from '@storybook/react-vite';
+import { afterEach, describe, it } from 'vitest';
+import preview from '../.storybook/preview';
+import * as controllerCheck from '../stories/ControllerCheck.stories';
+import * as retro from '../stories/Retro.stories';
+import * as toolbar from '../stories/Toolbar.stories';
+
+setProjectAnnotations(preview);
+// React's act() is used by the renderer in a test environment.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
+function runAll(file: string, stories: Parameters<typeof composeStories>[0]) {
+  describe(file, () => {
+    for (const [name, Story] of Object.entries(composeStories(stories)) as [string, { run: () => Promise<void> }][]) {
+      it(name, async () => {
+        await Story.run();
+      });
+    }
+  });
+}
+
+runAll('Toolbar', toolbar);
+runAll('Retro player', retro);
+runAll('Controller check', controllerCheck);

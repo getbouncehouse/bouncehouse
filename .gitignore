@@ -6,3 +6,4 @@ app/src-tauri/gen/
 # Emulator cores, fetched by `pnpm -C retro cores`: docs/specs/retro.md.
 retro/cores/
 retro/dist/
+app/storybook-static/

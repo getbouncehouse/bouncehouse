@@ -18,7 +18,7 @@
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request.
 
-1. **Checks**, on Linux: the spec and markdown lints (`pnpm test:checks`), then the toolbar type check and tests, including the gamepad shim in jsdom (`app/test/gamepad-shim.test.ts`).
+1. **Checks**, on Linux: the spec and markdown lints (`pnpm test:checks`), then the toolbar type check and tests, including the gamepad shim in jsdom (`app/test/gamepad-shim.test.ts`) and every Storybook story (`app/test/stories.test.ts`), the retro player's tests, and a Storybook build.
 2. **Build**, once per target: the Rust tests on targets the runner can execute, then `tauri build`, uploading the installer as a workflow artifact.
 
 - **Must pin every action to a full commit SHA**, its release tag in a trailing comment.

@@ -34,6 +34,8 @@ jobs:
         run: pnpm -C app test
       - name: Retro player tests
         run: pnpm -C retro test
+      - name: Storybook build
+        run: pnpm -C app build-storybook
 
   build:
     name: Build ${{ matrix.name }}

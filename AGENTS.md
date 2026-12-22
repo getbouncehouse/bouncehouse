@@ -8,6 +8,7 @@ A split-screen browser for playing together on one computer: two panes, each on 
 pnpm install     # install deps; pnpm supplies the pinned Node
 pnpm setup:git   # once per clone: merge markdown sentence by sentence
 pnpm dev         # run the app with the toolbar on Vite's dev server
+pnpm -C app storybook  # every notable screen, against stand-in data
 pnpm build       # build an installer for this machine
 ```
 
@@ -15,7 +16,7 @@ pnpm build       # build an installer for this machine
 
 | Where | Not obvious |
 |---|---|
-| `app` | `pnpm test` is its only type check. The shim test loads `app/src-tauri/shim/gamepad.js` into jsdom. |
+| `app` | `pnpm test` is its only type check. The shim test loads `app/src-tauri/shim/gamepad.js` into jsdom. Each story in `app/stories/` also runs as a test; a new notable state of a screen gets a story. The toolbar's stories answer its commands from `app/stories/backend.ts`. |
 | `app/src-tauri` | `pnpm dev` and `pnpm build` go through the Tauri CLI. On macOS 27 with Xcode's `ld-27200` they can fail to load proc macros (`docs/specs/build.md` -> "Targets", rationale); `cargo build -p bouncehouse --features tauri/custom-protocol` after `pnpm -C app build` gives a runnable `target/debug/bouncehouse`. |
 | `crates/*` | No Tauri; test with recorded input sequences, and the store against an in-memory database. |
 | `sdk` | Its tests are in `app/test`, which loads `sdk/bounce.js` into jsdom. |
