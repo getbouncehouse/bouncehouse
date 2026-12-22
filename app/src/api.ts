@@ -42,6 +42,24 @@ export interface PaneState {
   request: string | null;
   /** The title this pane's page is playing: its category, its own daily limit and its category's, and what is left today of whichever is less. */
   playing: { name: string; category: CategoryChoice; ownLimitMs: number | null; categoryLimitMs: number | null; remainingMs: number | null } | null;
+  /** Whether this pane is on a temporary profile, its own having failed to open. */
+  temporary: boolean;
+}
+
+/** One thing that isn't working, written for a parent. */
+export interface Problem {
+  /** A stable code to search the issues for, like `BH-STORE-OPEN`. */
+  code: string;
+  /** The pane it is about, if one. */
+  pane: PaneName | null;
+  /** What isn't working, in a few words. */
+  title: string;
+  /** What still works, and what was kept. */
+  body: string;
+  /** What to paste into an issue. */
+  details: string;
+  /** The issue search for the code. */
+  search: string;
 }
 
 export interface ToolbarState {
@@ -52,6 +70,10 @@ export interface ToolbarState {
   right: PaneState;
   /** The category of an app without its own, and each category's daily limit. */
   categories: { default: Category; limits: Record<Category, number | null> };
+  /** False while the household store could not be opened: nothing is kept. */
+  saving: boolean;
+  /** What isn't working, oldest first. */
+  problems: Problem[];
 }
 
 export const getState = () => invoke<ToolbarState>('get_state');
@@ -80,3 +102,9 @@ export const setCategoryLimit = (category: Category, limitMinutes: number | null
 export const dismissTitle = (pane: PaneName) => invoke<void>('dismiss_title', { pane });
 export const setTitleLimit = (pane: PaneName, limitMinutes: number | null) => invoke<void>('set_title_limit', { pane, limitMinutes });
 export const disallowTitle = (pane: PaneName) => invoke<void>('disallow_title', { pane });
+/** Makes the toolbar taller while it shows what isn't working. */
+export const showReport = (open: boolean) => invoke<void>('show_report', { open });
+/** Opens the issue search for a problem's code in the system browser. */
+export const openIssueSearch = (code: string) => invoke<void>('open_issue_search', { code });
+/** Puts a problem's details on the system clipboard. */
+export const copyDetails = (problem: Problem) => invoke<void>('copy_details', { code: problem.code, pane: problem.pane });

@@ -2,6 +2,7 @@
 //! the router on a thread of their own, and each changed pane's snapshot
 //! pushed into its webview.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use tauri::{AppHandle, Runtime};
 
 use crate::Shared;
+use crate::problems::{Code, Problem, forced, lock, panic_message};
 
 /// The fastest the reader pushes snapshots to the panes.
 const MIN_PUSH_INTERVAL: Duration = Duration::from_millis(4);
@@ -78,83 +80,111 @@ fn connected(gilrs: &Gilrs, id: GamepadId) -> InputEvent {
     }
 }
 
-/// Start the reader thread. Without a gamepad backend the app runs with no pads.
+/// Starts the reader thread. When the reader can't start, or stops, the
+/// toolbar hears that controllers are off, every pad is released in every
+/// pane, and the panes go on without pads.
 pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
-    std::thread::Builder::new()
-        .name("gamepads".into())
-        .spawn(move || {
-            let mut gilrs = match Gilrs::new() {
-                Ok(g) => g,
-                Err(gilrs::Error::NotImplemented(g)) => {
-                    eprintln!("gamepads: this platform has no gamepad backend");
-                    g
-                }
-                Err(e) => {
-                    eprintln!("gamepads: {e}");
-                    return;
-                }
-            };
-            let initial: Vec<GamepadId> = gilrs.gamepads().map(|(id, _)| id).collect();
-            let mut pads_changed = false;
-            {
-                let mut router = shared.router.lock().unwrap();
-                for id in initial {
-                    router.apply(connected(&gilrs, id));
-                    pads_changed = true;
-                }
-            }
-            if pads_changed {
-                crate::notify_toolbar(&app, &shared);
-            }
-            let mut last_push = Instant::now() - RESEND_INTERVAL;
-            loop {
-                let mut changed = Changed::NONE;
-                let mut pads_changed = false;
-                let mut next = gilrs.next_event_blocking(Some(RESEND_INTERVAL));
-                while let Some(event) = next {
-                    let pad = pad_id(event.id);
-                    let events = match event.event {
-                        EventType::Connected => {
-                            pads_changed = true;
-                            vec![connected(&gilrs, event.id)]
-                        }
-                        EventType::Disconnected => {
-                            pads_changed = true;
-                            vec![InputEvent::Disconnected { pad }]
-                        }
-                        EventType::ButtonChanged(button, value, _) => button_index(button)
-                            .map(|index| vec![InputEvent::Button { pad, index, value }])
-                            .unwrap_or_default(),
-                        EventType::AxisChanged(axis, value, _) => axis_events(pad, axis, value),
-                        _ => vec![],
-                    };
-                    let mut router = shared.router.lock().unwrap();
-                    for e in events {
-                        let c = router.apply(e);
-                        changed.left |= c.left;
-                        changed.right |= c.right;
-                    }
-                    drop(router);
-                    next = gilrs.next_event();
-                }
-                let now = Instant::now();
-                if now - last_push >= RESEND_INTERVAL {
-                    changed = Changed { left: true, right: true };
-                }
-                if changed.any() {
-                    crate::push_snapshots(&app, &shared, changed);
-                    last_push = now;
-                }
-                if pads_changed {
-                    crate::notify_toolbar(&app, &shared);
-                }
-                let since = Instant::now() - now;
-                if since < MIN_PUSH_INTERVAL {
-                    std::thread::sleep(MIN_PUSH_INTERVAL - since);
-                }
-            }
+    let (thread_app, thread_shared) = (app.clone(), shared.clone());
+    let spawned = std::thread::Builder::new().name("gamepads".into()).spawn(move || {
+        let (app, shared) = (&thread_app, &thread_shared);
+        let error = match std::panic::catch_unwind(AssertUnwindSafe(|| read(app, shared))) {
+            Ok(Ok(never)) => match never {},
+            Ok(Err(e)) => e,
+            Err(panic) => format!("the controller reader stopped: {}", panic_message(&*panic)),
+        };
+        release_all(app, shared);
+        crate::report(app, shared, Problem::new(Code::Pads, None, &error));
+    });
+    if let Err(e) = spawned {
+        crate::report(&app, &shared, Problem::new(Code::Pads, None, &format!("no thread for the controller reader: {e}")));
+    }
+}
+
+/// Disconnects every pad, so no pane is left holding a button.
+fn release_all<R: Runtime>(app: &AppHandle<R>, shared: &Shared) {
+    let changed = {
+        let mut router = lock(&shared.router);
+        let pads: Vec<PadId> = router.pads().iter().map(|pad| pad.id).collect();
+        pads.into_iter().fold(Changed::NONE, |all, pad| {
+            let c = router.apply(InputEvent::Disconnected { pad });
+            Changed { left: all.left || c.left, right: all.right || c.right }
         })
-        .expect("spawn the gamepad thread");
+    };
+    crate::push_snapshots(app, shared, changed);
+}
+
+/// Reads pads until it fails.
+fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert::Infallible, String> {
+    forced("pads")?;
+    let mut gilrs = match Gilrs::new() {
+        Ok(g) => g,
+        Err(gilrs::Error::NotImplemented(_)) => return Err("this platform has no gamepad backend".into()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let initial: Vec<GamepadId> = gilrs.gamepads().map(|(id, _)| id).collect();
+    let mut pads_changed = false;
+    {
+        let mut router = lock(&shared.router);
+        for id in initial {
+            router.apply(connected(&gilrs, id));
+            pads_changed = true;
+        }
+    }
+    if pads_changed {
+        crate::notify_toolbar(app, shared);
+    }
+    if forced("pads-panic").is_err() {
+        // Holding the router, so its lock is poisoned for the threads after.
+        let _router = lock(&shared.router);
+        panic!("forced by {}=pads-panic", crate::problems::FORCE_VAR);
+    }
+    let mut last_push = Instant::now() - RESEND_INTERVAL;
+    loop {
+        let mut changed = Changed::NONE;
+        let mut pads_changed = false;
+        let mut next = gilrs.next_event_blocking(Some(RESEND_INTERVAL));
+        while let Some(event) = next {
+            let pad = pad_id(event.id);
+            let events = match event.event {
+                EventType::Connected => {
+                    pads_changed = true;
+                    vec![connected(&gilrs, event.id)]
+                }
+                EventType::Disconnected => {
+                    pads_changed = true;
+                    vec![InputEvent::Disconnected { pad }]
+                }
+                EventType::ButtonChanged(button, value, _) => button_index(button)
+                    .map(|index| vec![InputEvent::Button { pad, index, value }])
+                    .unwrap_or_default(),
+                EventType::AxisChanged(axis, value, _) => axis_events(pad, axis, value),
+                _ => vec![],
+            };
+            let mut router = lock(&shared.router);
+            for e in events {
+                let c = router.apply(e);
+                changed.left |= c.left;
+                changed.right |= c.right;
+            }
+            drop(router);
+            next = gilrs.next_event();
+        }
+        let now = Instant::now();
+        if now - last_push >= RESEND_INTERVAL {
+            changed = Changed { left: true, right: true };
+        }
+        if changed.any() {
+            crate::push_snapshots(app, shared, changed);
+            last_push = now;
+        }
+        if pads_changed {
+            crate::notify_toolbar(app, shared);
+        }
+        let since = Instant::now() - now;
+        if since < MIN_PUSH_INTERVAL {
+            std::thread::sleep(MIN_PUSH_INTERVAL - since);
+        }
+    }
 }
 
 #[cfg(test)]

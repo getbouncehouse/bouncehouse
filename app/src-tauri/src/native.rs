@@ -68,13 +68,13 @@ mod imp {
         AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
             Box::new(move |handler| unsafe { adder.AddScriptToExecuteOnDocumentCreated(&source, &handler).map_err(Into::into) }),
             Box::new(move |result, new_id| {
-                *id.lock().unwrap() = Some(new_id);
+                *crate::problems::lock(&id) = Some(new_id);
                 result
             }),
         )
         .map_err(|e| e.to_string())?;
-        let new_id = added.lock().unwrap().take();
-        if let Some(old) = std::mem::replace(&mut *slot.id.lock().unwrap(), new_id) {
+        let new_id = crate::problems::lock(&added).take();
+        if let Some(old) = std::mem::replace(&mut *crate::problems::lock(&slot.id), new_id) {
             unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old)) }.map_err(fail)?;
         }
         Ok(())
