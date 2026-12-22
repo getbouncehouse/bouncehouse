@@ -4,8 +4,8 @@ import { chipTitle, nicknameEdit, paneProfile, panesOn, sharesProfile } from '..
 
 const fox: ProfileSummary = { id: 'a', nickname: 'Player 1', color: '#e2552d', avatar: '🦊' };
 const frog: ProfileSummary = { id: 'b', nickname: 'Sam', color: '#2d7be2', avatar: '🐸' };
-const pane = (profile: string): PaneState => ({ url: '', profile, app: null, offered: false, origin: null, category: null, request: null, playing: null });
-const state = (left: string, right: string): ToolbarState => ({ pads: [], profiles: [fox, frog], left: pane(left), right: pane(right), categories: { default: 'candy', limits: { candy: null, veggies: null } } });
+const pane = (profile: string): PaneState => ({ url: '', profile, app: null, offered: false, origin: null, temporary: false, category: null, request: null, playing: null });
+const state = (left: string, right: string): ToolbarState => ({ pads: [], profiles: [fox, frog], left: pane(left), right: pane(right), saving: true, problems: [], categories: { default: 'candy', limits: { candy: null, veggies: null } } });
 
 describe('which profile a pane is on', () => {
   it('is one profile in both panes at first launch', () => {

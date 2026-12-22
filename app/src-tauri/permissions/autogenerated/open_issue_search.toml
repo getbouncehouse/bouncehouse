@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-issue-search"
+description = "Enables the open_issue_search command without any pre-configured scope."
+commands.allow = ["open_issue_search"]
+
+[[permission]]
+identifier = "deny-open-issue-search"
+description = "Denies the open_issue_search command without any pre-configured scope."
+commands.deny = ["open_issue_search"]

@@ -43,6 +43,7 @@ const minutes = (m: unknown) => (m === null || m === undefined ? null : Number(m
 /** Answers the toolbar's commands for one story. Call again for the next. */
 export function mockBackend(backend: Backend) {
   clearMocks();
+  document.documentElement.style.removeProperty('--toolbar-height');
   const state: ToolbarState = structuredClone(backend.state);
   settle(state, backend.played);
   const push = () => {
@@ -120,6 +121,10 @@ export function mockBackend(backend: Backend) {
         case 'disallow_title':
           p!.playing = null;
           break;
+        case 'show_report':
+          // The app makes the toolbar taller while it shows the report; the stories' window follows this.
+          document.documentElement.style.setProperty('--toolbar-height', args.open ? '300px' : '56px');
+          return;
         default:
           // Event plumbing is answered by the mocks themselves.
           return;

@@ -6,11 +6,11 @@ import { expect } from 'storybook/test';
 import { Toolbar } from '../src/Toolbar';
 import toolbarCss from '../src/toolbar.css?inline';
 import { mockBackend, type Backend } from './backend';
-import { fox, frog, game, household, pane, retro, unicorn } from './fixtures';
+import { fox, frog, game, household, pane, problem, retro, unicorn } from './fixtures';
 
-/** The toolbar at its height in the window, above the two panes it controls. */
+/** The toolbar at its height in the window, above the two panes it controls. It grows while it shows a report. */
 const inWindow: Decorator = (Story, { parameters }) => (
-  <div style={{ width: parameters.windowWidth ?? '100%', height: '100vh', display: 'grid', gridTemplateRows: '56px 1fr' }}>
+  <div style={{ width: parameters.windowWidth ?? '100%', height: '100vh', display: 'grid', gridTemplateRows: 'var(--toolbar-height, 56px) 1fr' }}>
     <div style={{ minWidth: 0 }}>
       <Story />
     </div>
@@ -170,5 +170,40 @@ export const AnswerFails: Story = {
     await userEvent.click(await canvas.findByRole('button', { name: /Wants/ }));
     await userEvent.click(await canvas.findByRole('button', { name: /allow/ }));
     await expect(await canvas.findByText('this pane’s page is not asking for anything')).toBeVisible();
+  },
+};
+
+// --- What isn't working ----------------------------------------------------
+
+const storeOpen = problem('BH-STORE-OPEN', 'database disk image is malformed');
+const profileOpen = problem('BH-PROFILE-OPEN', 'Access is denied. (os error 5)', 'left');
+
+/** The household store failed to open: nothing is kept, and the toolbar says to show a grown-up. */
+export const NotSaving: Story = { parameters: backend({ state: household({ saving: false, problems: [storeOpen] }) }) };
+
+/** A pane's own profile failed to open, so it is on a temporary one: the ring is dashed. */
+export const TemporaryPlayer: Story = {
+  parameters: backend({ state: household({ left: pane('fox', { temporary: true }), problems: [profileOpen] }) }),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('button', { name: 'left pane player: Player 1, temporary' })).toBeVisible();
+  },
+};
+
+export const ControllersOff: Story = {
+  parameters: backend({ state: household({ pads: [], problems: [problem('BH-PADS', 'failed to initialize gilrs')] }) }),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('Controllers are off')).toBeVisible();
+  },
+};
+
+/** The report a parent opens from the notice: each problem, where to search, and details to paste. */
+export const ShowingAGrownUp: Story = {
+  parameters: backend({ state: household({ saving: false, left: pane('fox', { temporary: true }), problems: [storeOpen, profileOpen] }) }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: /Show a grown-up/ }));
+    await expect(canvas.getByRole('dialog', { name: 'What isn’t working' })).toBeVisible();
+    await expect(canvas.getByRole('textbox', { name: 'Details for BH-STORE-OPEN' })).toHaveValue(storeOpen.details);
+    await userEvent.click(canvas.getAllByRole('button', { name: 'Copy details' })[0]);
+    await expect(await canvas.findByRole('button', { name: 'Copied' })).toBeVisible();
   },
 };

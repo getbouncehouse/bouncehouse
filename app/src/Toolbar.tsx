@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { displayAddress } from './address';
 import { chipTitle, nicknameEdit, paneProfile, panesOn, sharesProfile } from './profiles';
+import { ISSUES, TEMPORARY_TITLE, copyText, noticeTitle, padsHint } from './report';
 import {
   addApp,
   addProfile,
+  copyDetails,
   allowTitle,
   disallowTitle,
   dismissTitle,
@@ -14,18 +16,21 @@ import {
   setCategoryLimit,
   getState,
   navigate,
+  openIssueSearch,
   pageTitle,
   onState,
   paneHistory,
   removeApp,
   setProfile,
   setRoute,
+  showReport,
   switchProfile,
   type Category,
   type CategoryChoice,
   type PadSummary,
   type PaneName,
   type PaneState,
+  type Problem,
   type ProfileSummary,
   type Route,
   type ToolbarState,
@@ -39,14 +44,14 @@ const ROUTES: { route: Route; label: string; title: string }[] = [
 ];
 
 /** Whose pane this is: the profile's avatar ringed in its color, with its nickname. It opens the profile bar. */
-function ProfileChip({ pane, profile, shared, onOpen }: { pane: PaneName; profile: ProfileSummary; shared: boolean; onOpen: () => void }) {
+function ProfileChip({ pane, profile, shared, temporary, onOpen }: { pane: PaneName; profile: ProfileSummary; shared: boolean; temporary: boolean; onOpen: () => void }) {
   return (
     <button
       type="button"
-      className={`profile${shared ? ' shared' : ''}`}
+      className={`profile${shared ? ' shared' : ''}${temporary ? ' temporary' : ''}`}
       style={{ color: profile.color }}
-      aria-label={`${pane} pane player: ${profile.nickname}`}
-      title={chipTitle(profile, shared)}
+      aria-label={`${pane} pane player: ${profile.nickname}${temporary ? ', temporary' : ''}`}
+      title={temporary ? `${TEMPORARY_TITLE} ${chipTitle(profile, shared)}` : chipTitle(profile, shared)}
       onClick={onOpen}
     >
       <span className="avatar">{profile.avatar}</span>
@@ -411,6 +416,65 @@ function PromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; state:
   );
 }
 
+/** One problem, for a parent: what isn't working, what still does, and what to do. */
+function ProblemReport({ problem }: { problem: Problem }) {
+  const details = useRef<HTMLTextAreaElement>(null);
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const search = (event: MouseEvent) => {
+    event.preventDefault();
+    void openIssueSearch(problem.code);
+  };
+  return (
+    <article className="problem">
+      <p>
+        <strong>{problem.title}</strong> {problem.body}
+      </p>
+      <p>
+        Go to{' '}
+        <a href={problem.search} onClick={search}>
+          {ISSUES}
+        </a>{' '}
+        and search for{' '}
+        <a href={problem.search} onClick={search}>
+          <code>{problem.code}</code>
+        </a>
+        . There may already be a fix. If not, open an issue and paste this:
+      </p>
+      <div className="details">
+        <textarea ref={details} readOnly aria-label={`Details for ${problem.code}`} value={problem.details} rows={problem.details.split('\n').length} />
+        <button type="button" onClick={() => void copyText(() => copyDetails(problem), details.current).then(setCopied)}>
+          {copied === null ? 'Copy details' : copied ? 'Copied' : 'Selected: press Ctrl+C or ⌘C'}
+        </button>
+      </div>
+    </article>
+  );
+}
+
+/** What isn't working, in place of the toolbar, which grows taller to fit it while it shows. */
+function ReportBar({ problems, onClose }: { problems: Problem[]; onClose: () => void }) {
+  useEffect(() => {
+    void showReport(true);
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      void showReport(false);
+    };
+  }, [onClose]);
+  return (
+    <header className="toolbar report" role="dialog" aria-label="What isn’t working">
+      <div className="problems">
+        {problems.map((problem) => (
+          <ProblemReport key={`${problem.code} ${problem.pane ?? ''}`} problem={problem} />
+        ))}
+      </div>
+      <button type="button" autoFocus onClick={onClose}>
+        Done
+      </button>
+    </header>
+  );
+}
+
 interface AddressBarProps {
   pane: PaneName;
   state: PaneState | null;
@@ -442,7 +506,7 @@ function AddressBar({ pane, state, profile, shared, onPrompt, onProfiles }: Addr
         );
       }}
     >
-      {profile && <ProfileChip pane={pane} profile={profile} shared={shared} onOpen={() => onProfiles(pane)} />}
+      {profile && <ProfileChip pane={pane} profile={profile} shared={shared} temporary={state?.temporary ?? false} onOpen={() => onProfiles(pane)} />}
       <button type="button" className="icon" title="Back" onClick={() => paneHistory(pane, 'back')}>
         ‹
       </button>
@@ -516,6 +580,8 @@ export function Toolbar() {
   const close = useCallback(() => setPrompt(null), []);
   const [picking, setPicking] = useState<PaneName | null>(null);
   const donePicking = useCallback(() => setPicking(null), []);
+  const [reporting, setReporting] = useState(false);
+  const doneReporting = useCallback(() => setReporting(false), []);
   // A question about a page the pane has since left is no longer a question.
   const asked = prompt && state ? state[prompt.pane] : null;
   if (prompt && asked) {
@@ -526,6 +592,7 @@ export function Toolbar() {
       return <PromptBar prompt={prompt} state={asked} toolbar={state!} onClose={close} />;
     }
   }
+  if (reporting && state && state.problems.length > 0) return <ReportBar problems={state.problems} onClose={doneReporting} />;
   if (picking && state) return <ProfileBar pane={picking} state={state} onClose={donePicking} />;
   const bar = (pane: PaneName) => (
     <AddressBar
@@ -541,7 +608,12 @@ export function Toolbar() {
     <header className="toolbar">
       {bar('left')}
       <div className="pads" aria-label="Controllers">
-        {state && state.pads.length === 0 && <span className="hint">Connect a controller</span>}
+        {state && state.problems.length > 0 && (
+          <button type="button" className="notice" title={noticeTitle(state.problems)} onClick={() => setReporting(true)}>
+            ⚠ Show a grown-up
+          </button>
+        )}
+        {state && state.pads.length === 0 && <span className="hint">{padsHint(state)}</span>}
         {state?.pads.map((pad) => <PadChip key={pad.id} pad={pad} />)}
       </div>
       {bar('right')}

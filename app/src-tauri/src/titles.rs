@@ -3,6 +3,7 @@
 //! against the title's own limit and its category's, and stops the page when
 //! either runs out. Contract: docs/specs/titles.md.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::storage::{Storage, to_shim};
 use crate::Shared;
+use crate::problems::{Code, Problem, lock, panic_message, read};
 
 /// How often play time is counted.
 const TICK: Duration = Duration::from_secs(1);
@@ -150,7 +152,7 @@ pub struct Categories {
 }
 
 pub fn categories(storage: &Storage) -> Categories {
-    let store = storage.store.lock().unwrap();
+    let store = lock(&storage.store);
     let limits = Category::ALL.into_iter().map(|c| (c.as_str().to_string(), json!(store.category_limit(c).ok().flatten()))).collect();
     Categories { default: store.default_category().unwrap_or(Category::Candy).as_str(), limits }
 }
@@ -160,8 +162,8 @@ impl Titles {
     /// in any pane and not yet written.
     fn title_played(&self, storage: &Storage, app: &str, id: &str, profile: &str) -> Result<i64, Error> {
         let day = today();
-        let written = storage.store.lock().unwrap().played_ms(app, id, profile, &day)?;
-        let mut sessions = self.sessions.lock().unwrap();
+        let written = lock(&storage.store).played_ms(app, id, profile, &day)?;
+        let mut sessions = lock(&self.sessions);
         count(&mut sessions);
         let live: i64 = sessions.iter().flatten().filter(|s| s.app == app && s.id == id && s.profile == profile && s.day == day).map(|s| s.title_ms).sum();
         Ok(written + live)
@@ -169,8 +171,8 @@ impl Titles {
 
     fn category_played(&self, storage: &Storage, profile: &str, category: Category) -> Result<i64, Error> {
         let day = today();
-        let written = storage.store.lock().unwrap().category_played_ms(profile, &day, category)?;
-        let mut sessions = self.sessions.lock().unwrap();
+        let written = lock(&storage.store).category_played_ms(profile, &day, category)?;
+        let mut sessions = lock(&self.sessions);
         count(&mut sessions);
         let live: i64 = sessions.iter().flatten().filter(|s| s.profile == profile && s.category == category && s.day == day).map(|s| s.category_ms).sum();
         Ok(written + live)
@@ -179,7 +181,7 @@ impl Titles {
     /// What is left today of a title's own limit and its category's, whichever
     /// is less; `None` when neither has a limit.
     fn remaining(&self, storage: &Storage, app: &str, title: &Title, category: Category, profile: &str) -> Result<Option<i64>, Error> {
-        let category_limit = storage.store.lock().unwrap().category_limit(category)?;
+        let category_limit = lock(&storage.store).category_limit(category)?;
         let own = match title.daily_limit_ms {
             Some(limit) => Some(limit - self.title_played(storage, app, &title.id, profile)?),
             None => None,
@@ -193,7 +195,7 @@ impl Titles {
 
     /// An allowed title and its category, or none.
     fn lookup(storage: &Storage, app: &str, id: &str) -> Result<Option<(Title, Category)>, Error> {
-        let store = storage.store.lock().unwrap();
+        let store = lock(&storage.store);
         let Some(title) = store.title(app, id)? else { return Ok(None) };
         let category = store.title_category(app, id)?.category();
         Ok(Some((title, category)))
@@ -216,7 +218,7 @@ impl Titles {
             return Ok((reply, false));
         }
         let request = Request { app: app.into(), id: id.into(), name };
-        let mut requests = self.requests.lock().unwrap();
+        let mut requests = lock(&self.requests);
         let changed = requests[pane.index()].as_ref() != Some(&request);
         requests[pane.index()] = Some(request);
         Ok((reply, changed))
@@ -227,7 +229,7 @@ impl Titles {
     pub fn play(&self, storage: &Storage, pane: Pane, app: &str, profile: &str, id: Option<&str>) -> Result<serde_json::Value, (&'static str, String)> {
         let refuse = |e: Error| ("Error", e.to_string());
         self.end(storage, pane);
-        self.stops.lock().unwrap()[pane.index()] = None;
+        lock(&self.stops)[pane.index()] = None;
         let Some(id) = id else { return Ok(serde_json::Value::Null) };
         let Some((title, category)) = Self::lookup(storage, app, id).map_err(refuse)? else {
             return Err(("Error", "a parent has not allowed this title".into()));
@@ -237,7 +239,7 @@ impl Titles {
             return Err(("Error", "no time left for this title today".into()));
         }
         let now = Instant::now();
-        self.sessions.lock().unwrap()[pane.index()] = Some(Session {
+        lock(&self.sessions)[pane.index()] = Some(Session {
             app: app.into(),
             id: id.into(),
             profile: profile.into(),
@@ -256,19 +258,19 @@ impl Titles {
     /// Writes a session's counted time. Its time must be counted first.
     fn flush(storage: &Storage, session: &mut Session) {
         let (title_ms, category_ms) = (std::mem::take(&mut session.title_ms), std::mem::take(&mut session.category_ms));
-        let mut store = storage.store.lock().unwrap();
+        let mut store = lock(&storage.store);
         let written = store
             .add_play_time(&session.app, &session.id, &session.profile, &session.day, title_ms)
             .and_then(|()| store.add_category_time(&session.profile, &session.day, session.category, category_ms));
         if let Err(e) = written {
-            eprintln!("titles: play time not saved: {e}");
+            crate::problems::log(&format!("titles: play time not saved: {e}"));
         }
         session.flushed = Instant::now();
     }
 
     /// Stops counting play time in a pane: its page stopped, or left.
     pub fn end(&self, storage: &Storage, pane: Pane) {
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = lock(&self.sessions);
         count(&mut sessions);
         if let Some(mut session) = sessions[pane.index()].take() {
             Self::flush(storage, &mut session);
@@ -279,14 +281,14 @@ impl Titles {
     /// or asking for is over.
     pub fn page_left(&self, storage: &Storage, pane: Pane) {
         self.end(storage, pane);
-        self.requests.lock().unwrap()[pane.index()] = None;
-        self.stops.lock().unwrap()[pane.index()] = None;
+        lock(&self.requests)[pane.index()] = None;
+        lock(&self.stops)[pane.index()] = None;
     }
 
     /// A parent changed a category, or a limit: write what each session
     /// counted under the old one, then read what each plays under now.
     fn refresh(&self, storage: &Storage) {
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = lock(&self.sessions);
         count(&mut sessions);
         for session in sessions.iter_mut().flatten() {
             Self::flush(storage, session);
@@ -299,14 +301,14 @@ impl Titles {
     }
 
     pub fn pane_summary(&self, storage: &Storage, pane: Pane, app: Option<&str>) -> PaneTitles {
-        let category = app.and_then(|app| storage.store.lock().unwrap().app_category(app).ok()).map(ChoiceState::from);
-        let request = self.requests.lock().unwrap()[pane.index()].clone().filter(|r| Some(r.app.as_str()) == app).map(|r| r.name);
-        let session = self.sessions.lock().unwrap()[pane.index()].as_ref().map(|s| (s.app.clone(), s.id.clone(), s.profile.clone()));
+        let category = app.and_then(|app| lock(&storage.store).app_category(app).ok()).map(ChoiceState::from);
+        let request = lock(&self.requests)[pane.index()].clone().filter(|r| Some(r.app.as_str()) == app).map(|r| r.name);
+        let session = lock(&self.sessions)[pane.index()].as_ref().map(|s| (s.app.clone(), s.id.clone(), s.profile.clone()));
         let playing = session.and_then(|(app, id, profile)| {
             let (title, category) = Self::lookup(storage, &app, &id).ok()??;
             // Each in its own statement: a guard in a struct literal lives to its end.
-            let choice = storage.store.lock().unwrap().title_category(&app, &id).ok()?;
-            let category_limit_ms = storage.store.lock().unwrap().category_limit(category).ok()?;
+            let choice = lock(&storage.store).title_category(&app, &id).ok()?;
+            let category_limit_ms = lock(&storage.store).category_limit(category).ok()?;
             let remaining_ms = self.remaining(storage, &app, &title, category, &profile).ok()?;
             Some(Playing { name: title.name.clone(), category: choice.into(), own_limit_ms: title.daily_limit_ms, category_limit_ms, remaining_ms })
         });
@@ -318,9 +320,9 @@ impl Titles {
 fn push_status<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, app: &str, id: &str) {
     for pane in Pane::ALL {
         let Some(webview) = handle.get_webview(pane.label()) else { continue };
-        let url = shared.urls.lock().unwrap()[pane.index()].clone();
+        let url = lock(&shared.urls)[pane.index()].clone();
         let (token, profile) = {
-            let directory = shared.storage.directory.read().unwrap();
+            let directory = read(&shared.storage.directory);
             if directory.resolve(&url).is_none_or(|a| a.id != app) {
                 continue;
             }
@@ -335,7 +337,7 @@ fn push_status<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, app: &str, id
 /// tells its pages what is left of it now.
 fn refresh<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
     shared.titles.refresh(&shared.storage);
-    let playing: Vec<(String, String)> = shared.titles.sessions.lock().unwrap().iter().flatten().map(|s| (s.app.clone(), s.id.clone())).collect();
+    let playing: Vec<(String, String)> = lock(&shared.titles.sessions).iter().flatten().map(|s| (s.app.clone(), s.id.clone())).collect();
     for (app, id) in playing {
         push_status(handle, shared, &app, &id);
     }
@@ -344,19 +346,19 @@ fn refresh<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
 /// Tells a pane's page to stop: its title ran out of time or was disallowed.
 /// Its pane reloads after `GRACE` unless the page stops first.
 fn stop_pane(shared: &Shared, pane: Pane, app: &str) {
-    shared.titles.stops.lock().unwrap()[pane.index()] = Some(Stop { app: app.into(), deadline: Instant::now() + GRACE });
+    lock(&shared.titles.stops)[pane.index()] = Some(Stop { app: app.into(), deadline: Instant::now() + GRACE });
 }
 
 /// The app a pane's page is in.
 fn pane_app(shared: &Shared, pane: Pane) -> Option<String> {
-    let url = shared.urls.lock().unwrap()[pane.index()].clone();
+    let url = lock(&shared.urls)[pane.index()].clone();
     shared.storage.app_at(&url)
 }
 
 /// The pane's request, if its page still shows the app that made it.
 fn take_request(shared: &Shared, pane: Pane) -> Result<Request, String> {
     let app = pane_app(shared, pane);
-    let mut requests = shared.titles.requests.lock().unwrap();
+    let mut requests = lock(&shared.titles.requests);
     match requests[pane.index()].take() {
         Some(request) if Some(&request.app) == app.as_ref() => Ok(request),
         _ => Err("this pane's page is not asking for anything".into()),
@@ -366,20 +368,21 @@ fn take_request(shared: &Shared, pane: Pane) -> Result<Request, String> {
 /// A parent allows what a pane's page asked to play, in its own category or
 /// its app's, with a daily limit of its own in minutes or none.
 pub fn allow<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane, category: Option<Category>, limit_minutes: Option<u32>) -> Result<(), String> {
+    shared.storage.refuse_unsaved()?;
     let request = take_request(shared, pane)?;
-    shared.storage.store.lock().unwrap().allow_title(&request.app, &request.id, &request.name, category, minutes(limit_minutes)).map_err(|e| e.to_string())?;
+    lock(&shared.storage.store).allow_title(&request.app, &request.id, &request.name, category, minutes(limit_minutes)).map_err(|e| e.to_string())?;
     push_status(handle, shared, &request.app, &request.id);
     Ok(())
 }
 
 /// A parent declines, for now, what a pane's page asked to play.
 pub fn dismiss(shared: &Shared, pane: Pane) {
-    shared.titles.requests.lock().unwrap()[pane.index()] = None;
+    lock(&shared.titles.requests)[pane.index()] = None;
 }
 
 /// The app and title a pane's page is playing.
 fn playing(shared: &Shared, pane: Pane) -> Result<(String, String), String> {
-    shared.titles.sessions.lock().unwrap()[pane.index()]
+    lock(&shared.titles.sessions)[pane.index()]
         .as_ref()
         .map(|s| (s.app.clone(), s.id.clone()))
         .ok_or_else(|| "this pane is not playing anything".into())
@@ -387,8 +390,9 @@ fn playing(shared: &Shared, pane: Pane) -> Result<(String, String), String> {
 
 /// A parent changes the own daily limit of the title a pane is playing.
 pub fn set_limit<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane, limit_minutes: Option<u32>) -> Result<(), String> {
+    shared.storage.refuse_unsaved()?;
     let (app, id) = playing(shared, pane)?;
-    shared.storage.store.lock().unwrap().set_title_limit(&app, &id, minutes(limit_minutes)).map_err(|e| e.to_string())?;
+    lock(&shared.storage.store).set_title_limit(&app, &id, minutes(limit_minutes)).map_err(|e| e.to_string())?;
     refresh(handle, shared);
     Ok(())
 }
@@ -396,8 +400,9 @@ pub fn set_limit<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane,
 /// A parent puts the title a pane is playing in a category, or with `None`
 /// lets it inherit its app's.
 pub fn set_title_category<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane, category: Option<Category>) -> Result<(), String> {
+    shared.storage.refuse_unsaved()?;
     let (app, id) = playing(shared, pane)?;
-    shared.storage.store.lock().unwrap().set_title_category(&app, &id, category).map_err(|e| e.to_string())?;
+    lock(&shared.storage.store).set_title_category(&app, &id, category).map_err(|e| e.to_string())?;
     refresh(handle, shared);
     Ok(())
 }
@@ -405,22 +410,25 @@ pub fn set_title_category<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pa
 /// A parent puts the app a pane's page is in in a category, or with `None`
 /// lets it inherit the household default.
 pub fn set_app_category<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane, category: Option<Category>) -> Result<(), String> {
+    shared.storage.refuse_unsaved()?;
     let app = pane_app(shared, pane).ok_or("this page is not in an app")?;
-    shared.storage.store.lock().unwrap().set_app_category(&app, category).map_err(|e| e.to_string())?;
+    lock(&shared.storage.store).set_app_category(&app, category).map_err(|e| e.to_string())?;
     refresh(handle, shared);
     Ok(())
 }
 
 /// A parent changes the category every app without its own is in.
 pub fn set_default_category<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, category: Category) -> Result<(), String> {
-    shared.storage.store.lock().unwrap().set_default_category(category).map_err(|e| e.to_string())?;
+    shared.storage.refuse_unsaved()?;
+    lock(&shared.storage.store).set_default_category(category).map_err(|e| e.to_string())?;
     refresh(handle, shared);
     Ok(())
 }
 
 /// A parent changes a category's daily limit, in minutes, or removes it.
 pub fn set_category_limit<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, category: Category, limit_minutes: Option<u32>) -> Result<(), String> {
-    shared.storage.store.lock().unwrap().set_category_limit(category, minutes(limit_minutes)).map_err(|e| e.to_string())?;
+    shared.storage.refuse_unsaved()?;
+    lock(&shared.storage.store).set_category_limit(category, minutes(limit_minutes)).map_err(|e| e.to_string())?;
     refresh(handle, shared);
     Ok(())
 }
@@ -429,9 +437,10 @@ pub fn set_category_limit<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, ca
 /// it is told to stop, and its play time is forgotten. Its category keeps
 /// the time: that was spent.
 pub fn disallow<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane) -> Result<(), String> {
+    shared.storage.refuse_unsaved()?;
     let (app, id) = playing(shared, pane)?;
     let stopped: Vec<Pane> = {
-        let mut sessions = shared.titles.sessions.lock().unwrap();
+        let mut sessions = lock(&shared.titles.sessions);
         count(&mut sessions);
         Pane::ALL
             .into_iter()
@@ -445,7 +454,7 @@ pub fn disallow<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane) 
             })
             .collect()
     };
-    shared.storage.store.lock().unwrap().disallow_title(&app, &id).map_err(|e| e.to_string())?;
+    lock(&shared.storage.store).disallow_title(&app, &id).map_err(|e| e.to_string())?;
     for pane in stopped {
         stop_pane(shared, pane, &app);
     }
@@ -455,16 +464,27 @@ pub fn disallow<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane) 
 
 /// Counts play time once a `TICK`, writes it every `FLUSH_EVERY`, stops a
 /// page whose time ran out, and reloads a pane whose page did not stop.
+/// When the thread can't start, or a tick panics, play time stops being
+/// counted and limits stop being applied: the toolbar says so, and the
+/// panes go on.
 pub fn spawn<R: Runtime>(handle: AppHandle<R>, shared: Arc<Shared>) {
-    std::thread::Builder::new()
-        .name("titles".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(TICK);
-                tick(&handle, &shared);
+    let (thread_handle, thread_shared) = (handle.clone(), shared.clone());
+    let spawned = std::thread::Builder::new().name("titles".into()).spawn(move || {
+        let (handle, shared) = (&thread_handle, &thread_shared);
+        let stopped = loop {
+            std::thread::sleep(TICK);
+            let ticked = crate::problems::forced("play-time")
+                .map_err(|e| format!("the play-time counter stopped: {e}"))
+                .and_then(|()| std::panic::catch_unwind(AssertUnwindSafe(|| tick(handle, shared))).map_err(|panic| format!("the play-time counter stopped: {}", panic_message(&*panic))));
+            if let Err(e) = ticked {
+                break e;
             }
-        })
-        .expect("spawn the titles thread");
+        };
+        crate::report(handle, shared, Problem::new(Code::PlayTime, None, &stopped));
+    });
+    if let Err(e) = spawned {
+        crate::report(&handle, &shared, Problem::new(Code::PlayTime, None, &format!("no thread for the play-time counter: {e}")));
+    }
 }
 
 fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
@@ -472,7 +492,7 @@ fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
     let titles = &shared.titles;
     let day = today();
     {
-        let mut sessions = titles.sessions.lock().unwrap();
+        let mut sessions = lock(&titles.sessions);
         count(&mut sessions);
         for session in sessions.iter_mut().flatten() {
             if session.day != day || session.flushed.elapsed() >= FLUSH_EVERY {
@@ -485,17 +505,18 @@ fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
     let mut toolbar = false;
     for pane in Pane::ALL {
         let Some((app, id, profile, category)) =
-            titles.sessions.lock().unwrap()[pane.index()].as_ref().map(|s| (s.app.clone(), s.id.clone(), s.profile.clone(), s.category))
+            lock(&titles.sessions)[pane.index()].as_ref().map(|s| (s.app.clone(), s.id.clone(), s.profile.clone(), s.category))
         else {
             continue;
         };
         let Ok(Some((title, _))) = Titles::lookup(storage, &app, &id) else { continue };
         let Ok(left) = titles.remaining(storage, &app, &title, category, &profile) else { continue };
-        let mut sessions = titles.sessions.lock().unwrap();
+        let mut sessions = lock(&titles.sessions);
         let Some(session) = sessions[pane.index()].as_mut() else { continue };
         if left == Some(0) {
-            let mut session = sessions[pane.index()].take().unwrap();
-            Titles::flush(storage, &mut session);
+            if let Some(mut session) = sessions[pane.index()].take() {
+                Titles::flush(storage, &mut session);
+            }
             ran_out.push((pane, app, id));
         } else if session.shown_minutes != left.map(|ms| ms / 60_000) {
             session.shown_minutes = left.map(|ms| ms / 60_000);
@@ -510,15 +531,15 @@ fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
     // A page that was told to stop and did not: reload its pane, if it still shows that app.
     for pane in Pane::ALL {
         let due = {
-            let mut stops = titles.stops.lock().unwrap();
+            let mut stops = lock(&titles.stops);
             match &stops[pane.index()] {
                 Some(stop) if Instant::now() >= stop.deadline => stops[pane.index()].take(),
                 _ => None,
             }
         };
         let Some(stop) = due else { continue };
-        let url = shared.urls.lock().unwrap()[pane.index()].clone();
-        let same_app = storage.directory.read().unwrap().resolve(&url).is_some_and(|a| a.id == stop.app);
+        let url = lock(&shared.urls)[pane.index()].clone();
+        let same_app = read(&storage.directory).resolve(&url).is_some_and(|a| a.id == stop.app);
         if same_app && let Some(webview) = handle.get_webview(pane.label()) {
             let _ = webview.eval("location.reload()");
         }
@@ -534,13 +555,30 @@ mod tests {
     use super::*;
     use bounce_store::UrlScope;
 
+    #[test]
+    fn with_saving_off_titles_answer_without_counting_or_limiting() {
+        // The household store would not open: no apps, so no page can call
+        // `bounce.titles`. Asked anyway, nothing panics and nothing is counted.
+        let storage = Storage::unsaved();
+        let titles = Titles::default();
+        let profile = storage.pane_profile(Pane::Left);
+        assert_eq!(serde_json::to_value(categories(&storage)).unwrap()["default"], "candy");
+        assert!(titles.pane_summary(&storage, Pane::Left, None).playing.is_none());
+        assert_eq!(titles.get(&storage, "no app", &profile, "rom").unwrap()["approved"], json!(false));
+        assert!(titles.play(&storage, Pane::Left, "no app", &profile, Some("rom")).is_err());
+        assert!(lock(&titles.sessions).iter().all(Option::is_none));
+        titles.page_left(&storage, Pane::Left);
+        // Every parent's change to a title, category or limit is refused first.
+        assert!(storage.refuse_unsaved().unwrap_err().starts_with("saving is off"));
+    }
+
     fn storage() -> (Storage, std::path::PathBuf, String, String) {
         let dir = std::env::temp_dir().join(format!("bounce-titles-test-{}", bounce_store::new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let storage = Storage::open(&dir.join("store.sqlite3")).unwrap();
-        let app = storage.store.lock().unwrap().add_app("Retro", UrlScope::of_page("https://retro.example/").unwrap()).unwrap();
+        let app = lock(&storage.store).add_app("Retro", UrlScope::of_page("https://retro.example/").unwrap()).unwrap();
         storage.reload(None).unwrap();
-        let profile = storage.directory.read().unwrap().profile(Pane::Left).id.clone();
+        let profile = read(&storage.directory).profile(Pane::Left).id.clone();
         (storage, dir, app.id, profile)
     }
 
@@ -566,19 +604,19 @@ mod tests {
     fn an_allowed_title_plays_until_its_time_is_used() {
         let (storage, dir, app, profile) = storage();
         let titles = Titles::default();
-        storage.store.lock().unwrap().allow_title(&app, "rom", "Game", None, Some(60_000)).unwrap();
+        lock(&storage.store).allow_title(&app, "rom", "Game", None, Some(60_000)).unwrap();
         let reply = titles.play(&storage, Pane::Left, &app, &profile, Some("rom")).unwrap();
         assert_eq!((reply["approved"].clone(), reply["remainingMs"].as_i64().unwrap() > 59_000), (json!(true), true));
         assert_eq!(titles.pane_summary(&storage, Pane::Left, Some(&app)).playing.unwrap().name, "Game");
         titles.end(&storage, Pane::Left);
         assert!(titles.pane_summary(&storage, Pane::Left, Some(&app)).playing.is_none());
 
-        storage.store.lock().unwrap().add_play_time(&app, "rom", &profile, &today(), 60_000).unwrap();
+        lock(&storage.store).add_play_time(&app, "rom", &profile, &today(), 60_000).unwrap();
         let (reply, ask) = titles.request(&storage, Pane::Left, &app, &profile, "rom", "Game").unwrap();
         assert_eq!((reply["remainingMs"].as_i64(), ask), (Some(0), false));
         assert!(titles.play(&storage, Pane::Left, &app, &profile, Some("rom")).is_err());
         // Without a limit there is always time.
-        storage.store.lock().unwrap().set_title_limit(&app, "rom", None).unwrap();
+        lock(&storage.store).set_title_limit(&app, "rom", None).unwrap();
         assert_eq!(titles.play(&storage, Pane::Left, &app, &profile, Some("rom")).unwrap()["remainingMs"], json!(null));
         // Stopping is a play of nothing.
         assert_eq!(titles.play(&storage, Pane::Left, &app, &profile, None).unwrap(), json!(null));
@@ -592,7 +630,7 @@ mod tests {
         let titles = Titles::default();
         let day = today();
         {
-            let mut store = storage.store.lock().unwrap();
+            let mut store = lock(&storage.store);
             store.allow_title(&app, "rom", "Game", None, Some(30 * 60_000)).unwrap();
             store.allow_title(&app, "math", "Math", Some(Category::Veggies), None).unwrap();
             store.set_category_limit(Category::Candy, Some(10 * 60_000)).unwrap();
@@ -604,9 +642,9 @@ mod tests {
         // Veggies, by its own choice, has no limit.
         assert_eq!(left("math"), None);
         // Moving the app to veggies moves the title that inherits from it.
-        storage.store.lock().unwrap().set_app_category(&app, Some(Category::Veggies)).unwrap();
+        lock(&storage.store).set_app_category(&app, Some(Category::Veggies)).unwrap();
         assert_eq!(left("rom"), Some(30 * 60_000));
-        storage.store.lock().unwrap().set_category_limit(Category::Veggies, Some(0)).unwrap();
+        lock(&storage.store).set_category_limit(Category::Veggies, Some(0)).unwrap();
         assert_eq!(left("math"), Some(0));
         assert!(titles.play(&storage, Pane::Left, &app, &profile, Some("math")).is_err());
         drop(storage);
@@ -617,11 +655,11 @@ mod tests {
     fn counted_time_is_written_to_the_title_and_its_category_when_play_stops() {
         let (storage, dir, app, profile) = storage();
         let titles = Titles::default();
-        storage.store.lock().unwrap().allow_title(&app, "rom", "Game", None, Some(3_600_000)).unwrap();
+        lock(&storage.store).allow_title(&app, "rom", "Game", None, Some(3_600_000)).unwrap();
         titles.play(&storage, Pane::Left, &app, &profile, Some("rom")).unwrap();
         std::thread::sleep(Duration::from_millis(30));
         titles.page_left(&storage, Pane::Left);
-        let store = storage.store.lock().unwrap();
+        let store = lock(&storage.store);
         let written = store.played_ms(&app, "rom", &profile, &today()).unwrap();
         assert!(written >= 30, "{written}");
         assert_eq!(store.category_played_ms(&profile, &today(), Category::Candy).unwrap(), written);
@@ -635,7 +673,7 @@ mod tests {
         let (storage, dir, app, profile) = storage();
         let titles = Titles::default();
         {
-            let mut store = storage.store.lock().unwrap();
+            let mut store = lock(&storage.store);
             store.allow_title(&app, "a", "A", None, None).unwrap();
             store.allow_title(&app, "b", "B", None, None).unwrap();
         }
@@ -644,7 +682,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         titles.end(&storage, Pane::Left);
         titles.end(&storage, Pane::Right);
-        let store = storage.store.lock().unwrap();
+        let store = lock(&storage.store);
         let (a, b) = (store.played_ms(&app, "a", &profile, &today()).unwrap(), store.played_ms(&app, "b", &profile, &today()).unwrap());
         let candy = store.category_played_ms(&profile, &today(), Category::Candy).unwrap();
         // Each title counts its own time, but candy counts the overlap once.
