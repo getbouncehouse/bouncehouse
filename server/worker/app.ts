@@ -44,7 +44,10 @@ app.use('*', async (c, next) => {
 });
 // Only the registered address may answer, never another name for this Worker.
 app.use('*', async (c, next) => {
-  if (new URL(c.req.url).origin !== c.env.APP_ORIGIN)
+  const url = new URL(c.req.url);
+  if (url.protocol === 'http:' && `https://${url.host}` === c.env.APP_ORIGIN)
+    return c.redirect(c.env.APP_ORIGIN + url.pathname + url.search, 301);
+  if (url.origin !== c.env.APP_ORIGIN)
     return c.json({ message: 'Unknown origin.' }, 421);
   await next();
 });

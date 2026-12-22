@@ -246,6 +246,8 @@ test('other sites and other hostnames are refused, and pages carry the policy', 
     expect(cookie).not.toMatch(/domain=/i);
   }
   expect((await worker.dispatchFetch('https://elsewhere.example/')).status).toBe(421);
+  const plain = await worker.dispatchFetch('http://bouncehou.se/?a=1', { redirect: 'manual' });
+  expect([plain.status, plain.headers.get('location')]).toEqual([301, `${origin}/?a=1`]);
   const page = await parent.request('/');
   expect(page.status).toBe(200);
   expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
