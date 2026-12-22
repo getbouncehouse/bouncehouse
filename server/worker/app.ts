@@ -1,0 +1,58 @@
+import {
+  createBetterAuthWorker,
+  type BetterAuthWorkerBindings,
+} from '@pgstencil/auth/better-auth-workers';
+import { postmarkEmail } from '@pgstencil/auth/postmark';
+import { Hono } from 'hono';
+import { authPolicy } from './policy.ts';
+
+export interface Env extends BetterAuthWorkerBindings {
+  ASSETS: { fetch(request: Request): Promise<Response> };
+  EMAIL_FROM: string;
+  POSTMARK_SERVER_TOKEN: string;
+}
+
+const auth = createBetterAuthWorker<Env>({
+  ...authPolicy,
+  email: (env) => postmarkEmail(env.POSTMARK_SERVER_TOKEN, env.EMAIL_FROM),
+  emailFrom: (env) => env.EMAIL_FROM,
+});
+
+const PAGE_POLICY = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self'",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "form-action 'self'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+export const app = new Hono<{ Bindings: Env }>();
+
+app.use('*', async (c, next) => {
+  await next();
+  c.header('Content-Security-Policy', PAGE_POLICY);
+  c.header('Cache-Control', 'no-store');
+  c.header('Referrer-Policy', 'no-referrer');
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('X-Frame-Options', 'DENY');
+  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  c.header('Strict-Transport-Security', 'max-age=31536000');
+});
+// Only the registered address may answer, never another name for this Worker.
+app.use('*', async (c, next) => {
+  if (new URL(c.req.url).origin !== c.env.APP_ORIGIN)
+    return c.json({ message: 'Unknown origin.' }, 421);
+  await next();
+});
+app.all('/api/auth/*', (c) => auth.fetch(c.req.raw, c.env, c.executionCtx));
+app.get('/api/providers', (c) => auth.fetch(c.req.raw, c.env, c.executionCtx));
+app.get('/api/health', (c) => c.json({ ok: true }));
+app.all('/api/*', (c) => c.json({ message: 'Not found.' }, 404));
+app.get('*', (c) => c.env.ASSETS.fetch(c.req.raw));
+app.onError((_error, c) =>
+  c.json({ message: 'Sign-in is temporarily unavailable.' }, 503),
+);

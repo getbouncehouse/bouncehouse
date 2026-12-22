@@ -19,6 +19,7 @@ pnpm build       # build an installer for this machine
 | `app` | `pnpm test` is its only type check. The shim test loads `app/src-tauri/shim/gamepad.js` into jsdom. Each story in `app/stories/` also runs as a test; a new notable state of a screen gets a story. The toolbar's stories answer its commands from `app/stories/backend.ts`. |
 | `app/src-tauri` | `pnpm dev` and `pnpm build` go through the Tauri CLI. On macOS 27 with Xcode's `ld-27200` they can fail to load proc macros (`docs/specs/build.md` -> "Targets", rationale); `cargo build -p bouncehouse --features tauri/custom-protocol` after `pnpm -C app build` gives a runnable `target/debug/bouncehouse`. |
 | `crates/*` | No Tauri; test with recorded input sequences, and the store against an in-memory database. |
+| `server` | `pnpm -C server dev` serves sign-in at `http://localhost:8790` and prints the emailed codes. It and `pnpm -C server test` need Docker, for Postgres. The root `pnpm test` leaves it out. |
 | `sdk` | Its tests are in `app/test`, which loads `sdk/bounce.js` into jsdom. |
 
 ## Architecture
@@ -29,6 +30,7 @@ pnpm build       # build an installer for this machine
 - **`app/`** — The trusted toolbar (`app/src/`), the controller-check page panes open on (`app/padtest.html`) and the storage check (`app/storagetest.html`).
   - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, the problem report and its native message box, and the scripts panes run: `shim/gamepad.js` and `shim/bounce.js`.
 - **`retro/`** — The retro player: a static site that plays a player's own game files on emulator cores, which `pnpm -C retro cores` fetches.
+- **`server/`** — Parent accounts: the sign-in page (`server/src/`) and the Cloudflare Worker behind it (`server/worker/`).
 - **`sdk/`** — What a page's author takes: `bounce.js`, which defines `bounce` outside Bounce House, its types, and the API in half a page.
 - **`scripts/`** — The spec and markdown lints and the markdown merge driver.
 
@@ -44,6 +46,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 - **`docs/specs/startup.md`** — What runs when a part fails to start or stops, what a parent sees, the log, and forcing a failure.
 - **`docs/specs/titles.md`** — `bounce.titles`: allowing an app's titles one by one, candy and veggies, daily play time, and stopping a page whose time is up.
 - **`docs/specs/retro.md`** — The retro player: its cores and their licenses, games and saves, controllers.
+- **`docs/specs/accounts.md`** — Parent sign-in at `bouncehou.se`: one account per address, what may share the address, and deploying. Read before adding a route.
 - **`docs/specs/build.md`** — Targets and minimum OS versions, what CI runs and produces, and the identifiers a release must keep.
 
 When code covered by a spec changes, change the spec.

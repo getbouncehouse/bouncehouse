@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bouncehouse-server",
+  // The Bounce House Cloudflare account, so a deploy from another login fails.
+  "account_id": "e9e799e4d3d469f37a18a7cf388281e9",
+  "main": "worker/worker.ts",
+  "compatibility_date": "2026-09-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "bouncehou.se", "custom_domain": true }],
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true,
+  },
+  "vars": {
+    "APP_ORIGIN": "https://bouncehou.se",
+    "EMAIL_FROM": "Bounce House <signin@bouncehou.se>",
+  },
+  // Not created yet. Query caching must be off, or a revoked login keeps working.
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
+  // Callback URLs carry sign-in codes, so requests are not logged.
+  "observability": { "enabled": false },
+}

@@ -34,6 +34,10 @@ jobs:
         run: pnpm -C app test
       - name: Retro player tests
         run: pnpm -C retro test
+      - name: Sign-in server tests
+        run: pnpm -C server test
+      - name: Sign-in server build
+        run: pnpm -C server build
       - name: Storybook build
         run: pnpm -C app build-storybook
 

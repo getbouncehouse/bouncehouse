@@ -7,3 +7,10 @@ app/src-tauri/gen/
 retro/cores/
 retro/dist/
 app/storybook-static/
+# The sign-in server: secrets, and what its tools build.
+.env*
+!.env.example
+.dev.vars*
+.wrangler/
+.pgstencil/
+server/dist/
