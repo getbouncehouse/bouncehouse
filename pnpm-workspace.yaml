@@ -1,6 +1,15 @@
 packages:
   - app
   - retro
+  - server
 allowBuilds:
+  cpu-features: false
   esbuild: true
+  protobufjs: false
+  sharp: true
+  ssh2: false
+  workerd: true
 minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - pgstencil
+  - "@pgstencil/*"

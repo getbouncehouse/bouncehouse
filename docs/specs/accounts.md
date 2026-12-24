@@ -1,0 +1,34 @@
+# Accounts
+
+> - Owns parent sign-in in `server/`: the page and Cloudflare Worker at `https://bouncehou.se`, who counts as one account, and what may share that address.
+> - The app does not sign in yet, and nothing on a computer depends on an account.
+
+## Sign-in
+
+A parent signs in with Google, Apple, Microsoft or an emailed code; there are no passwords. [pgstencil](https://github.com/diffplug/pgstencil) runs the sign-in flows and owns the database schema, on Postgres reached through Hyperdrive.
+
+- **Must keep one account per email address**, whichever button is pressed. A provider whose word on the address is not enough is joined only after an emailed code.
+- **Never open an account on an address a provider has not verified.** Microsoft marks one verified with the `xms_edov` claim, which its app registration has to request.
+- **Must set both secrets of a provider or neither.** Its button shows when both are set; with only one, all sign-in fails.
+- **Never use a sign-in as proof of age.** Children have these accounts too.
+
+Source of truth: `authPolicy` in `server/worker/policy.ts`; `app` in `server/worker/app.ts`; `App` in `server/src/App.tsx`.
+
+## The address
+
+- **Must refuse a request that changes something unless its `Origin` is exactly `https://bouncehou.se`.** A browser attaches the login to requests from a subdomain such as the retro player's, so a new route needs the check the sign-in routes have.
+- **Never serve anything a household uploads or shares from `bouncehou.se` itself**: a page there could act as the signed-in parent.
+- **Must keep cookies host-only**, so no subdomain receives or replaces them.
+- **Never log requests**: a provider's callback address carries a sign-in code.
+
+Source of truth: `app` in `server/worker/app.ts`; `server/wrangler.jsonc`; `server/test/worker.test.ts`.
+
+## Deploying
+
+`pnpm -C server run deploy` builds the page and deploys the Worker by hand; CI only tests. Migrations run first, with `pnpm -C server db:migrate --env-file .env.production`.
+
+- **Must keep Hyperdrive's query caching off**, or a revoked login keeps working.
+- **Must give migrations Neon's direct connection string**, never the pooled one.
+- **Must replace Apple's client secret before 180 days**: it is a signed token, made by `server/scripts/apple-secret.mjs`, and Apple sign-in stops when it expires. Microsoft's expires too, on the date chosen when it was made.
+
+The Worker's secrets are `AUTH_SECRET`, `POSTMARK_SERVER_TOKEN`, and `<PROVIDER>_CLIENT_ID` and `<PROVIDER>_CLIENT_SECRET` for each provider. A provider's callback is `https://bouncehou.se/api/auth/callback/<provider>`.
