@@ -16,6 +16,8 @@ const auth = createBetterAuthWorker<Env>({
   ...authPolicy,
   email: (env) => postmarkEmail(env.POSTMARK_SERVER_TOKEN, env.EMAIL_FROM),
   emailFrom: (env) => env.EMAIL_FROM,
+  // Fixed reason codes only, never an address or token. Seen with `wrangler tail`; nothing is stored.
+  diagnostics: {},
 });
 
 const PAGE_POLICY = [

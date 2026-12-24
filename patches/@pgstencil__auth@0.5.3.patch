@@ -1,3 +1,17 @@
+diff --git a/dist/better-auth-oauth.js b/dist/better-auth-oauth.js
+index 12e9e13cb9b71a67abf356c9e73a27091ff82180..643b50ecf261e1c8d14ae2472b889b13e6727a75 100644
+--- a/dist/better-auth-oauth.js
++++ b/dist/better-auth-oauth.js
+@@ -251,7 +251,8 @@ export function socialProviders(settings = {}, allowMissingEmail = false) {
+                     mapProfileToUser: async (profile) => {
+                         const email = profile.email;
+                         const verified = profile.email_verified === true ||
+-                            profile.xms_edov === true ||
++                            // Microsoft documents a boolean but sends personal accounts the string "1".
++                            [true, 1, '1', 'true'].includes(profile.xms_edov) ||
+                             [
+                                 profile.verified_primary_email,
+                                 profile.verified_secondary_email,
 diff --git a/dist/better-auth-security.js b/dist/better-auth-security.js
 index 98fbafd745d1185b10e367a654ceb953a569fde4..0ee823993507dde4e5b1792e2cef1453b184242c 100644
 --- a/dist/better-auth-security.js
