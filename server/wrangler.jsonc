@@ -19,8 +19,8 @@
     "APP_ORIGIN": "https://bouncehou.se",
     "EMAIL_FROM": "Bounce House <signin@bouncehou.se>",
   },
-  // Not created yet. Query caching must be off, or a revoked login keeps working.
-  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
+  // Query caching must be off, or a revoked login keeps working.
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "3091e2c317b0475e94523a6f3de0ea65" }],
   // Callback URLs carry sign-in codes, so requests are not logged.
   "observability": { "enabled": false },
 }
