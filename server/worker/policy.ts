@@ -1,4 +1,5 @@
 import type { AuthAppOptions } from '@pgstencil/auth';
+import { signInEmail } from './sign-in-email.ts';
 
 /** Sign-in rules shared by the deployed Worker and the local server. */
 export const authPolicy = {
@@ -9,6 +10,7 @@ export const authPolicy = {
   accountLinking: 'same-email',
   // Its email counts only when Microsoft marks it verified (`xms_edov`).
   trustedEmailProviders: ['microsoft'],
+  renderEmail: signInEmail,
   successPath: '/',
   errorPath: '/',
 } satisfies Partial<AuthAppOptions>;

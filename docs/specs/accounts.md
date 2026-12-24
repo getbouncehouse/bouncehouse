@@ -10,9 +10,11 @@ A parent signs in with Google, Apple, Microsoft or an emailed code; there are no
 - **Must keep one account per email address**, whichever button is pressed. A provider whose word on the address is not enough is joined only after an emailed code.
 - **Never open an account on an address a provider has not verified.** Microsoft marks one verified with the `xms_edov` claim, which its app registration has to request.
 - **Must set both secrets of a provider or neither.** Its button shows when both are set; with only one, all sign-in fails.
+- **Must bound the guesses at an address, not only at a code.** A code is 6 digits, ends after 3 wrong guesses or 10 minutes, and is replaced by the next one; an address is sent at most 20 a day, so a day's guesses have a 60 in a million chance. The length and the daily bound are `patches/@pgstencil__auth@0.5.3.patch`, which an upgrade must carry forward.
+- **Never put the code in the email's subject or preview line.** A locked phone shows both, and a child may be holding it.
 - **Never use a sign-in as proof of age.** Children have these accounts too.
 
-Source of truth: `authPolicy` in `server/worker/policy.ts`; `app` in `server/worker/app.ts`; `App` in `server/src/App.tsx`.
+Source of truth: `authPolicy` in `server/worker/policy.ts`; `signInEmail` in `server/worker/sign-in-email.ts`; `app` in `server/worker/app.ts`; `App` in `server/src/App.tsx`.
 
 ## The address
 

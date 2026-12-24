@@ -19,7 +19,7 @@ pnpm build       # build an installer for this machine
 | `app` | `pnpm test` is its only type check. The shim test loads `app/src-tauri/shim/gamepad.js` into jsdom. Each story in `app/stories/` also runs as a test; a new notable state of a screen gets a story. The toolbar's stories answer its commands from `app/stories/backend.ts`. |
 | `app/src-tauri` | `pnpm dev` and `pnpm build` go through the Tauri CLI. On macOS 27 with Xcode's `ld-27200` they can fail to load proc macros (`docs/specs/build.md` -> "Targets", rationale); `cargo build -p bouncehouse --features tauri/custom-protocol` after `pnpm -C app build` gives a runnable `target/debug/bouncehouse`. |
 | `crates/*` | No Tauri; test with recorded input sequences, and the store against an in-memory database. |
-| `server` | `pnpm -C server dev` serves sign-in at `http://localhost:8790` and prints the emailed codes. It and `pnpm -C server test` need Docker, for Postgres. The root `pnpm test` leaves it out. |
+| `server` | `pnpm -C server dev` serves sign-in at `http://localhost:8790` and prints the emailed codes. It and `pnpm -C server test` need Docker, for Postgres. The root `pnpm test` leaves it out. Every email it sends has a story in `app/stories/Emails.stories.tsx`. |
 | `sdk` | Its tests are in `app/test`, which loads `sdk/bounce.js` into jsdom. |
 
 ## Architecture

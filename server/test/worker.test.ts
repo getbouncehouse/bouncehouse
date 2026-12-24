@@ -6,7 +6,9 @@ import {
   type Request as WorkerRequest,
 } from 'miniflare';
 import { builtinModules } from 'node:module';
+import { sql } from 'kysely';
 import { prepareTemplate } from 'pgstencil/database';
+import { connectDatabase } from 'pgstencil/postgres';
 import { createTestContext } from 'pgstencil/testing';
 import { afterEach, beforeAll, expect, test } from 'vitest';
 import { migrations } from '../worker/migrations.ts';
@@ -15,6 +17,7 @@ import { betterAuthCredentials, endpointPaths, mockOAuthServer, type GrantOption
 const origin = 'https://bouncehou.se';
 const ours = ['google', 'apple', 'microsoft', 'facebook'] as const;
 type Ours = (typeof ours)[number];
+type Mail = Record<'From' | 'To' | 'Subject' | 'TextBody' | 'HtmlBody', string>;
 let script: string;
 const cleanups: (() => Promise<unknown>)[] = [];
 
@@ -41,6 +44,17 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+/** Ages every sign-in limit, as if `minutes` had passed. */
+async function elapse(url: string, minutes: number) {
+  const db = connectDatabase(url);
+  try {
+    await sql`UPDATE pgstencil_auth_limits SET started_at = started_at - make_interval(mins => ${minutes})`.execute(db);
+    await sql`UPDATE "rateLimit" SET "lastRequest" = "lastRequest" - ${minutes * 60_000}`.execute(db);
+  } finally {
+    await db.destroy();
+  }
+}
+
 /** The production Worker in workerd, on its own Postgres, with stand-ins for Postmark and the providers. */
 async function start(enabled: readonly Ours[] = ours) {
   const context = await createTestContext({ migrations });
@@ -48,12 +62,14 @@ async function start(enabled: readonly Ours[] = ours) {
   const provider = await mockOAuthServer({ betterAuth: true });
   cleanups.push(() => provider.close());
   const codes: string[] = [];
+  const mails: Mail[] = [];
   const outboundService = async (request: WorkerRequest) => {
     const url = new URL(request.url);
     if (url.href === 'https://api.postmarkapp.com/email') {
-      const mail = (await request.json()) as { From: string; TextBody: string };
+      const mail = (await request.json()) as Mail;
       expect(mail.From).toBe('Bounce House <signin@bouncehou.se>');
-      codes.push(mail.TextBody.match(/\b\d{8}\b/)![0]);
+      mails.push(mail);
+      codes.push(mail.TextBody.match(/\b\d+\b/)![0]);
       return WorkerResponse.json({ ErrorCode: 0 });
     }
     const path = endpointPaths[url.origin + url.pathname];
@@ -162,7 +178,7 @@ async function start(enabled: readonly Ours[] = ours) {
         ?.user ?? null;
     return { request, post, email, oauth, user, cookies };
   }
-  return { worker, browser };
+  return { worker, browser, codes, mails, database: context.database.url };
 }
 
 test('an emailed code signs in, and signing out ends the login', async () => {
@@ -173,6 +189,54 @@ test('an emailed code signs in, and signing out ends the login', async () => {
   expect(await parent.user()).toMatchObject({ email: 'parent@example.test' });
   expect((await parent.post('sign-out', {})).status).toBe(200);
   expect(await parent.user()).toBeNull();
+});
+
+test('the emailed code is 6 digits, in both parts and never in the subject', async () => {
+  const { browser, codes, mails } = await start();
+  const parent = browser();
+  const address = 'parent@example.test';
+  expect((await parent.post('email-otp/send-verification-otp', { email: address, type: 'sign-in' })).status).toBe(200);
+  const [code] = codes;
+  const [mail] = mails;
+  expect(code).toMatch(/^\d{6}$/);
+  expect(mail).toMatchObject({ To: address, Subject: 'Your Bounce House sign-in code' });
+  expect(mail!.TextBody).toContain(`\n${code}\n`);
+  expect(mail!.TextBody).toContain('10 minutes');
+  // One unbroken run of digits, so it copies clean.
+  expect(mail!.HtmlBody).toContain(`>${code}<`);
+  expect(mail!.HtmlBody).toContain('10 minutes');
+  expect((await parent.post('sign-in/email-otp', { email: address, otp: code })).status).toBe(200);
+  expect(await parent.user()).toMatchObject({ email: address });
+});
+
+test('three wrong guesses end a code', async () => {
+  const { browser, codes, database } = await start();
+  const parent = browser();
+  const email = 'parent@example.test';
+  await parent.post('email-otp/send-verification-otp', { email, type: 'sign-in' });
+  const code = codes[0]!;
+  const wrong = code === '000000' ? '000001' : '000000';
+  for (let guess = 0; guess < 3; guess++)
+    expect((await parent.post('sign-in/email-otp', { email, otp: wrong })).status).toBe(400);
+  // Past the per-minute limit, so only the guesses can refuse the right code.
+  await elapse(database, 2);
+  expect((await parent.post('sign-in/email-otp', { email, otp: code })).status).toBe(403);
+  expect(await parent.user()).toBeNull();
+});
+
+test('one address gets 20 codes a day, however long the sender waits between them', async () => {
+  const { browser, codes, database } = await start();
+  const parent = browser();
+  const send = async () =>
+    (await parent.post('email-otp/send-verification-otp', { email: 'parent@example.test', type: 'sign-in' })).status;
+  for (let sent = 0; sent < 20; sent++) {
+    expect(await send()).toBe(200);
+    await elapse(database, 16);
+  }
+  expect(await send()).toBe(429);
+  expect(codes).toHaveLength(20);
+  await elapse(database, 24 * 60);
+  expect(await send()).toBe(200);
 });
 
 test('a wrong code is refused', async () => {
