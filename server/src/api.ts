@@ -23,7 +23,7 @@ async function json<T>(path: string, init?: RequestInit, refused?: string): Prom
     throw new ShownError('Could not connect. Check your internet and try again.');
   }
   if (response.status === 429)
-    throw new ShownError('Too many tries. Wait a minute, then try again.');
+    throw new ShownError('Too many tries. Wait a minute, then try again. If it keeps happening, come back later.');
   if (response.status >= 500)
     throw new ShownError('Sign-in is having trouble. Try again in a few minutes.');
   if (!response.ok) throw new ShownError(refused ?? 'That did not work. Try again.');

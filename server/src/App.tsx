@@ -158,7 +158,7 @@ export function App() {
             minutes.
           </p>
           <form onSubmit={submit}>
-            <label htmlFor="code">8-digit code</label>
+            <label htmlFor="code">6-digit code</label>
             <input
               ref={codeInput}
               id="code"

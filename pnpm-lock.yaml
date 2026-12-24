@@ -181,6 +181,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@pgstencil/auth@0.5.3': 19607de47c26767a83c271be7d4220d16a2cdbcdfabcaa0777c6014e1069ed64
+
 importers:
 
   .:
@@ -291,7 +294,7 @@ importers:
     dependencies:
       '@pgstencil/auth':
         specifier: ^0.5.3
-        version: 0.5.3(hono@4.13.27)(kysely@0.29.10)(pg@8.23.1)(pgstencil@0.5.3(kysely@0.29.10)(node-pg-migrate@9.0.1(pg@8.23.1))(testcontainers@12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2)))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
+        version: 0.5.3(patch_hash=19607de47c26767a83c271be7d4220d16a2cdbcdfabcaa0777c6014e1069ed64)(hono@4.13.27)(kysely@0.29.10)(pg@8.23.1)(pgstencil@0.5.3(kysely@0.29.10)(node-pg-migrate@9.0.1(pg@8.23.1))(testcontainers@12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2)))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
       hono:
         specifier: ^4.13.8
         version: 4.13.27
@@ -3674,7 +3677,7 @@ snapshots:
   '@oxc-resolver/binding-win32-x64-msvc@11.21.2':
     optional: true
 
-  '@pgstencil/auth@0.5.3(hono@4.13.27)(kysely@0.29.10)(pg@8.23.1)(pgstencil@0.5.3(kysely@0.29.10)(node-pg-migrate@9.0.1(pg@8.23.1))(testcontainers@12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2)))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))':
+  '@pgstencil/auth@0.5.3(patch_hash=19607de47c26767a83c271be7d4220d16a2cdbcdfabcaa0777c6014e1069ed64)(hono@4.13.27)(kysely@0.29.10)(pg@8.23.1)(pgstencil@0.5.3(kysely@0.29.10)(node-pg-migrate@9.0.1(pg@8.23.1))(testcontainers@12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2)))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))':
     dependencies:
       better-auth: 1.7.30(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
       hono: 4.13.27

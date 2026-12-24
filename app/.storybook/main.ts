@@ -1,5 +1,6 @@
 // Storybook for every notable screen: the toolbar against a stand-in backend,
-// the retro player's shelf and stage, and the controller check.
+// the retro player's shelf and stage, the controller check, and every email the
+// sign-in server sends.
 import type { StorybookConfig } from '@storybook/react-vite';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +8,8 @@ const repo = fileURLToPath(new URL('../..', import.meta.url));
 
 const config: StorybookConfig = {
   stories: ['../stories/**/*.stories.tsx'],
+  // The pictures the emails load from bouncehou.se.
+  staticDirs: [{ from: '../../server/public/email', to: '/email' }],
   framework: '@storybook/react-vite',
   core: { disableTelemetry: true },
   viteFinal: (vite) => {

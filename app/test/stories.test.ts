@@ -5,6 +5,7 @@ import { composeStories, setProjectAnnotations } from '@storybook/react-vite';
 import { afterEach, describe, it } from 'vitest';
 import preview from '../.storybook/preview';
 import * as controllerCheck from '../stories/ControllerCheck.stories';
+import * as emails from '../stories/Emails.stories';
 import * as retro from '../stories/Retro.stories';
 import * as toolbar from '../stories/Toolbar.stories';
 
@@ -29,3 +30,4 @@ function runAll(file: string, stories: Parameters<typeof composeStories>[0]) {
 runAll('Toolbar', toolbar);
 runAll('Retro player', retro);
 runAll('Controller check', controllerCheck);
+runAll('Emails', emails);

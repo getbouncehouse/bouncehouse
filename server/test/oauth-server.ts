@@ -236,7 +236,8 @@ export async function mockOAuthServer(
                   name: 'Mock Microsoft',
                   // Real Microsoft tokens typically use optional xms_edov, not email_verified.
                   email_verified: undefined,
-                  xms_edov: grant.options.verified ?? true,
+                  // A real personal account sends the string '1', not the documented boolean.
+                  xms_edov: (grant.options.verified ?? true) ? '1' : '0',
                 }
               : {}),
             ...grant.options.claims,
