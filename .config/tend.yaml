@@ -1,6 +1,13 @@
 bot_name: bouncehousebot
 merge: restricted
 
+# Left off while there are no tags or releases. Turn both on before the release
+# workflow in docs/specs/build.md, and delete these.
+checks:
+  accepted:
+    tag-protection: 'No tags yet, and no workflow runs on one'
+    immutable-releases: 'No GitHub releases yet'
+
 # The pinned Node and the dependencies, so a session starts able to run the
 # checks. Its sandbox cannot reach a Docker daemon.
 setup:
