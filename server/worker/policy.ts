@@ -11,6 +11,7 @@ export const authPolicy = {
   // Its email counts only when Microsoft marks it verified (`xms_edov`).
   trustedEmailProviders: ['microsoft'],
   renderEmail: signInEmail,
+  otpLength: 6,
   successPath: '/',
   errorPath: '/',
 } satisfies Partial<AuthAppOptions>;

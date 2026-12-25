@@ -13,10 +13,10 @@
     "apple-secret": "node scripts/apple-secret.mjs"
   },
   "dependencies": {
-    "@pgstencil/auth": "^0.5.3",
+    "@pgstencil/auth": "^0.5.4",
     "hono": "^4.13.8",
     "kysely": "^0.29.5",
-    "pgstencil": "^0.5.3",
+    "pgstencil": "^0.5.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
