@@ -13,5 +13,3 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - pgstencil
   - "@pgstencil/*"
-patchedDependencies:
-  "@pgstencil/auth@0.5.3": patches/@pgstencil__auth@0.5.3.patch

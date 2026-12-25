@@ -33,7 +33,7 @@ Minimum age of a routine release: a patch 1 day, a minor 3 days, a major 14 days
 3. Open one PR for every patch and minor that belongs to no group below, `pnpm` in `packageManager` included. Drop a package that fails CI from the batch, and give the failure in the PR body.
 4. Open a separate PR for each of these with an update:
    - **Tauri**: `@tauri-apps/*`, `tauri` and `tauri-build` together. The minor is pinned because child webviews are an `unstable` feature (`docs/specs/panes.md` -> "Window"). Move `webview2-com`, `windows-core` and the `objc2` crates only here, to the versions Tauri itself builds against.
-   - **`pgstencil` and `@pgstencil/auth`**: `patches/` changes the published package. Carry each change forward, or drop it only when the release has it (`docs/specs/accounts.md`). Say in the PR what became of each one.
+   - `pgstencil` and `@pgstencil/auth` together: they share one version.
    - Storybook.
    - Vite and Vitest.
    - `wrangler` and `miniflare`.
