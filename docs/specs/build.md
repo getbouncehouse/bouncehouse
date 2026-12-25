@@ -21,7 +21,7 @@
 1. **Checks**, on Linux: the spec and markdown lints (`pnpm test:checks`), then the toolbar type check and tests, including the gamepad shim in jsdom (`app/test/gamepad-shim.test.ts`) and every Storybook story (`app/test/stories.test.ts`), the retro player's tests, the sign-in server's tests and build, and a Storybook build.
 2. **Build**, once per target: the Rust tests on targets the runner can execute, then `tauri build`, uploading the installer as a workflow artifact.
 
-- **Must pin every action to a full commit SHA**, its release tag in a trailing comment.
+- **Must pin every action to a full commit SHA**, its release tag in a trailing comment. The `tend-*.yaml` workflows are generated from `.config/tend.yaml` and pin tend itself by release.
 - **Must build with `--locked`**: `Cargo.lock` and `pnpm-lock.yaml` are committed and CI never resolves anew.
 - **Installers are unsigned**: macOS Gatekeeper and Windows SmartScreen warn on first open (**release**).
 

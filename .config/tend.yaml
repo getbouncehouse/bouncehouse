@@ -1,0 +1,27 @@
+bot_name: bouncehousebot
+merge: restricted
+
+# Left off while there are no tags or releases. Turn both on before the release
+# workflow in docs/specs/build.md, and delete these.
+checks:
+  accepted:
+    tag-protection: 'No tags yet, and no workflow runs on one'
+    immutable-releases: 'No GitHub releases yet'
+
+# The pinned Node and the dependencies, so a session starts able to run the
+# checks. Its sandbox cannot reach a Docker daemon.
+setup:
+  - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+  - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+    with:
+      node-version-file: package.json
+      cache: pnpm
+  - run: pnpm install --frozen-lockfile
+
+workflows:
+  weekly:
+    # After the Sunday 15:00 UTC reset of the weekly Claude quota, and after
+    # the weekly runs of the other repositories that share it.
+    cron: '17 21 * * 0'
+  ci-failures:
+    watched_workflows: ['CI']
