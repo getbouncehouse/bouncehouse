@@ -197,6 +197,20 @@
     w.addEventListener('gamepadconnected', hideNative, true);
     w.addEventListener('gamepaddisconnected', hideNative, true);
 
+    // A pointer a pad moves must not start a drag of a link, an image or
+    // anything draggable: the system's drag follows the real mouse, so it would
+    // never end. The page gets plain moves in its place. A page's own
+    // (untrusted) drag events pass.
+    w.addEventListener(
+      'dragstart',
+      (event) => {
+        if (!event.isTrusted || !lastSnapshot.pointing) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      },
+      true,
+    );
+
     // Every way a page reaches a child window: through the frame element, by
     // index (`frames[i]`, which nothing can intercept, so the shim installs as
     // soon as a frame joins the document), or from `open`.

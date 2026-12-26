@@ -130,6 +130,8 @@ pub struct PadView {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PaneSnapshot {
     pub pads: Vec<PadView>,
+    /// Whether a pad is being a mouse in this pane.
+    pub pointing: bool,
 }
 
 struct Pad {
@@ -224,6 +226,19 @@ impl Router {
 
     /// Fold one event in; returns the panes whose snapshot changed.
     pub fn apply(&mut self, event: InputEvent) -> Changed {
+        self.with_pointing(|r| r.fold(event))
+    }
+
+    /// Adds the panes a pointer came to or left to those `change` returns.
+    fn with_pointing(&mut self, change: impl FnOnce(&mut Router) -> Changed) -> Changed {
+        let pointing = |r: &Router| Pane::ALL.map(|pane| r.pointer_input(pane).is_some());
+        let was = pointing(self);
+        let changed = change(self);
+        let now = pointing(self);
+        Changed { left: changed.left || was[0] != now[0], right: changed.right || was[1] != now[1] }
+    }
+
+    fn fold(&mut self, event: InputEvent) -> Changed {
         match event {
             InputEvent::Connected { pad, name, vendor, product } => {
                 if self.pads.contains_key(&pad) {
@@ -308,6 +323,10 @@ impl Router {
     /// releases everything it held there; a pane it joins sees it connect at
     /// the lowest free index. Returns the panes whose snapshot changed.
     pub fn set_route(&mut self, pad: PadId, route: Route) -> Changed {
+        self.with_pointing(|r| r.reroute(pad, route))
+    }
+
+    fn reroute(&mut self, pad: PadId, route: Route) -> Changed {
         let Some(p) = self.pads.get_mut(&pad) else { return Changed::NONE };
         let old = p.seen();
         p.route = route;
@@ -319,6 +338,10 @@ impl Router {
     /// again. Pages there see it disconnect, or connect. Returns the panes
     /// whose snapshot changed.
     pub fn set_pointer(&mut self, pad: PadId, pointer: bool) -> Changed {
+        self.with_pointing(|r| r.repoint(pad, pointer))
+    }
+
+    fn repoint(&mut self, pad: PadId, pointer: bool) -> Changed {
         let Some(p) = self.pads.get_mut(&pad) else { return Changed::NONE };
         let old = p.seen();
         p.change(|p| p.pointer = pointer);
@@ -393,7 +416,7 @@ impl Router {
             })
             .collect();
         pads.sort_by_key(|v| v.index);
-        PaneSnapshot { pads }
+        PaneSnapshot { pads, pointing: self.pointer_input(pane).is_some() }
     }
 }
 
@@ -561,7 +584,9 @@ mod tests {
         assert_eq!(r.pointer_input(Pane::Right), Some(PointerInput { stick: [0.5, 0.0], scroll: [0.0; 2], held: true }));
         assert_eq!(r.pointer_input(Pane::Left), None);
         // Its route is its own still: it moves the pointer to the other pane.
-        assert_eq!(r.set_route(B, Route::Left), Changed::NONE);
+        assert!(r.snapshot(Pane::Right).pointing);
+        assert_eq!(r.set_route(B, Route::Left), Changed { left: true, right: true });
+        assert!(r.snapshot(Pane::Left).pointing && !r.snapshot(Pane::Right).pointing);
         assert_eq!(r.pointer_input(Pane::Right), None);
         assert!(r.pointer_input(Pane::Left).is_some());
         assert_eq!(r.snapshot(Pane::Left).pads.len(), 1);

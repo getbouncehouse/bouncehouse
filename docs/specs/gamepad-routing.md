@@ -42,9 +42,10 @@ A pad in **pointer mode** is a mouse in the panes it is routed to: the left stic
 - **Must keep a pad connected and at rest in its pages while its left trigger is held** (rationale), and **must never show them that trigger**. A button still down when pointer mode ends stays up to pages until it is let go.
 - **Must hide a pad set to pointer mode from pages**, as though it were routed `off`. It keeps its route, still counts toward its pane for a new pad, and is in pointer mode again when it reconnects.
 - **Must release the button when no pad points in the pane any more.**
+- **Must cancel every drag the browser starts in a pane while a pad points there**, in every frame, before the page hears of it (rationale); the page gets plain moves in its place. The snapshot's `pointing` tells each frame.
 - **Must give the webview native input, never events a script makes** (rationale): a page sees trusted mouse events, in whichever frame is under the pointer.
 - **Must send a pushed stick's moves no faster than a mouse reports, and a button at once** (rationale).
-- **Must draw the pointer over the webview on macOS**, so a slow page does not slow it (rationale). On Windows the page draws it: the app calls `window.__bouncehousePointer({x, y, held})` in the top frame, or passes `null` to take it away, and calls again with every resent snapshot.
+- **Must draw the pointer over the webview on macOS** (rationale). On Windows the page draws it: the app calls `window.__bouncehousePointer({x, y, held})` in the top frame, or passes `null` to take it away, and calls again with every resent snapshot.
 
 Source of truth: `Pointer` in `crates/bounce-input/src/pointer.rs`; `drive_pointers` in `app/src-tauri/src/lib.rs`; `point` in `app/src-tauri/src/native.rs`; `app/src-tauri/shim/pointer.js`.
 
@@ -70,3 +71,4 @@ The snapshot is `PaneSnapshot` in `crates/bounce-input/src/lib.rs`, serialized a
 3. **Rumble.** `vibrationActuator` is `null`; route `playEffect` back to the pad through gilrs force feedback.
 4. **Frames the engine skips.** If an engine gives a frame's new document (`srcdoc`, perhaps) no document-start script, that document's scripts run before the parent adopts it at load.
 5. **Menus from the pointer.** A `<select>` list opens as a system menu, which only the real mouse or the keyboard can work.
+6. **Drag and drop from the pointer.** A page built on HTML drag and drop hears no drag from a pad; synthesize one.
