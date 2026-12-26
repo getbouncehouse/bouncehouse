@@ -1,10 +1,12 @@
 //! What Tauri has no API for, done on the webview's native handle: replacing a
-//! document-start script after the webview exists, and reading the page title.
+//! document-start script after the webview exists, reading the page title, and
+//! moving a mouse in one webview that is not the system's.
 //! Why each is needed: docs/specs/app-storage.rationale.md -> "Bridge".
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
+use bounce_input::PointerEvent;
 use tauri::{Runtime, Webview};
 
 /// One replaceable document-start script of one webview, run in every frame.
@@ -35,6 +37,36 @@ impl DocumentScript {
     }
 }
 
+/// Gives a webview mouse input at places in its own logical pixels, as though
+/// from a mouse: the page sees trusted events, in whichever frame is there.
+/// The system's pointer and the other webviews are not touched.
+pub fn point<R: Runtime>(webview: &Webview<R>, events: Vec<PointerEvent>) {
+    let _ = webview.with_webview(move |platform| events.into_iter().for_each(|event| imp::point(&platform, event)));
+}
+
+/// Where a pane's pointer is drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct Arrow {
+    pub x: f64,
+    pub y: f64,
+    pub held: bool,
+}
+
+/// Draws a webview's pointer, or takes it away. On a Mac the app draws it over
+/// the webview, so it keeps up when the page does not.
+#[cfg(target_os = "macos")]
+pub fn draw_pointer<R: Runtime>(webview: &Webview<R>, arrow: Option<Arrow>) {
+    let _ = webview.with_webview(move |platform| imp::draw_pointer(&platform, arrow));
+}
+
+/// Draws a webview's pointer, or takes it away: `shim/pointer.js` does it in
+/// the page, as nothing of the app's lies over a WebView2.
+#[cfg(not(target_os = "macos"))]
+pub fn draw_pointer<R: Runtime>(webview: &Webview<R>, arrow: Option<Arrow>) {
+    let at = arrow.map_or("null".into(), |Arrow { x, y, held }| format!("{{x:{x},y:{y},held:{held}}}"));
+    let _ = webview.eval(format!("window.__bouncehousePointer&&window.__bouncehousePointer({at})"));
+}
+
 /// The title of the document a webview shows, if it has one.
 pub fn document_title<R: Runtime>(webview: &Webview<R>) -> Option<String> {
     let (done, wait) = mpsc::channel();
@@ -46,10 +78,31 @@ pub fn document_title<R: Runtime>(webview: &Webview<R>) -> Option<String> {
     wait.recv().ok()?.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
 }
 
+/// The user agent a pane sends, or None where the webview's own already names
+/// a current browser: WebView2 sends Edge's. A bare WKWebView's leaves out
+/// `Version/… Safari/…`, and sites that look for it call the browser out of
+/// date, so a Mac sends its Safari's, where only the version varies.
+pub fn user_agent() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSBundle, NSString};
+        let version = NSBundle::bundleWithPath(&NSString::from_str("/Applications/Safari.app"))
+            .and_then(|safari| safari.objectForInfoDictionaryKey(&NSString::from_str("CFBundleShortVersionString")))
+            .and_then(|version| version.downcast::<NSString>().ok())
+            .map(|version| version.to_string())
+            // What the oldest macOS the app runs on came with.
+            .unwrap_or_else(|| "17.0".into());
+        Some(format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{version} Safari/605.1.15"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 #[cfg(windows)]
 mod imp {
     use std::sync::{Arc, Mutex};
 
+    use bounce_input::PointerEvent;
     use tauri::webview::PlatformWebview;
     use webview2_com::AddScriptToExecuteOnDocumentCreatedCompletedHandler;
     use webview2_com::take_pwstr;
@@ -80,6 +133,21 @@ mod imp {
         Ok(())
     }
 
+    pub fn point(platform: &PlatformWebview, event: PointerEvent) {
+        let (kind, x, y, rest) = match event {
+            PointerEvent::Move { x, y, held: false } => ("mouseMoved", x, y, String::new()),
+            PointerEvent::Move { x, y, held: true } => ("mouseMoved", x, y, r#","button":"left","buttons":1"#.into()),
+            PointerEvent::Press { x, y, clicks } => ("mousePressed", x, y, format!(r#","button":"left","buttons":1,"clickCount":{clicks}"#)),
+            PointerEvent::Release { x, y, clicks } => ("mouseReleased", x, y, format!(r#","button":"left","buttons":0,"clickCount":{clicks}"#)),
+            PointerEvent::Scroll { x, y, dx, dy } => ("mouseWheel", x, y, format!(r#","deltaX":{dx},"deltaY":{dy}"#)),
+        };
+        let params = HSTRING::from(format!(r#"{{"type":"{kind}","x":{x},"y":{y}{rest}}}"#));
+        // The webview has no input call of its own unless the app composes it.
+        if let Ok(webview) = unsafe { platform.controller().CoreWebView2() } {
+            let _ = unsafe { webview.CallDevToolsProtocolMethod(&HSTRING::from("Input.dispatchMouseEvent"), &params, None) };
+        }
+    }
+
     pub fn title(platform: &PlatformWebview) -> Option<String> {
         unsafe {
             let webview = platform.controller().CoreWebView2().ok()?;
@@ -92,25 +160,81 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use objc2::{MainThreadMarker, MainThreadOnly};
-    use objc2_foundation::NSString;
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    use bounce_input::PointerEvent;
+    use objc2::runtime::{AnyClass, Imp, Sel};
+    use objc2::rc::Retained;
+    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+    use objc2_app_kit::{NSCursor, NSEvent, NSEventModifierFlags, NSEventType, NSImageScaling, NSImageView, NSScreen, NSView};
+    use objc2_core_foundation::CGPoint;
+    use objc2_core_graphics::{CGEvent, CGScrollEventUnit};
+    use objc2_foundation::{NSPoint, NSProcessInfo, NSRect, NSSize, NSString};
     use objc2_web_kit::{WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView};
     use tauri::webview::PlatformWebview;
 
-    use super::{DocumentScript, SCRIPT_MARKER};
+    use super::{Arrow, DocumentScript, SCRIPT_MARKER};
+
+    /// How much larger than the system's pointer a pane's is, to be seen from a couch.
+    const ARROW_SCALE: f64 = 1.5;
+
+    define_class!(
+        /// A pane's pointer, a view over its webview that no click lands on.
+        #[unsafe(super(NSImageView))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "BounceHousePointer"]
+        struct PointerView;
+
+        impl PointerView {
+            #[unsafe(method(hitTest:))]
+            fn hit_test(&self, _point: NSPoint) -> *mut NSView {
+                std::ptr::null_mut()
+            }
+        }
+    );
+
+    pub fn draw_pointer(platform: &PlatformWebview, arrow: Option<Arrow>) {
+        let Some(main) = MainThreadMarker::new() else { return };
+        let webview = unsafe { &*(platform.inner() as *const WKWebView) };
+        let shown = webview.subviews().iter().find_map(|view| view.downcast::<PointerView>().ok());
+        let Some(Arrow { x, y, held }) = arrow else {
+            if let Some(view) = shown {
+                view.removeFromSuperview();
+            }
+            return;
+        };
+        let cursor = NSCursor::arrowCursor();
+        let view = shown.unwrap_or_else(|| {
+            let image = cursor.image();
+            let size = image.size();
+            let size = NSSize::new(size.width * ARROW_SCALE, size.height * ARROW_SCALE);
+            let view: Retained<PointerView> = unsafe { msg_send![PointerView::alloc(main), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), size)] };
+            view.setImage(Some(&image));
+            view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+            webview.addSubview(&view);
+            view
+        });
+        let tip = cursor.hotSpot();
+        let (left, top) = (x - tip.x * ARROW_SCALE, y - tip.y * ARROW_SCALE);
+        let top = if webview.isFlipped() { top } else { webview.bounds().size.height - top - view.frame().size.height };
+        view.setFrameOrigin(NSPoint::new(left, top));
+        view.setAlphaValue(if held { 0.7 } else { 1.0 });
+    }
 
     pub fn replace(platform: &PlatformWebview, _slot: &DocumentScript, js: &str) -> Result<(), String> {
         let main = MainThreadMarker::new().ok_or("not on the main thread")?;
         // WKUserContentController removes user scripts only all at once: take
         // the list, clear it, and put back every script but the one replaced,
-        // in order, with the new one last.
+        // in order, with the new one last. The list is live, so clearing the
+        // controller empties it too: copy it first.
         unsafe {
             let controller = &*(platform.controller() as *const WKUserContentController);
-            let scripts = controller.userScripts();
+            let scripts = controller.userScripts().to_vec();
             controller.removeAllUserScripts();
-            for script in scripts.iter() {
+            for script in &scripts {
                 if !script.source().to_string().starts_with(SCRIPT_MARKER) {
-                    controller.addUserScript(&script);
+                    controller.addUserScript(script);
                 }
             }
             let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
@@ -124,11 +248,100 @@ mod imp {
         Ok(())
     }
 
+    /// What `NSEvent.pressedMouseButtons` answers while a pointer's event is
+    /// handed over, or `REAL` for the real mouse's.
+    static BUTTONS: AtomicIsize = AtomicIsize::new(REAL);
+    const REAL: isize = -1;
+
+    /// WebKit fills in a page's `event.buttons` from the real mouse, not from
+    /// the event, so a drag would look like a move with nothing held.
+    fn answer_for_buttons() {
+        type Buttons = unsafe extern "C-unwind" fn(&AnyClass, Sel) -> usize;
+        static ORIGINAL: OnceLock<Option<Buttons>> = OnceLock::new();
+        unsafe extern "C-unwind" fn buttons(class: &AnyClass, sel: Sel) -> usize {
+            match BUTTONS.load(Ordering::Relaxed) {
+                REAL => ORIGINAL.get().copied().flatten().map_or(0, |original| unsafe { original(class, sel) }),
+                held => held as usize,
+            }
+        }
+        ORIGINAL.get_or_init(|| {
+            let method = NSEvent::class().class_method(sel!(pressedMouseButtons))?;
+            // SAFETY: the replacement has the signature of the method.
+            unsafe {
+                let original = std::mem::transmute::<Imp, Buttons>(method.implementation());
+                method.set_implementation(std::mem::transmute::<Buttons, Imp>(buttons));
+                Some(original)
+            }
+        });
+    }
+
+    pub fn point(platform: &PlatformWebview, event: PointerEvent) {
+        let Some(main) = MainThreadMarker::new() else { return };
+        let webview = unsafe { &*(platform.inner() as *const WKWebView) };
+        let Some(window) = webview.window() else { return };
+        answer_for_buttons();
+        let place = |x: f64, y: f64| {
+            let y = if webview.isFlipped() { y } else { webview.bounds().size.height - y };
+            webview.convertPoint_toView(NSPoint::new(x, y), None)
+        };
+        let mouse = |kind: NSEventType, x: f64, y: f64, clicks: u32, pressure: f32| {
+            NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind,
+                place(x, y),
+                NSEventModifierFlags::empty(),
+                NSProcessInfo::processInfo().systemUptime(),
+                window.windowNumber(),
+                None,
+                0,
+                clicks as isize,
+                pressure,
+            )
+        };
+        let give = |buttons: isize, event: Option<Retained<NSEvent>>, to: fn(&WKWebView, &NSEvent)| {
+            let Some(event) = event else { return };
+            BUTTONS.store(buttons, Ordering::Relaxed);
+            to(webview, &event);
+            BUTTONS.store(REAL, Ordering::Relaxed);
+        };
+        match event {
+            // A drag even when nothing is held: WKWebView takes a plain move
+            // only from its own tracking area.
+            PointerEvent::Move { x, y, held } => {
+                give(held.into(), mouse(NSEventType::LeftMouseDragged, x, y, 0, held.into()), |w, e| w.mouseDragged(e));
+            }
+            PointerEvent::Press { x, y, clicks } => {
+                give(1, mouse(NSEventType::LeftMouseDown, x, y, clicks, 1.0), |w, e| w.mouseDown(e));
+            }
+            PointerEvent::Release { x, y, clicks } => {
+                give(0, mouse(NSEventType::LeftMouseUp, x, y, clicks, 0.0), |w, e| w.mouseUp(e));
+            }
+            PointerEvent::Scroll { x, y, dx, dy } => {
+                let Some(event) = CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Pixel, 2, -dy, -dx, 0) else { return };
+                // The event belongs to no window, so its place on the screen,
+                // measured from the top, is read as its place in the window.
+                let at = place(x, y);
+                let screen = NSScreen::screens(main).iter().next().map_or(0.0, |s| s.frame().size.height);
+                CGEvent::set_location(Some(&event), CGPoint::new(at.x, screen - at.y));
+                give(0, NSEvent::eventWithCGEvent(&event), |w, e| w.scrollWheel(e));
+            }
+        }
+    }
+
     pub fn title(platform: &PlatformWebview) -> Option<String> {
         unsafe {
             let webview = &*(platform.inner() as *const WKWebView);
             webview.title().map(|title| title.to_string())
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[test]
+    fn the_user_agent_names_a_safari_version() {
+        let agent = super::user_agent().unwrap();
+        let version = agent.split("Version/").nth(1).and_then(|rest| rest.strip_suffix(" Safari/605.1.15")).unwrap();
+        assert!(version.split('.').next().unwrap().parse::<u32>().unwrap() >= 17, "{agent}");
     }
 }
 
@@ -141,6 +354,8 @@ mod imp {
     pub fn replace(_: &PlatformWebview, _: &DocumentScript, _: &str) -> Result<(), String> {
         Err("no document-start scripts on this platform".into())
     }
+
+    pub fn point(_: &PlatformWebview, _: bounce_input::PointerEvent) {}
 
     pub fn title(_: &PlatformWebview) -> Option<String> {
         None

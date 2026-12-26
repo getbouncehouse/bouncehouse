@@ -6,7 +6,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bounce_input::{Changed, InputEvent, PadId};
+use bounce_input::{Changed, InputEvent, PadId, Pane, Router};
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use tauri::{AppHandle, Runtime};
 
@@ -18,6 +18,10 @@ const MIN_PUSH_INTERVAL: Duration = Duration::from_millis(4);
 /// A pane hears its snapshot at least this often, so a page that loaded
 /// between changes catches up without asking.
 const RESEND_INTERVAL: Duration = Duration::from_millis(500);
+
+/// How often a pushed stick moves a pointer: as often as a mouse reports, since
+/// a page may do its work anew for every move.
+const POINTER_INTERVAL: Duration = Duration::from_millis(8);
 
 /// The standard-mapping button index for a gilrs button.
 pub fn button_index(button: Button) -> Option<usize> {
@@ -100,6 +104,11 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
     }
 }
 
+/// Whether each pane has a pointer, and whether it is pressed.
+fn pressing(router: &Router) -> [Option<bool>; 2] {
+    Pane::ALL.map(|pane| router.pointer_input(pane).map(|input| input.held))
+}
+
 /// Disconnects every pad, so no pane is left holding a button.
 fn release_all<R: Runtime>(app: &AppHandle<R>, shared: &Shared) {
     let changed = {
@@ -111,6 +120,7 @@ fn release_all<R: Runtime>(app: &AppHandle<R>, shared: &Shared) {
         })
     };
     crate::push_snapshots(app, shared, changed);
+    crate::drive_pointers(app, shared, false);
 }
 
 /// Reads pads until it fails.
@@ -139,21 +149,17 @@ fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert:
         panic!("forced by {}=pads-panic", crate::problems::FORCE_VAR);
     }
     let mut last_push = Instant::now() - RESEND_INTERVAL;
+    let mut last_drive = last_push;
     loop {
         let mut changed = Changed::NONE;
-        let mut pads_changed = false;
-        let mut next = gilrs.next_event_blocking(Some(RESEND_INTERVAL));
+        let pads = lock(&shared.router).pads();
+        let wait = if crate::pointers_moving(shared) { POINTER_INTERVAL } else { RESEND_INTERVAL };
+        let mut next = gilrs.next_event_blocking(Some(wait));
         while let Some(event) = next {
             let pad = pad_id(event.id);
             let events = match event.event {
-                EventType::Connected => {
-                    pads_changed = true;
-                    vec![connected(&gilrs, event.id)]
-                }
-                EventType::Disconnected => {
-                    pads_changed = true;
-                    vec![InputEvent::Disconnected { pad }]
-                }
+                EventType::Connected => vec![connected(&gilrs, event.id)],
+                EventType::Disconnected => vec![InputEvent::Disconnected { pad }],
                 EventType::ButtonChanged(button, value, _) => button_index(button)
                     .map(|index| vec![InputEvent::Button { pad, index, value }])
                     .unwrap_or_default(),
@@ -161,23 +167,36 @@ fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert:
                 _ => vec![],
             };
             let mut router = lock(&shared.router);
+            let was = pressing(&router);
             for e in events {
                 let c = router.apply(e);
                 changed.left |= c.left;
                 changed.right |= c.right;
             }
+            let button = pressing(&router) != was;
             drop(router);
+            // Each press in turn, so a press and its release both arrive.
+            // Sticks report far more often than a pointer need move.
+            if button {
+                crate::drive_pointers(app, shared, false);
+            }
             next = gilrs.next_event();
         }
         let now = Instant::now();
-        if now - last_push >= RESEND_INTERVAL {
+        let resend = now - last_push >= RESEND_INTERVAL;
+        if resend || now - last_drive >= POINTER_INTERVAL {
+            crate::drive_pointers(app, shared, resend);
+            last_drive = now;
+        }
+        if resend {
             changed = Changed { left: true, right: true };
         }
         if changed.any() {
             crate::push_snapshots(app, shared, changed);
             last_push = now;
         }
-        if pads_changed {
+        // One came, went, or was made a mouse from its own buttons.
+        if lock(&shared.router).pads() != pads {
             crate::notify_toolbar(app, shared);
         }
         let since = Instant::now() - now;

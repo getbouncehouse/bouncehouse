@@ -74,6 +74,11 @@ export function mockBackend(backend: Backend) {
           if (pad) pad.route = args.route as Route;
           break;
         }
+        case 'set_pointer': {
+          const pad = state.pads.find((x) => x.id === args.pad);
+          if (pad) pad.pointer = Boolean(args.pointer);
+          break;
+        }
         case 'add_app':
           Object.assign(p!, { app: backend.pageTitle ?? 'A page', offered: false, category: { own: null, inherited: state.categories.default } });
           break;

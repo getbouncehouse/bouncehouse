@@ -30,6 +30,6 @@ export function padHtml(pads: readonly PadView[], log: readonly string[]): strin
     )
     .join('');
   return `<h1>Controller check</h1>
-    ${cards || '<p class="empty">No controller is routed to this pane. Pick one in the toolbar, or type an address above.</p>'}
+    ${cards || '<p class="empty">No controller is playing in this pane. Pick one in the toolbar, or type an address above.</p>'}
     <pre class="log">${log.map(escape).join('\n')}</pre>`;
 }
