@@ -67,6 +67,24 @@ pub fn draw_pointer<R: Runtime>(webview: &Webview<R>, arrow: Option<Arrow>) {
     let _ = webview.eval(format!("window.__bouncehousePointer&&window.__bouncehousePointer({at})"));
 }
 
+/// Whether keys typed in a webview's window go to it. Yes once it is gone.
+#[cfg(target_os = "macos")]
+pub fn has_keyboard<R: Runtime>(webview: &Webview<R>) -> bool {
+    let (done, wait) = mpsc::channel();
+    let asked = webview.with_webview(move |platform| {
+        let _ = done.send(imp::has_keyboard(&platform));
+    });
+    asked.is_err() || wait.recv().unwrap_or(true)
+}
+
+/// Rounds a webview's corners where the webview can: on a Mac.
+pub fn round_corners<R: Runtime>(webview: &Webview<R>, radius: f64) {
+    #[cfg(target_os = "macos")]
+    let _ = webview.with_webview(move |platform| imp::round_corners(&platform, radius));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (webview, radius);
+}
+
 /// The title of the document a webview shows, if it has one.
 pub fn document_title<R: Runtime>(webview: &Webview<R>) -> Option<String> {
     let (done, wait) = mpsc::channel();
@@ -164,7 +182,7 @@ mod imp {
     use std::sync::atomic::{AtomicIsize, Ordering};
 
     use bounce_input::PointerEvent;
-    use objc2::runtime::{AnyClass, Imp, Sel};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::rc::Retained;
     use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
     use objc2_app_kit::{NSCursor, NSEvent, NSEventModifierFlags, NSEventType, NSImageScaling, NSImageView, NSScreen, NSView};
@@ -193,6 +211,24 @@ mod imp {
             }
         }
     );
+
+    pub fn has_keyboard(platform: &PlatformWebview) -> bool {
+        let webview = unsafe { &*(platform.inner() as *const WKWebView) };
+        let Some(window) = webview.window() else { return true };
+        window.firstResponder().and_then(|first| first.downcast::<NSView>().ok()).is_some_and(|view| view.isDescendantOf(webview))
+    }
+
+    pub fn round_corners(platform: &PlatformWebview, radius: f64) {
+        let webview = unsafe { &*(platform.inner() as *const WKWebView) };
+        webview.setWantsLayer(true);
+        // SAFETY: a CALayer's own setters, on the main thread.
+        unsafe {
+            let layer: Option<&AnyObject> = msg_send![webview, layer];
+            let Some(layer) = layer else { return };
+            let _: () = msg_send![layer, setCornerRadius: radius];
+            let _: () = msg_send![layer, setMasksToBounds: true];
+        }
+    }
 
     pub fn draw_pointer(platform: &PlatformWebview, arrow: Option<Arrow>) {
         let Some(main) = MainThreadMarker::new() else { return };

@@ -18,7 +18,7 @@ A **title** is one thing inside an app that a parent allows by itself, such as o
 - **Must check title IDs and names in the store**, whatever the shim already refused; a bad one rejects with a `TypeError`.
 - **Must make allowing household-wide**: one answer covers every profile, and each limit applies to each profile separately.
 - **Must count play time per profile, per local day, toward the title and toward its category, only from `play(id)` until the next `play`, the pane loading another document, or the time running out.**
-- **Must count a profile playing in both panes once toward a category**, and once toward a title it plays in both.
+- **Must count a profile playing in several panes once toward a category**, and once toward a title it plays in several.
 - **Must tell a page when its title runs out of time or is disallowed, and reload its pane 20 seconds later if it still shows that app and has not called `play` since.** The page is to stop by itself before then, saving first.
 - **Never show a page anything about another profile's play time, or about titles it did not name.**
 - **Must allow every title, with no limit, in `sdk/bounce.js`**, where no parent can be asked.

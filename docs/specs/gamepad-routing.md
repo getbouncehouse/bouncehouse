@@ -3,14 +3,16 @@
 > - Owns which pane each physical gamepad reaches, what a page in a pane sees through the Gamepad API, and the mouse pointer a gamepad moves in a pane. The panes themselves, and the toolbar that sets routes, are `docs/specs/panes.md`.
 > - Read "What a page sees" before touching `app/src-tauri/shim/gamepad.js`.
 
-The app reads every gamepad itself and hands each pane only the pads routed to it. A **pad** is one physical gamepad for this run of the app. A **route** sends a pad to `left`, `right`, `both`, or `off`.
+The app reads every gamepad itself and hands each pane only the pads routed to it. A **pad** is one physical gamepad for this run of the app. A **route** sends a pad to one pane by name, to `all`, or to `off`.
 
 ## Routes
 
-- **A new pad goes to the pane with fewer pads**, the left one on a tie, so the first two pads split one per pane.
+- **A new pad goes to the open pane with fewest pads**, the first on a tie, so the first pads split one per pane.
 - **A pad that reconnects keeps the route it had** when it disconnected. Its buttons and axes start released.
-- **`both` shows one pad in both panes at once**, the same input to each.
+- **`all` shows one pad in every pane at once**, the same input to each.
 - **`off` hides a pad from every pane.**
+- **Must send a pad whose pane is closed to an open one** (`docs/specs/panes.md` -> "Screens"), sharing such pads out between them, and back to its own pane when that opens. The toolbar shows the pane it reaches now.
+- **Must spread pads that connected while fewer panes were open** over the ones that open later.
 - **Must release everything a pad held in a pane when the pad leaves that pane**, by its disconnecting there. A pane it joins sees its current state, held buttons included.
 - **Never change a route when a pane changes profile**: the pane's new webview (`docs/specs/panes.md` -> "Profiles") gets its snapshots.
 

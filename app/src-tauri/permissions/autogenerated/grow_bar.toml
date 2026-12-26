@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-grow-bar"
+description = "Enables the grow_bar command without any pre-configured scope."
+commands.allow = ["grow_bar"]
+
+[[permission]]
+identifier = "deny-grow-bar"
+description = "Denies the grow_bar command without any pre-configured scope."
+commands.deny = ["grow_bar"]

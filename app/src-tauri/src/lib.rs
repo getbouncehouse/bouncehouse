@@ -1,6 +1,6 @@
-//! The Bounce House window: a trusted toolbar webview across the top and two
-//! pane webviews side by side, each on the browsing profile chosen for it,
-//! with gamepads routed between them. It starts whatever fails, with less:
+//! The Bounce House window: a trusted toolbar webview that fills it, drawing the
+//! title bar and each pane's bar, and one to four pane webviews over it, each
+//! on the browsing profile chosen for it, with gamepads routed between them. It starts whatever fails, with less:
 //! docs/specs/startup.md.
 
 mod alert;
@@ -12,9 +12,9 @@ mod titles;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use bounce_core::{Layout, Pane, REPORT_HEIGHT, TOOLBAR_HEIGHT};
+use bounce_core::{Layout, Pane, Split};
 use bounce_input::{Changed, PadId, PadSummary, Pointer, Route, Router};
 use problems::{Code, Problem, forced, lock};
 use serde::Serialize;
@@ -31,26 +31,41 @@ const POINTER_SHIM: &str = include_str!("../shim/pointer.js");
 /// The page a pane opens on: shows what the pane's Gamepad API sees.
 const START_PAGE: &str = "padtest.html";
 const TOOLBAR: &str = "toolbar";
+/// The panel that picks how the window is split, open only while it is used.
+const SCREENS: &str = "screens";
+/// A press on the panel's button while it is open takes the focus from the
+/// panel, which closes it, and then asks to open it: not this soon.
+const SCREENS_REOPEN: Duration = Duration::from_millis(250);
 const WINDOW: &str = "main";
+/// How often an open panel is checked for the keyboard.
+#[cfg(target_os = "macos")]
+const PANEL_CHECK: Duration = Duration::from_millis(100);
 
 /// State shared by the commands and the gamepad thread.
 pub struct Shared {
     router: Mutex<Router>,
     /// Each pane's pointer, while a pad there is being a mouse, and whether
     /// it is drawn.
-    pointers: Mutex<[(Pointer, bool); 2]>,
+    pointers: Mutex<[(Pointer, bool); Pane::COUNT]>,
     /// Where the window's size last put everything.
     layout: Mutex<Option<Layout>>,
     started: Instant,
-    urls: Mutex<[String; 2]>,
+    urls: Mutex<[String; Pane::COUNT]>,
+    split: Mutex<Split>,
+    /// Where each pane was when a split with fewer closed it.
+    was_at: Mutex<[Option<Url>; Pane::COUNT]>,
+    /// Whether the panel that picks a split is open, and when it last closed.
+    screens: Mutex<(bool, Option<Instant>)>,
     storage: storage::Storage,
     titles: titles::Titles,
     /// What isn't working this run: one per code and pane.
     problems: Mutex<Vec<Problem>>,
     /// Each pane open on a temporary profile in place of its own.
-    temporary: Mutex<[bool; 2]>,
-    /// Whether the toolbar shows what isn't working, and so is taller.
+    temporary: Mutex<[bool; Pane::COUNT]>,
+    /// Whether the toolbar shows what isn't working, over the panes' room.
     report_open: AtomicBool,
+    /// The pane whose bar has something open, and how tall that makes it.
+    grown: Mutex<Option<(Pane, f64)>>,
 }
 
 impl Shared {
@@ -60,12 +75,16 @@ impl Shared {
             pointers: Mutex::default(),
             layout: Mutex::new(None),
             started: Instant::now(),
-            urls: Mutex::new([String::new(), String::new()]),
+            urls: Mutex::default(),
+            split: Mutex::new(storage.split()),
+            was_at: Mutex::default(),
+            screens: Mutex::new((false, None)),
             storage,
             titles: titles::Titles::default(),
             problems: Mutex::new(Vec::new()),
-            temporary: Mutex::new([false; 2]),
+            temporary: Mutex::default(),
             report_open: AtomicBool::new(false),
+            grown: Mutex::new(None),
         }
     }
 
@@ -108,8 +127,15 @@ struct ToolbarState {
     pads: Vec<PadSummary>,
     /// Every profile, oldest first.
     profiles: Vec<storage::ProfileSummary>,
+    /// Each pane by its name: while it is closed, its profile and nothing of a page.
     left: PaneState,
     right: PaneState,
+    third: PaneState,
+    fourth: PaneState,
+    /// How the window is split: a `Split`'s name.
+    split: &'static str,
+    /// Whether the panel that picks a split is open.
+    screens: bool,
     categories: titles::Categories,
     /// False while the household store could not be opened.
     saving: bool,
@@ -127,10 +153,11 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
         let titles = shared.titles.pane_summary(&shared.storage, pane, app.as_deref());
         PaneState { summary: shared.storage.pane_summary(pane, &url), titles, url, temporary: temporary[pane.index()] }
     };
-    let (left, right) = (state(Pane::Left), state(Pane::Right));
+    let [left, right, third, fourth] = Pane::ALL.map(state);
     let problems = lock(&shared.problems).clone();
     let categories = titles::categories(&shared.storage);
-    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, categories, saving: shared.storage.saving, problems }
+    let (split, screens) = (lock(&shared.split).name(), lock(&shared.screens).0);
+    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, third, fourth, split, screens, categories, saving: shared.storage.saving, problems }
 }
 
 /// Tell the toolbar, and only the toolbar, what changed.
@@ -196,13 +223,161 @@ fn get_state(shared: State<'_, Arc<Shared>>) -> ToolbarState {
     toolbar_state(&shared)
 }
 
-/// Makes the toolbar taller while it shows what isn't working, and gives the
-/// panes the room back after.
+/// Moves the panes down while the toolbar shows what isn't working, and gives
+/// them the room back after.
 #[tauri::command]
 fn show_report<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, open: bool) {
     shared.report_open.store(open, Ordering::SeqCst);
     if let Some(window) = app.get_window(WINDOW) {
         let _ = apply_layout(&window, &shared);
+    }
+}
+
+/// Gives a pane's bar the height what is open in it needs, out of that pane's
+/// own room; with no pane, every bar is its usual height again.
+#[tauri::command]
+fn grow_bar<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: Option<String>, height: f64) -> Result<(), String> {
+    let grown = pane.map(|pane| parse_pane(&pane)).transpose()?.filter(|_| height.is_finite()).map(|pane| (pane, height));
+    if std::mem::replace(&mut *lock(&shared.grown), grown) != grown
+        && let Some(window) = app.get_window(WINDOW)
+    {
+        apply_layout(&window, &shared).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Opens the panel that picks how the window is split, or closes it.
+#[tauri::command]
+async fn toggle_screens<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    if app.get_webview(SCREENS).is_some() {
+        close_panel(&app, &shared, true);
+        return Ok(());
+    }
+    if lock(&shared.screens).1.is_some_and(|closed| closed.elapsed() < SCREENS_REOPEN) {
+        return Ok(());
+    }
+    let opened = open_panel(&app, &shared);
+    if let Err(e) = &opened {
+        problems::log(&format!("screens: the panel did not open: {e}"));
+    }
+    opened
+}
+
+/// Closes that panel. `refocus` gives the keyboard back to the toolbar, unless
+/// the panel closed because something else took it.
+#[tauri::command]
+async fn close_screens<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, refocus: bool) -> Result<(), String> {
+    close_panel(&app, &shared, refocus);
+    Ok(())
+}
+
+/// Built anew each time: the webview added last is the one on top, and a pane
+/// that is replaced is added again.
+fn open_panel<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) -> Result<(), String> {
+    let window = app.get_window(WINDOW).ok_or("the window is not open")?;
+    let rect = layout(&window, shared).map_err(|e| e.to_string())?.screens;
+    // The panel's own background, so it does not flash another before it draws.
+    let background = match window.theme() {
+        Ok(tauri::Theme::Dark) => tauri::window::Color(0x2a, 0x28, 0x26, 0xff),
+        _ => tauri::window::Color(0xff, 0xff, 0xff, 0xff),
+    };
+    let builder = WebviewBuilder::new(SCREENS, WebviewUrl::App("screens.html".into())).background_color(background);
+    let panel = window
+        .add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width, rect.height))
+        .map_err(|e| e.to_string())?;
+    native::round_corners(&panel, 12.0);
+    lock(&shared.screens).0 = true;
+    notify_toolbar(app, shared);
+    panel.set_focus().map_err(|e| e.to_string())?;
+    // The panel closes itself when its page loses the focus, but on a Mac a
+    // page has none to lose while another app is in front.
+    #[cfg(target_os = "macos")]
+    {
+        let (app, shared) = (app.clone(), shared.clone());
+        std::thread::spawn(move || {
+            while let Some(panel) = app.get_webview(SCREENS) {
+                if !native::has_keyboard(&panel) {
+                    return close_panel(&app, &shared, false);
+                }
+                std::thread::sleep(PANEL_CHECK);
+            }
+        });
+    }
+    Ok(())
+}
+
+fn close_panel<R: Runtime>(app: &AppHandle<R>, shared: &Shared, refocus: bool) {
+    let Some(panel) = app.get_webview(SCREENS) else { return };
+    if let Err(e) = panel.close() {
+        problems::log(&format!("screens: the panel did not close: {e}"));
+    }
+    *lock(&shared.screens) = (false, Some(Instant::now()));
+    if let Some(toolbar) = app.get_webview(TOOLBAR).filter(|_| refocus) {
+        let _ = toolbar.set_focus();
+    }
+    notify_toolbar(app, shared);
+}
+
+/// Splits the window another way, and remembers it.
+#[tauri::command]
+async fn set_split<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, split: String) -> Result<(), String> {
+    let split = Split::from_name(&split).ok_or_else(|| format!("no split {split:?}"))?;
+    close_panel(&app, &shared, true);
+    let result = change_split(&app, &shared, split);
+    notify_toolbar(&app, &shared);
+    result
+}
+
+/// Closing a pane ends its page, so it makes no sound and counts no play time
+/// unseen; opening it again loads the address it was at, on its own profile.
+/// A pane open before and after is only resized.
+fn change_split<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, split: Split) -> Result<(), String> {
+    let _one_at_a_time = lock(&shared.storage.switching);
+    let window = app.get_window(WINDOW).ok_or("the window is not open")?;
+    let was = std::mem::replace(&mut *lock(&shared.split), split);
+    if was == split {
+        return Ok(());
+    }
+    let mut closed = Ok(());
+    for pane in Pane::ALL.into_iter().filter(|pane| was.shows(*pane) && !split.shows(*pane)) {
+        if let Some(webview) = app.get_webview(pane.label()) {
+            let url = webview.url().ok();
+            if let Err(e) = webview.close() {
+                // It stays, with no room in the window, until its screen is back.
+                closed = Err(format!("the {pane} pane did not close: {e}"));
+                continue;
+            }
+            lock(&shared.was_at)[pane.index()] = url;
+        }
+        shared.titles.page_left(&shared.storage, pane);
+        lock(&shared.urls)[pane.index()].clear();
+        shared.pane_opened(pane, false);
+        shared.storage.pane_replaced(pane);
+    }
+    let changed = lock(&shared.router).set_open(split.open());
+    apply_layout(&window, shared).map_err(|e| e.to_string())?;
+    for pane in Pane::ALL.into_iter().filter(|pane| split.shows(*pane) && !was.shows(*pane)) {
+        if app.get_webview(pane.label()).is_some() {
+            continue;
+        }
+        let browsing = shared.storage.pane_browsing(pane).map(|(_, browsing)| browsing);
+        open_pane_or_temporary(&window, shared, pane, browsing);
+        shared.storage.pane_replaced(pane);
+        let url = lock(&shared.was_at)[pane.index()].take();
+        load_after_script(app, shared, pane, url);
+    }
+    push_snapshots(app, shared, changed);
+    drive_pointers(app, shared, false);
+    shared.storage.remember_split(split);
+    closed
+}
+
+/// A new pane's webview opened on the start page. It goes to an address only
+/// once its storage script is in, so that page's document runs it.
+fn load_after_script<R: Runtime>(app: &AppHandle<R>, shared: &Shared, pane: Pane, url: Option<Url>) {
+    shared.storage.install_script(app, pane);
+    if let (Some(webview), Some(url)) = (app.get_webview(pane.label()), url) {
+        let _ = webview.navigate(url);
     }
 }
 
@@ -378,7 +553,7 @@ async fn add_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared
 
 /// Puts a pane on another profile. A webview's profile is fixed when it is
 /// built, so the pane's webview is closed and a new one opened in its place,
-/// under the same label, on the address the old one showed. The other pane
+/// under the same label, on the address the old one showed. The other panes
 /// and the toolbar are not touched. If the profile cannot be opened or
 /// recorded the pane goes back on the one it had, or failing that on a
 /// temporary one, and the caller hears why. A pane on a temporary profile,
@@ -386,6 +561,9 @@ async fn add_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared
 fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane, profile: &str) -> Result<(), String> {
     let storage = &shared.storage;
     let _one_at_a_time = lock(&storage.switching);
+    if !lock(&shared.split).shows(pane) {
+        return Err("that pane is not open".into());
+    }
     let old = storage.pane_profile(pane);
     let browsing = storage.browsing(profile)?;
     let open = app.get_webview(pane.label());
@@ -412,21 +590,16 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
         }
         open_pane_or_temporary(&window, shared, pane, storage.browsing(&old));
     }
-    // The new webview opened on the start page. It goes to the address only
-    // once its storage script is in, so that page's document runs it.
     storage.pane_replaced(pane);
-    storage.install_script(app, pane);
-    if let (Some(webview), Some(url)) = (app.get_webview(pane.label()), url) {
-        let _ = webview.navigate(url);
-    }
+    load_after_script(app, shared, pane, url);
     switched.map_err(|e| format!("that profile could not be opened: {e}"))
 }
 
 /// Where the window's size puts everything now.
 fn layout<R: Runtime>(window: &tauri::Window<R>, shared: &Shared) -> tauri::Result<Layout> {
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
-    let toolbar = if shared.report_open.load(Ordering::SeqCst) { REPORT_HEIGHT } else { TOOLBAR_HEIGHT };
-    let layout = Layout::with_toolbar(size.width, size.height, toolbar);
+    let (grown, split) = (*lock(&shared.grown), *lock(&shared.split));
+    let layout = Layout::new(size.width, size.height, shared.report_open.load(Ordering::SeqCst), grown, split);
     *lock(&shared.layout) = Some(layout);
     Ok(layout)
 }
@@ -446,7 +619,7 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
                 PageLoadEvent::Started => shared.titles.page_left(&shared.storage, pane),
             }
             let app = webview.app_handle();
-            let changed = Changed { left: pane == Pane::Left, right: pane == Pane::Right };
+            let changed = Changed::only(pane);
             push_snapshots(app, &shared, changed);
             notify_toolbar(app, &shared);
         });
@@ -511,10 +684,11 @@ fn apply_layout<R: Runtime>(window: &tauri::Window<R>, shared: &Shared) -> tauri
     for pane in Pane::ALL {
         place(pane.label(), layout.pane(pane))?;
     }
+    place(SCREENS, layout.screens)?;
     Ok(())
 }
 
-/// Opens the window, the toolbar and both panes, each as far as it will go.
+/// Opens the window, the toolbar and the panes its split shows, each as far as it will go.
 /// An error is a problem nothing is left to work around: no window, or no
 /// webview at all.
 fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<(), Problem> {
@@ -523,15 +697,17 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
             let builder = WindowBuilder::new(app, WINDOW)
                 .title("Bounce House")
                 .inner_size(1280.0, 800.0)
-                .min_inner_size(640.0, 360.0);
-            // Tauri's default style runs the content view up under the title
-            // bar, which then covers the top of the toolbar. This one starts
-            // the content below it.
+                .min_inner_size(640.0, 392.0);
+            // The toolbar draws the title bar. A Mac draws its own buttons
+            // over it; elsewhere the toolbar draws them.
             #[cfg(target_os = "macos")]
-            let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
+            let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+            #[cfg(not(target_os = "macos"))]
+            let builder = builder.decorations(false);
             builder.build().map_err(|e| e.to_string())
         })
         .map_err(|e| Problem::new(Code::Window, None, &e))?;
+    // First, so every pane is over it: the webview added last is on top.
     let toolbar = forced("webview").and_then(|()| forced("toolbar")).and_then(|()| {
         let bar = layout(&window, shared).map_err(|e| e.to_string())?.toolbar;
         let (pos, size) = (LogicalPosition::new(bar.x, bar.y), LogicalSize::new(bar.width, bar.height));
@@ -539,8 +715,10 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
     });
 
     // Each pane on the profile it was last put on, or a temporary one.
+    let split = *lock(&shared.split);
+    lock(&shared.router).set_open(split.open());
     let mut opened = 0;
-    for pane in Pane::ALL {
+    for pane in Pane::ALL.into_iter().filter(|pane| split.shows(*pane)) {
         let browsing = shared.storage.pane_browsing(pane).map(|(_, browsing)| browsing);
         opened += usize::from(open_pane_or_temporary(&window, shared, pane, browsing));
     }
@@ -549,6 +727,11 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
             let _ = window.destroy();
             return Err(Problem::new(Code::Webview, None, &e));
         }
+        // With no title bar of ours, the system's moves and closes the window.
+        #[cfg(target_os = "macos")]
+        let _ = window.set_title_bar_style(tauri::TitleBarStyle::Transparent);
+        #[cfg(not(target_os = "macos"))]
+        let _ = window.set_decorations(true);
         // No toolbar to show it in: the native box shows it, and every
         // other problem's code, while the panes run.
         let others: Vec<String> = lock(&shared.problems)
@@ -559,6 +742,14 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
         let problem = Problem::new(Code::Toolbar, None, &error);
         shared.report(problem.clone());
         alert::show_in_background(problem);
+    }
+
+    // Tauri puts its strip for resizing an undecorated window by its top edge
+    // over a window's own webview, never over children. Setting this again puts
+    // it over the toolbar.
+    #[cfg(windows)]
+    if !window.is_decorated().unwrap_or(true) {
+        let _ = window.set_resizable(true);
     }
 
     // Not an initialization script: the apps change while the webview lives.
@@ -628,6 +819,10 @@ pub fn run() {
         set_category_limit,
         disallow_title,
         show_report,
+        grow_bar,
+        toggle_screens,
+        close_screens,
+        set_split,
         open_issue_search,
         copy_details
     ]);

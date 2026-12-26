@@ -1,31 +1,61 @@
 # Panes
 
-> Owns the window: the toolbar, the two panes, the profile each pane is on, the address bar, and the boundary between trusted and untrusted webviews. Which pad a pane sees is `docs/specs/gamepad-routing.md`; what a page in a pane may store is `docs/specs/app-storage.md`.
+> Owns the window: the toolbar and its title bar, the panes and how they split it, the profile each pane is on, the address bar, and the boundary between trusted and untrusted webviews. Which pad a pane sees is `docs/specs/gamepad-routing.md`; what a page in a pane may store is `docs/specs/app-storage.md`.
 
 ## Window
 
-One native window holds three child webviews: the **toolbar** across the top and two **panes** side by side below it, `left` and `right`. Each is its own webview, so a game is a top-level page in its own view, never a frame of the app's page.
+One native window holds a child webview for the **toolbar**, which fills it, and over that one for each of up to four **panes**: `left`, `right`, `third` and `fourth`, in the order a split opens them. Each is its own webview, so a game is a top-level page in its own view, never a frame of the app's page.
 
-- **Must lay out from `Layout::with_toolbar` on every resize and scale change**: the toolbar spans the top at a fixed height, taller only while it shows a problem (`docs/specs/startup.md` -> "Telling a parent"), and the panes split the rest into equal halves, the left one taking the odd pixel.
+- **Must lay out from `Layout::new` on every resize and scale change**: the panes split what is under the title bar ("Screens"), each with its **bar**, and move down while the toolbar shows a problem (`docs/specs/startup.md` -> "Telling a parent").
+- **Must put a pane's bar on that pane's own edge**: along its top if the pane touches the top of the window, along its bottom if not. The bar has the pane's player, its address and the pads that reach it.
+- **Must open what a bar opens in that bar**, taking the room from that pane alone: its players, a question about its page, and the routes of every pad.
+- **Must add the toolbar's webview before any pane's**: a webview added later covers it.
+- **Must draw the title bar in the toolbar**, with its controls at the right. A Mac draws its own window buttons over the left; on Windows the window is undecorated and the title bar has the buttons.
+- **Must give the window the system's title bar when the toolbar can't open**, so it can still be moved and closed.
 - **Must pin Tauri to one minor version**: child webviews (`Window::add_child`) are behind its `unstable` feature, which may change in any minor release. Retest the panes after every Tauri or webview upgrade.
 - **Must send from every pane the user agent of the platform's own browser**, Safari on macOS and Edge on Windows, at its installed version: sites turn away a browser they do not recognize.
 
-Source of truth: `open_window` in `app/src-tauri/src/lib.rs`; `Layout` in `crates/bounce-core/src/lib.rs`.
+Source of truth: `open_window` in `app/src-tauri/src/lib.rs`; `Layout` in `crates/bounce-core/src/lib.rs`; `Titlebar` in `app/src/Titlebar.tsx`; `PaneBar` in `app/src/Toolbar.tsx`.
+
+## Screens
+
+A **split** is how many panes are open and where. The title bar's button says how many; it opens the **screens panel**, which has a row for each number of screens.
+
+| Splits | Panes |
+|---|---|
+| `one` | One |
+| `cols2`, `rows2` | Two, side by side or stacked; `cols2` is the first launch's |
+| `cols3` | Three strips |
+| `big-left`, `big-right`, `big-top`, `big-bottom` | Three: one has that half, two share the other |
+| `cols4`, `grid` | Four strips, or two by two |
+
+- **Must open the first panes of the order, each at its place in reading order**: left to right, then down.
+- **Never rename a pane or a split**: the local store keeps each pane's profile and the last split by name.
+- **Must close the webview of a pane the split leaves out**, so its page makes no sound and counts no play time unseen. Opened again in the same run, it loads the address it was at, on its own profile.
+- **Never reload a pane that stays open** when the split changes.
+- **Must remember the split across restarts**, on this device.
+- **Must call panes by where they are** wherever the toolbar names one: left and right, top and bottom when stacked, and by number in reading order past two.
+- **Must open the panel as a webview of its own, built each time**: the one added last is the one over the panes.
+- **Must close the panel when it loses the keyboard**, on Escape, and on a pick.
+
+What a pad reaches when its pane is closed: `docs/specs/gamepad-routing.md` -> "Routes".
+
+Source of truth: `change_split` and `open_panel` in `app/src-tauri/src/lib.rs`; `Split` in `crates/bounce-core/src/lib.rs`; `ScreensPanel` in `app/src/Screens.tsx`.
 
 ## Profiles
 
 A **profile** is one person's browser: its browsing data (cookies, storage, cache) and its record in the local store (`docs/specs/app-storage.md` -> "Local store"). The **pilot profile** is the one profile a new install has.
 
-- **Must open both panes on the pilot profile at first launch**, with nothing to set up.
-- **A pane is on exactly one profile, and one profile may be open in both panes at once.** Two panes on one profile share cookies and site storage, like two windows of one browser.
-- **Must put a pane on a new profile, or on any existing one, from that pane's profile chip in the toolbar**, with nothing else to set up.
-- **Must replace a pane's webview when its profile changes** (rationale): the new one has the same label and place, opens on the new profile's browsing-data identifier, and loads the address the old one showed. The pane's history goes with the old webview; the other pane and the toolbar keep their documents and history.
+- **Must open a pane never put on a profile on the pilot profile**, with nothing to set up.
+- **A pane is on exactly one profile, and one profile may be open in several panes at once.** Panes on one profile share cookies and site storage, like two windows of one browser.
+- **Must put a pane on a new profile, or on any existing one, from the profile chip in that pane's bar**, with nothing else to set up.
+- **Must replace a pane's webview when its profile changes** (rationale): the new one has the same label and place, opens on the new profile's browsing-data identifier, and loads the address the old one showed. The pane's history goes with the old webview; the other panes and the toolbar keep their documents and history.
 - **Must install the storage script in a new webview before it loads that address** (`docs/specs/app-storage.md` -> "Bridge"): it opens on the start page and navigates once the script is in.
 - **Never change a profile's browsing-data identifier.** It names the on-disk WKWebsiteDataStore or WebView2 profile on this device, so a new value loses every login and save made in the old one. The pilot profile's is a constant; every other profile's is random.
 - **Never open a pane on another profile when its own cannot be opened.** A change that fails puts the pane back on the profile it had, and the toolbar shows why.
 - **Must open a pane whose own profile won't open on a temporary profile**, at launch or when it is put back: browsing data that keeps nothing past the run, while `window.bounce` in it is still its own profile's. Its chip is marked, the toolbar says so (`docs/specs/startup.md` -> "Degraded start"), and picking the pane's own profile again tries it again.
 - **Must remember each pane's profile across restarts.**
-- **Must show above each pane which profile it is on**, by avatar, color and nickname, and mark both chips when the panes share one.
+- **Must show in each pane's bar which profile it is on**, by avatar, color and nickname, and mark the chips of panes that share one.
 
 | Platform | Mechanism |
 |---|---|
@@ -36,11 +66,11 @@ A **profile** is one person's browser: its browsing data (cookies, storage, cach
 
 A pane's pads stay with the pane: `docs/specs/gamepad-routing.md` -> "Routes".
 
-Source of truth: `switch_pane` and `open_pane_or_temporary` in `app/src-tauri/src/lib.rs`; `pane_profile` in `crates/bounce-store/src/lib.rs`; `ProfileBar` in `app/src/Toolbar.tsx`.
+Source of truth: `switch_pane` and `open_pane_or_temporary` in `app/src-tauri/src/lib.rs`; `pane_profile` in `crates/bounce-store/src/lib.rs`; `PlayerPanel` in `app/src/Toolbar.tsx`.
 
 ## Address bar
 
-Each pane has an address bar in the toolbar, with back and reload.
+Each pane's bar has its address, with back and reload.
 
 | Typed | Opens |
 |---|---|
@@ -55,12 +85,12 @@ Source of truth: `address_to_url` in `crates/bounce-core/src/lib.rs`; `navigate`
 
 ## Trust boundary
 
-The toolbar is the only trusted webview. Panes load arbitrary sites and get two things from the app and nothing else: the gamepad snapshots and pointer `docs/specs/gamepad-routing.md` defines, and the storage call `docs/specs/app-storage.md` -> "Bridge" defines.
+The toolbar and the screens panel are the only trusted webviews. Panes load arbitrary sites and get two things from the app and nothing else: the gamepad snapshots and pointer `docs/specs/gamepad-routing.md` defines, and the storage call `docs/specs/app-storage.md` -> "Bridge" defines.
 
-- **Must grant app commands and events by webview label alone**: `app/src-tauri/capabilities/toolbar.json` lists the `toolbar` webview and no window, because a window grant reaches every pane in that window. `app/src-tauri/capabilities/panes.json` is the panes' only grant, and names them by the two labels a pane's webview keeps when it is replaced.
+- **Must grant app commands and events by webview label alone**: `app/src-tauri/capabilities/toolbar.json` lists the `toolbar` webview and no window, because a window grant reaches every pane in that window; `app/src-tauri/capabilities/screens.json` does the same for the panel. `app/src-tauri/capabilities/panes.json` is the panes' only grant, and names them by the labels a pane's webview keeps when it is replaced.
 - **Must declare every app command in `app/src-tauri/build.rs`**, so each needs a permission and no webview a capability omits can call it.
 - **Must send toolbar state to the `toolbar` webview only**, never as a broadcast a pane could hear.
-- **Must never load the gamepad shim into the toolbar.**
+- **Must never load the gamepad shim into a trusted webview.**
 
 ## Future
 
@@ -72,4 +102,4 @@ The toolbar is the only trusted webview. Panes load arbitrary sites and get two 
 4. **Remember each pane's last address** across restarts.
 5. **Run a profile change on macOS.** Nothing in "Profiles" has run on WKWebView; check there that a replaced pane shows the new profile's data, that two panes on one identifier share it, and that a temporary profile keeps nothing.
 6. **Delete a profile**, with its browsing data on this device and its entries.
-7. **Layouts other than side by side**, and more panes than two.
+7. **Run the title bar and the screens panel on Windows**: the window buttons, resizing by every edge, the panes over the toolbar and the panel over the panes are type-checked only.

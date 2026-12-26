@@ -17,8 +17,10 @@ pub const ISSUES: &str = "github.com/getbouncehouse/bouncehouse/issues";
 /// The variable that forces failures: a comma-separated list of `FORCEABLE`.
 pub const FORCE_VAR: &str = "BOUNCEHOUSE_FAIL";
 /// What `FORCE_VAR` may name.
-pub const FORCEABLE: [&str; 12] =
-    ["store", "profile-left", "profile-right", "pane-left", "pane-right", "pads", "pads-panic", "play-time", "toolbar", "webview", "window", "crash"];
+pub const FORCEABLE: [&str; 16] = [
+    "store", "profile-left", "profile-right", "profile-third", "profile-fourth", "pane-left", "pane-right", "pane-third", "pane-fourth", "pads",
+    "pads-panic", "play-time", "toolbar", "webview", "window", "crash",
+];
 const LOG_FILE: &str = "bouncehouse.log";
 /// A log over this many bytes is moved aside to `bouncehouse.old.log` before the next line.
 const LOG_MAX_BYTES: u64 = 1 << 20;
@@ -75,11 +77,11 @@ impl Code {
 
     /// What isn't working, then what still does and what was kept, for a parent.
     fn words(self, pane: Option<Pane>) -> (String, &'static str) {
-        let pane = pane.map_or("A", |pane| if pane == Pane::Left { "The left" } else { "The right" });
+        let pane = pane.map_or_else(|| "A".to_string(), |pane| format!("The {pane}"));
         match self {
             Code::StoreOpen => (
                 "Saving and daily time limits are off.".into(),
-                "Bounce House couldn't open its saved data, so games can't save progress in Bounce House, players can't be added or changed, and daily play-time limits are off: games aren't asked about or stopped. Games still play in both panes. The saved data was left as it was, so a fix can bring it back.",
+                "Bounce House couldn't open its saved data, so games can't save progress in Bounce House, players can't be added or changed, and daily play-time limits are off: games aren't asked about or stopped. Games still play in every pane. The saved data was left as it was, so a fix can bring it back.",
             ),
             Code::ProfileOpen => (
                 format!("{pane} pane is on a temporary player."),
@@ -90,10 +92,10 @@ impl Code {
                 "Daily play-time limits are off.".into(),
                 "Bounce House stopped counting play time, so games aren't stopped when their time is up until it is opened again. Games still play, and progress still saves.",
             ),
-            Code::Pads => ("Controllers are off.".into(), "Bounce House couldn't read game controllers. Both panes still work with a mouse and keyboard."),
+            Code::Pads => ("Controllers are off.".into(), "Bounce House couldn't read game controllers. The panes still work with a mouse and keyboard."),
             Code::Toolbar => (
                 "The toolbar couldn't open.".into(),
-                "Both panes still work, and controllers go one to each pane, but you can't type an address or change players until Bounce House is fixed.",
+                "The panes still work, and controllers are shared out between them, but you can't type an address or change players until Bounce House is fixed.",
             ),
             Code::Webview => (
                 "Bounce House can't show web pages on this computer.".into(),

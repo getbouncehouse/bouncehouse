@@ -8,12 +8,12 @@ The app always starts: each failure costs the least it can, and the rest runs. E
 
 | Code | What failed | What runs |
 |---|---|---|
-| `BH-STORE-OPEN` | The household store, or the directory it is in | Both panes, with saving and daily limits off |
+| `BH-STORE-OPEN` | The household store, or the directory it is in | Every pane, with saving and daily limits off |
 | `BH-PROFILE-OPEN` | A pane's profile's browsing data | That pane, on a temporary profile |
 | `BH-PANE-OPEN` | A pane's webview, on its profile and on a temporary one | Everything but that pane |
-| `BH-PADS` | The controller reader, at start or later | Both panes, by mouse and keyboard |
-| `BH-PLAY-TIME` | The play-time counter, at start or later | Both panes, with daily limits off |
-| `BH-TOOLBAR` | The toolbar's webview | Both panes, pads on their default routes |
+| `BH-PADS` | The controller reader, at start or later | Every pane, by mouse and keyboard |
+| `BH-PLAY-TIME` | The play-time counter, at start or later | Every pane, with daily limits off |
+| `BH-TOOLBAR` | The toolbar's webview | Every pane, pads on their default routes |
 | `BH-WEBVIEW` | Every webview | Nothing |
 | `BH-WINDOW` | The window | Nothing |
 | `BH-START` | Tauri, before or while it ran setup | Nothing |
@@ -31,7 +31,7 @@ Source of truth: `setup` and `open_window` in `app/src-tauri/src/lib.rs`; `Code`
 
 Kids use the app, and a parent fixes it.
 
-- **Never show a problem inside a pane.** The toolbar shows a small notice asking for a grown-up; opened, the toolbar grows taller, moving the panes down, and shows every problem. With no toolbar, a native message box shows it.
+- **Never show a problem inside a pane.** The title bar shows a small notice asking for a grown-up; opened, every problem shows under it, moving the panes down. With no toolbar, a native message box shows it.
 - **Must say, for each problem, what isn't working, what still works, and what to do**: search `github.com/getbouncehouse/bouncehouse/issues` for its code, as a link to that search, where there may already be a fix; if not, open an issue and paste the details.
 - **Never reuse or rename a code**: issues name it. A new failure gets a new code.
 - **Must give the details as plain text to copy, with a button that copies them**: the code, the pane, the error, the app's version, the OS and its version, the webview engine and its version, and the log's path. **Must write the home directory as `~`** wherever it appears in them.
@@ -56,8 +56,8 @@ Source of truth: `log` and `install_panic_hook` in `app/src-tauri/src/problems.r
 | Name | Gives |
 |---|---|
 | `store` | `BH-STORE-OPEN` |
-| `profile-left`, `profile-right` | `BH-PROFILE-OPEN` |
-| `pane-left`, `pane-right` | `BH-PANE-OPEN` |
+| `profile-` and a pane's name, like `profile-left` | `BH-PROFILE-OPEN` |
+| `pane-` and a pane's name | `BH-PANE-OPEN` |
 | `pads` | `BH-PADS` at start |
 | `pads-panic` | `BH-PADS` from a panic holding the router's lock |
 | `play-time` | `BH-PLAY-TIME`, a second after start |

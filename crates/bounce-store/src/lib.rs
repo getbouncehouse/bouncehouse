@@ -364,6 +364,13 @@ CREATE TABLE category_time (
 PRAGMA user_version = 3;
 ";
 
+/// Version 4: how the window is split, by the name `bounce-core` gives it.
+/// NULL until someone picks.
+const SCHEMA_4: &str = "
+ALTER TABLE device ADD COLUMN split TEXT;
+PRAGMA user_version = 4;
+";
+
 pub struct Store {
     conn: Connection,
     household: String,
@@ -405,6 +412,9 @@ impl Store {
         }
         if version < 3 {
             conn.execute_batch(&format!("BEGIN; {SCHEMA_3} COMMIT;"))?;
+        }
+        if version < 4 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA_4} COMMIT;"))?;
         }
         let household = conn.query_row("SELECT id FROM household", [], |r| r.get(0))?;
         let device = conn.query_row("SELECT id FROM device", [], |r| r.get(0))?;
@@ -494,6 +504,17 @@ impl Store {
             "INSERT INTO pane_profile (pane, profile_id) VALUES (?1, ?2) ON CONFLICT (pane) DO UPDATE SET profile_id = ?2",
             [pane, profile],
         )?;
+        Ok(())
+    }
+
+    /// How this device's window was last split, if anyone picked.
+    pub fn split(&self) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT split FROM device", [], |r| r.get(0))?)
+    }
+
+    /// Splits this device's window, for this run and the ones after it.
+    pub fn set_split(&mut self, split: &str) -> Result<()> {
+        self.conn.execute("UPDATE device SET split = ?1", [split])?;
         Ok(())
     }
 
@@ -1030,10 +1051,15 @@ mod tests {
         store.allow_title("a", "rom", "Game", None, None).unwrap();
         assert_eq!(store.app_category("a").unwrap(), Choice { own: None, inherited: Category::Candy });
         let version: i64 = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
+        assert_eq!(store.split().unwrap(), None);
+        store.set_split("rows2").unwrap();
         drop(store);
         // Opening again migrates nothing twice.
-        assert_eq!(Store::open(&path, "Den PC").unwrap().titles("a").unwrap().len(), 1);
+        let store = Store::open(&path, "Den PC").unwrap();
+        assert_eq!(store.titles("a").unwrap().len(), 1);
+        assert_eq!(store.split().unwrap().as_deref(), Some("rows2"));
+        drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

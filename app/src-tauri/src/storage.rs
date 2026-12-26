@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, RwLock, mpsc};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use bounce_core::Pane;
+use bounce_core::{Pane, Split};
 use bounce_store::{App, Error, Owner, Profile, ProfileEdit, Slot, Store, UrlScope, Value};
 use serde::Deserialize;
 use serde_json::json;
@@ -35,7 +35,7 @@ pub(crate) struct Directory {
     /// Every profile, oldest first.
     profiles: Vec<Profile>,
     /// The ID of the profile each pane is on. Both may be on one.
-    panes: [String; 2],
+    panes: [String; Pane::COUNT],
     /// (pane, app ID) -> what a document of that app in that pane must send.
     /// Made fresh each run and each time the pane's webview is replaced, and
     /// never the app's ID.
@@ -45,12 +45,12 @@ pub(crate) struct Directory {
 impl Directory {
     fn load(store: &Store, tokens: HashMap<(usize, String), String>) -> Result<Directory, Error> {
         let pane = |pane: Pane| store.pane_profile(&pane.to_string()).map(|profile| profile.id);
-        let panes = [pane(Pane::Left)?, pane(Pane::Right)?];
+        let panes = [pane(Pane::Left)?, pane(Pane::Right)?, pane(Pane::Third)?, pane(Pane::Fourth)?];
         let (profiles, apps) = (store.profiles()?, store.apps()?);
         let mut directory = Directory { household: store.household_id().to_string(), apps, profiles, panes, tokens };
         directory.tokens.retain(|(_, app), _| directory.apps.iter().any(|a| &a.id == app));
         for app in &directory.apps {
-            for pane in 0..2 {
+            for pane in 0..Pane::COUNT {
                 directory.tokens.entry((pane, app.id.clone())).or_insert_with(|| uuid_like());
             }
         }
@@ -96,7 +96,7 @@ pub struct Storage {
     pub(crate) store: Mutex<Store>,
     pub(crate) directory: RwLock<Directory>,
     /// Each pane's script in the webview the pane has now.
-    scripts: Mutex<[Arc<DocumentScript>; 2]>,
+    scripts: Mutex<[Arc<DocumentScript>; Pane::COUNT]>,
     /// Held while a pane's webview is replaced: one pane at a time.
     pub switching: Mutex<()>,
     /// Store work runs on one thread, in the order the calls arrived; on the
@@ -104,7 +104,7 @@ pub struct Storage {
     jobs: Option<Mutex<mpsc::Sender<Job>>>,
     /// The scope of the page that last offered itself as an app in each pane,
     /// this run. Nothing but a person's answer turns one into an app.
-    offers: Mutex<[Option<UrlScope>; 2]>,
+    offers: Mutex<[Option<UrlScope>; Pane::COUNT]>,
     /// False when the household store could not be opened and this run is on
     /// a store in memory: nothing it is asked to keep would outlive the run.
     pub saving: bool,
@@ -125,7 +125,7 @@ impl Storage {
     }
 
     /// A store in memory, for a run whose household store would not open:
-    /// both panes on the pilot profile, no apps, and nothing kept.
+    /// every pane on the pilot profile, no apps, and nothing kept.
     pub fn unsaved() -> Storage {
         let store = Store::open_in_memory().expect("an empty store in memory opens");
         Storage::new(store, false).expect("an empty store in memory loads")
@@ -216,7 +216,23 @@ impl Storage {
         self.reload(None).map_err(|e| e.to_string())
     }
 
-    /// After a pane's webview was replaced by a new one: nothing issued to
+    /// How the window was last split. Side by side until someone picks.
+    pub fn split(&self) -> Split {
+        let split = lock(&self.store).split().unwrap_or_else(|e| {
+            crate::problems::log(&format!("storage: {e}"));
+            None
+        });
+        split.and_then(|name| Split::from_name(&name)).unwrap_or_default()
+    }
+
+    /// Remembers how the window is split. A failure costs only the memory of it.
+    pub fn remember_split(&self, split: Split) {
+        if let Err(e) = lock(&self.store).set_split(split.name()) {
+            crate::problems::log(&format!("storage: {e}"));
+        }
+    }
+
+    /// After a pane's webview was replaced by a new one, or closed: nothing issued to
     /// the old one's documents holds, and the new one has no script yet.
     pub fn pane_replaced(&self, pane: Pane) {
         lock(&self.scripts)[pane.index()] = Default::default();
@@ -652,7 +668,7 @@ mod tests {
         store.set_pane_profile("right", &other.id).unwrap();
         let directory = Directory::load(&store, directory.tokens).unwrap();
         assert_eq!(directory.profile(Pane::Right), &other);
-        assert_eq!(directory.panes_on(&pilot), [Pane::Left]);
+        assert_eq!(directory.panes_on(&pilot), [Pane::Left, Pane::Third, Pane::Fourth]);
         assert_eq!(directory.hears(Pane::Right, PAGE, &app, Area::Storage, &pilot), None);
         assert_eq!(directory.hears(Pane::Left, PAGE, &app, Area::Storage, &other.id), None);
         assert!(directory.hears(Pane::Right, PAGE, &app, Area::Storage, &other.id).is_some());

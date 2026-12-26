@@ -94,7 +94,7 @@ One SQLite database the app owns, `store/household.sqlite3` in its local data di
 - **Must create the pilot profile with the store, and any other profile only when a person adds one** (`docs/specs/panes.md` -> "Profiles").
 - **Must give a new profile a nickname, a color and an avatar that no profile has yet, while the built-in ones last**: `Player N`, and the first unused of `COLORS` and of `AVATARS`, which are single emoji of Unicode 9 or older (rationale).
 - **Must keep every profile of a store an older build made, with its browsing-data identifier, and each pane on the profile it had.** The left pane's profile there is the pilot profile.
-- **Must run on a store in memory when the household store won't open, and leave the file as it was** (rationale): both panes on the pilot profile and no apps, so no page has `bounce` and `sdk/bounce.js` keeps its entries in `localStorage`; no page is offered, and adding an app or a profile or changing one is refused with an error that says saving is off. Nothing outlives the run. The toolbar says so (`docs/specs/startup.md` -> "Degraded start").
+- **Must run on a store in memory when the household store won't open, and leave the file as it was** (rationale): every pane on the pilot profile and no apps, so no page has `bounce` and `sdk/bounce.js` keeps its entries in `localStorage`; no page is offered, and adding an app or a profile or changing one is refused with an error that says saving is off. Nothing outlives the run. The toolbar says so (`docs/specs/startup.md` -> "Degraded start").
 - **Must accept as a nickname 1 to 40 characters, trimmed.** The toolbar's profile bar edits a profile's nickname, color and avatar.
 
 Reserved: the household's, the profiles' and the apps' IDs are random UUIDs made once and never derived from this device, so that they can be the same on every device of a household (**storage-next**).
@@ -105,7 +105,7 @@ Source of truth: `Store` in `crates/bounce-store/src/lib.rs`; `Storage` in `app/
 
 A page's call leaves through the webview's `postMessage` channel as one Tauri command, `bounce_call`. The answer, and other documents' changes, come back as script the app evaluates in the pane's top frame, which calls `window.__bouncehouseStore`.
 
-- **Must give panes `bounce_call` and nothing else.** `app/src-tauri/capabilities/panes.json` names the two pane webviews and that one permission, and no toolbar command ever joins it. An offer ("Apps") is a `bounce_call` too, the only one served outside an app.
+- **Must give panes `bounce_call` and nothing else.** `app/src-tauri/capabilities/panes.json` names the pane webviews and that one permission, and no toolbar command ever joins it. An offer ("Apps") is a `bounce_call` too, the only one served outside an app.
 - **Must stamp the app and the profile in Rust, from the pane's label and its top-level URL as the message arrives**, on the main thread before any other thread touches it, and never from anything the page sends (rationale).
 - **Must refuse a call that does not carry the token issued to that pane for that app.** A token is random, made per run and again when the pane's webview is replaced, and narrows the stamp without replacing it: it keeps a document that was unloaded, or that moved its URL into another app's scope, from being taken for the app now showing (rationale).
 - **Never depend on a request the page's Content-Security-Policy can veto**: no `fetch`, no custom protocol (rationale).

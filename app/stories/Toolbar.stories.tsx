@@ -2,25 +2,17 @@
 // (backend.ts): what a parent sees and answers. Stories that open a prompt
 // click through to it, as a parent would.
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
-import { expect, waitFor } from 'storybook/test';
+import { expect, waitFor, within } from 'storybook/test';
 import { Toolbar } from '../src/Toolbar';
 import toolbarCss from '../src/toolbar.css?inline';
 import { mockBackend, type Backend } from './backend';
+import { pagesCss } from './pages';
 import { fox, frog, game, household, pane, problem, retro, unicorn } from './fixtures';
 
-/** The toolbar at its height in the window, above the two panes it controls. It grows while it shows a report. */
+/** The whole window: the toolbar fills it, and the panes' pages are drawn as blanks. */
 const inWindow: Decorator = (Story, { parameters }) => (
-  <div style={{ width: parameters.windowWidth ?? '100%', height: '100vh', display: 'grid', gridTemplateRows: 'var(--toolbar-height, 56px) 1fr' }}>
-    <div style={{ minWidth: 0 }}>
-      <Story />
-    </div>
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2, background: 'var(--line)' }}>
-      {['Left pane', 'Right pane'].map((label) => (
-        <div key={label} style={{ display: 'grid', placeItems: 'center', background: 'var(--bg)', color: 'var(--muted)' }}>
-          {label}
-        </div>
-      ))}
-    </div>
+  <div style={{ width: parameters.windowWidth ?? '100%', height: '100vh' }}>
+    <Story />
   </div>
 );
 
@@ -28,7 +20,7 @@ const meta = {
   title: 'Toolbar',
   component: Toolbar,
   decorators: [inWindow],
-  parameters: { pageCss: toolbarCss },
+  parameters: { pageCss: toolbarCss + pagesCss },
   loaders: [({ parameters }) => mockBackend(parameters.backend as Backend)],
 } satisfies Meta<typeof Toolbar>;
 
@@ -49,11 +41,15 @@ export const ManyControllers: Story = {
       pads: [
         { id: 1, name: 'Xbox Wireless Controller', route: 'left', pointer: false },
         { id: 2, name: 'DualSense Wireless Controller', route: 'right', pointer: false },
-        { id: 3, name: '8BitDo SN30 Pro', route: 'both', pointer: false },
+        { id: 3, name: '8BitDo SN30 Pro', route: 'all', pointer: false },
         { id: 4, name: 'Nintendo Switch Pro Controller', route: 'off', pointer: false },
       ],
     }),
   }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'right pane controllers: DualSense Wireless Controller, 8BitDo SN30 Pro' }));
+    await expect(within(canvas.getByRole('group', { name: 'Nintendo Switch Pro Controller' })).getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true');
+  },
 };
 
 export const ControllerAsMouse: Story = {
@@ -66,6 +62,7 @@ export const ControllerAsMouse: Story = {
     }),
   }),
   play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: /left pane controllers/ }));
     const [left, right] = await canvas.findAllByRole('button', { name: 'Use as a mouse' });
     await expect(right).toHaveAttribute('aria-pressed', 'true');
     await userEvent.click(left!);
@@ -209,7 +206,7 @@ export const TemporaryPlayer: Story = {
 export const ControllersOff: Story = {
   parameters: backend({ state: household({ pads: [], problems: [problem('BH-PADS', 'failed to initialize gilrs')] }) }),
   play: async ({ canvas }) => {
-    await expect(await canvas.findByText('Controllers are off')).toBeVisible();
+    await expect((await canvas.findAllByText('Controllers are off'))[0]).toBeVisible();
   },
 };
 
