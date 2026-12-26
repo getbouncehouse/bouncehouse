@@ -291,7 +291,8 @@
     call.settle(reply);
   };
 
-  /** Each live document of this app, dropping those that are gone. */
+  /** Each live document of this app, dropping those that are gone: a frame
+   * that was removed, or that now holds another document. */
   const live = function* () {
     for (const [doc, facade] of facades) {
       let alive = false;
@@ -319,16 +320,7 @@
 
   const change = (c) => {
     if (c.token !== app.token) return;
-    for (const [doc, facade] of facades) {
-      // A frame that was removed, or that now holds another document.
-      let live = false;
-      try {
-        live = !facade.w.closed && facade.w.Object === facade.realm;
-      } catch {}
-      if (!live) {
-        facades.delete(doc);
-        continue;
-      }
+    for (const [doc, facade] of live()) {
       // Never the document's own write.
       if (doc === c.from) continue;
       const entries = facade.listeners[c.area];

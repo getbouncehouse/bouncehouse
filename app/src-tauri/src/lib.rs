@@ -174,7 +174,6 @@ fn copy_details(shared: State<'_, Arc<Shared>>, code: Code, pane: Option<String>
     alert::copy(&details.ok_or("no such problem")?)
 }
 
-
 #[tauri::command]
 fn set_route<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pad: u32, route: Route) {
     let changed = lock(&shared.router).set_route(PadId(pad), route);
