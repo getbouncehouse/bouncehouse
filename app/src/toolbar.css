@@ -24,18 +24,18 @@
 }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
-.toolbar {
-  height: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--line);
-  user-select: none;
-}
-/* Each pane's half is underlined in its profile's color. */
-.address { display: flex; align-items: center; gap: 4px; min-width: 0; align-self: stretch; border-bottom: 4px solid transparent; }
+/* The title bar, the report while it shows, and the panes with their bars. */
+.app { height: 100%; display: grid; grid-template-rows: 32px auto minmax(0, 1fr); }
+.parts { grid-row: 3; position: relative; min-height: 0; }
+/* A pane's part of the window. crates/bounce-core/src/lib.rs lays its webview over .page: BAR_HEIGHT is the bar's height. */
+.part { position: absolute; display: flex; flex-direction: column; container-type: inline-size; }
+.part.at-bottom { flex-direction: column-reverse; }
+.page { flex: 1; min-height: 0; }
+/* The edge toward the page is in the player's color. */
+.bar { flex: none; display: flex; flex-direction: column; min-height: 48px; max-height: 80%; border: 0 solid transparent; border-bottom-width: 4px; user-select: none; }
+.at-bottom .bar { flex-direction: column-reverse; border-width: 4px 0 0; }
+.bar-row { flex: none; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 8px; }
+.address { flex: 1; display: flex; align-items: center; gap: 4px; min-width: 0; }
 .address input {
   flex: 1;
   min-width: 0;
@@ -49,6 +49,12 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; background: var(-
 }
 .address input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .address-error input { border-color: var(--danger); outline-color: var(--danger); }
+.number { padding: 0 4px; font-size: 17px; }
+/* What a bar opened, between it and the page. */
+.panel { flex: 0 1 auto; min-height: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 0 solid var(--line); border-top-width: 1px; overflow-y: auto; }
+.at-bottom .panel { border-width: 0 0 1px; }
+.panel > button { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); white-space: nowrap; }
+.panel > button:hover { background: var(--line); }
 button { font: inherit; color: inherit; cursor: pointer; }
 .icon { width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; font-size: 17px; }
 .icon:hover:enabled { background: var(--line); }
@@ -57,26 +63,25 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .save:hover { background: var(--line); }
 .save.warn { border-color: var(--warn); background: var(--warn); color: var(--warn-fg); font-weight: 600; }
 .save.warn:hover { filter: brightness(1.08); }
-.toolbar.prompt { grid-template-columns: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; user-select: text; }
-.prompt-text { display: flex; flex-direction: column; min-width: 0; max-height: 100%; overflow: hidden; }
-.prompt-text strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prompt-text span { color: var(--muted); font-size: 12px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.prompt { user-select: text; }
+.prompt-text { flex: 1 1 300px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.prompt-text span { color: var(--muted); font-size: 12px; line-height: 1.35; }
 .prompt-text .prompt-error { color: var(--danger); }
-.prompt button { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); white-space: nowrap; }
 .prompt button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .prompt button.danger { border-color: var(--danger); color: var(--danger); }
 .profile { flex: none; display: flex; align-items: center; gap: 5px; max-width: 40%; height: 34px; padding: 0 8px 0 0; border: 0; border-radius: 17px; background: transparent; }
 .profile:hover { background: var(--line); }
 .profile .avatar { flex: none; width: 34px; height: 34px; border: 3px solid; border-radius: 50%; background: var(--field); font-size: 17px; line-height: 28px; text-align: center; }
-/* Both panes on one profile: a second ring. */
+/* Another pane is on this profile too: a second ring. */
 .profile.shared .avatar { margin: 0 4px; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px currentColor; }
 .profile .nickname { color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 900px) { .profile .nickname { display: none; } .profile { padding: 0; } }
-.toolbar.profiles { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-.profiles-pane { white-space: nowrap; }
-.profile-list { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.profiles button { height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 17px; background: var(--field); white-space: nowrap; }
-.profiles button:disabled { opacity: 0.6; cursor: default; }
+/* Narrow panes: what goes first is what the rest still says. */
+@container (max-width: 560px) { .profile .nickname, .wide { display: none; } .profile { padding: 0; } }
+@container (max-width: 360px) { .icon, .save .category { display: none; } .bar-row { gap: 3px; padding: 0 4px; } .number { padding: 0; } .address input { padding: 0 6px; } }
+@container (max-width: 220px) { .save:not(.warn) { display: none; } }
+.profile-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.profile-list button { height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 17px; background: var(--field); white-space: nowrap; }
+.profile-list button:disabled { opacity: 0.6; cursor: default; }
 .profiles .player { display: flex; align-items: center; gap: 6px; border-width: 3px; font-size: 14px; }
 .profiles .player[aria-pressed='true'] { font-weight: 700; background: var(--bg); }
 .profiles .player.add { border: 1px dashed var(--muted); }
@@ -86,31 +91,48 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .profile-edit .nickname-field { width: 14ch; }
 .profile-edit .avatar-field { width: 38px; padding: 0; text-align: center; font-size: 16px; }
 .profile-edit input[type='color'] { width: 30px; padding: 2px; cursor: pointer; }
-.profiles .prompt-error { color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw; }
-.pads { display: flex; gap: 8px; max-width: 60vw; overflow-x: auto; scrollbar-width: none; }
+.profiles .prompt-error { color: var(--danger); }
+.pads { flex: none; display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; font-weight: 600; white-space: nowrap; }
+.pads:hover, .pads[aria-expanded='true'] { background: var(--field); }
+.pads span { display: grid; }
+.pads .wide { font-weight: 400; }
+.pads.none { color: var(--muted); }
 .hint { color: var(--muted); white-space: nowrap; }
 .pad { display: flex; align-items: center; gap: 6px; padding: 3px 3px 3px 10px; border: 1px solid var(--line); border-radius: 10px; white-space: nowrap; }
-.pad-name { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
+.pad-name { max-width: 11ch; overflow: hidden; text-overflow: ellipsis; }
 .segments { display: flex; border-radius: 7px; overflow: hidden; border: 1px solid var(--line); }
-.segments button { border: 0; padding: 4px 8px; background: transparent; }
+.segments button { border: 0; padding: 4px 7px; background: transparent; }
 .segments button + button { border-left: 1px solid var(--line); }
 .segments button.on { background: var(--accent); color: var(--accent-fg); }
 .mouse { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: transparent; }
 .mouse.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
-.notice { flex: none; height: 28px; padding: 0 10px; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn); color: var(--warn-fg); font-weight: 600; white-space: nowrap; }
+.notice { flex: none; height: 24px; margin-right: 6px; padding: 0 10px; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn); color: var(--warn-fg); font-weight: 600; white-space: nowrap; }
 .notice:hover { filter: brightness(1.08); }
 /* A temporary player: the ring is dashed. */
 .profile.temporary .avatar { border-style: dashed; }
-.toolbar.report { grid-template-columns: minmax(0, 1fr) auto; align-items: start; padding: 10px; user-select: text; }
-.toolbar.report > button { height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
-.problems { display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 20px); overflow-y: auto; }
+/* REPORT_HEIGHT in crates/bounce-core/src/lib.rs is this height. */
+.report { grid-row: 2; height: 300px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 10px; border-bottom: 1px solid var(--line); user-select: text; }
+.report > button { height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
+.problems { display: flex; flex-direction: column; gap: 14px; max-height: 279px; overflow-y: auto; }
 .problem p { margin: 0 0 6px; line-height: 1.35; }
 .problem a { color: var(--accent); }
 .details { display: flex; align-items: flex-start; gap: 8px; }
 .details textarea { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--fg); font: 12px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace; resize: none; }
 .details button { flex: none; height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); white-space: nowrap; }
-.limits { display: flex; gap: 4px; flex: none; }
-.limits button { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; white-space: nowrap; }
-.limits button.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.limits { display: flex; flex-wrap: wrap; gap: 4px; }
 .limits select { height: 28px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--fg); font: inherit; }
 .category.inherited { opacity: 0.45; }
+/* The title bar, which drags the window. */
+.titlebar { display: flex; align-items: center; min-width: 0; border-bottom: 1px solid var(--line); user-select: none; cursor: default; }
+.titlebar-name { flex: 1; padding-left: 12px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+/* Clear of the Mac's window buttons. */
+.titlebar.mac .titlebar-name { padding-left: 80px; }
+.titlebar.mac { padding-right: 6px; }
+.screens-button { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; font-weight: 600; white-space: nowrap; }
+.screens-button:hover, .screens-button[aria-expanded='true'] { border-color: var(--line); background: var(--field); }
+.screens-button span { color: var(--muted); }
+.window-buttons { display: flex; align-self: stretch; margin-left: 6px; }
+.window-buttons button { display: grid; place-items: center; width: 46px; border: 0; background: transparent; }
+.window-buttons button:hover { background: var(--line); }
+.window-buttons button.close:hover { background: #c42b1c; color: #fff; }
+.window-buttons svg { width: 10px; height: 10px; fill: none; stroke: currentColor; }

@@ -1,0 +1,4 @@
+{
+  "storybookDir": "app/storybook-static",
+  "buildCommand": "pnpm -C app build-storybook"
+}

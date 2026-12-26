@@ -3,21 +3,29 @@
 
 use std::fmt;
 
-/// One of the two side-by-side panes.
+/// One of the panes, in the order a split opens them. A household's store
+/// keeps each pane's player under its name, so the first two keep the names
+/// they had when there were only two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Pane {
     Left,
     Right,
+    Third,
+    Fourth,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 2] = [Pane::Left, Pane::Right];
+    /// How many there can be.
+    pub const COUNT: usize = 4;
+    pub const ALL: [Pane; Pane::COUNT] = [Pane::Left, Pane::Right, Pane::Third, Pane::Fourth];
 
     /// The webview label the app gives this pane.
     pub fn label(self) -> &'static str {
         match self {
             Pane::Left => "pane-left",
             Pane::Right => "pane-right",
+            Pane::Third => "pane-third",
+            Pane::Fourth => "pane-fourth",
         }
     }
 
@@ -30,7 +38,7 @@ impl Pane {
         Pane::ALL.into_iter().find(|p| p.to_string() == name)
     }
 
-    /// This pane's place in a list of both.
+    /// This pane's place in a list of all of them.
     pub fn index(self) -> usize {
         self as usize
     }
@@ -41,7 +49,101 @@ impl fmt::Display for Pane {
         f.write_str(match self {
             Pane::Left => "left",
             Pane::Right => "right",
+            Pane::Third => "third",
+            Pane::Fourth => "fourth",
         })
+    }
+}
+
+/// How many panes the window shows, and how they split it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Split {
+    One,
+    /// Side by side.
+    #[default]
+    Columns2,
+    /// One above the other.
+    Rows2,
+    Columns3,
+    /// One big pane on a side, two small ones on the other.
+    BigLeft,
+    BigRight,
+    BigTop,
+    BigBottom,
+    Columns4,
+    /// Two by two.
+    Grid,
+}
+
+/// Where a pane starts and ends across and down, in twelfths of the space the
+/// panes share: a number every split divides.
+type Part = (f64, f64, f64, f64);
+
+impl Split {
+    pub const ALL: [Split; 10] = [
+        Split::One,
+        Split::Columns2,
+        Split::Rows2,
+        Split::Columns3,
+        Split::BigLeft,
+        Split::BigRight,
+        Split::BigTop,
+        Split::BigBottom,
+        Split::Columns4,
+        Split::Grid,
+    ];
+
+    /// What the toolbar and the store call it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Split::One => "one",
+            Split::Columns2 => "cols2",
+            Split::Rows2 => "rows2",
+            Split::Columns3 => "cols3",
+            Split::BigLeft => "big-left",
+            Split::BigRight => "big-right",
+            Split::BigTop => "big-top",
+            Split::BigBottom => "big-bottom",
+            Split::Columns4 => "cols4",
+            Split::Grid => "grid",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Split> {
+        Split::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// Each open pane's part of the window, in the order of `Pane::ALL`,
+    /// which is reading order: `app/src/split.ts` draws the same.
+    fn parts(self) -> &'static [Part] {
+        match self {
+            Split::One => &[(0.0, 12.0, 0.0, 12.0)],
+            Split::Columns2 => &[(0.0, 6.0, 0.0, 12.0), (6.0, 12.0, 0.0, 12.0)],
+            Split::Rows2 => &[(0.0, 12.0, 0.0, 6.0), (0.0, 12.0, 6.0, 12.0)],
+            Split::Columns3 => &[(0.0, 4.0, 0.0, 12.0), (4.0, 8.0, 0.0, 12.0), (8.0, 12.0, 0.0, 12.0)],
+            Split::BigLeft => &[(0.0, 6.0, 0.0, 12.0), (6.0, 12.0, 0.0, 6.0), (6.0, 12.0, 6.0, 12.0)],
+            Split::BigRight => &[(0.0, 6.0, 0.0, 6.0), (6.0, 12.0, 0.0, 12.0), (0.0, 6.0, 6.0, 12.0)],
+            Split::BigTop => &[(0.0, 12.0, 0.0, 6.0), (0.0, 6.0, 6.0, 12.0), (6.0, 12.0, 6.0, 12.0)],
+            Split::BigBottom => &[(0.0, 6.0, 0.0, 6.0), (6.0, 12.0, 0.0, 6.0), (0.0, 12.0, 6.0, 12.0)],
+            Split::Columns4 => &[(0.0, 3.0, 0.0, 12.0), (3.0, 6.0, 0.0, 12.0), (6.0, 9.0, 0.0, 12.0), (9.0, 12.0, 0.0, 12.0)],
+            Split::Grid => &[(0.0, 6.0, 0.0, 6.0), (6.0, 12.0, 0.0, 6.0), (0.0, 6.0, 6.0, 12.0), (6.0, 12.0, 6.0, 12.0)],
+        }
+    }
+
+    /// How many panes are open in it: the first that many.
+    pub fn open(self) -> usize {
+        self.parts().len()
+    }
+
+    /// Whether a pane's bar is along its bottom: it is unless the pane touches
+    /// the top of the window. `barAtBottom` in `app/src/split.ts` agrees.
+    fn bar_at_bottom(self, pane: Pane) -> bool {
+        self.parts().get(pane.index()).is_some_and(|part| part.2 > 0.0)
+    }
+
+    /// Whether a pane is open in this split.
+    pub fn shows(self, pane: Pane) -> bool {
+        pane.index() < self.open()
     }
 }
 
@@ -54,47 +156,66 @@ pub struct Rect {
     pub height: f64,
 }
 
-/// Height of the toolbar strip across the top of the window, in logical pixels.
-pub const TOOLBAR_HEIGHT: f64 = 56.0;
-/// Height of the toolbar while it shows what isn't working, in logical pixels.
+/// Height of the title bar, across the top of the window, in logical pixels.
+pub const TITLEBAR_HEIGHT: f64 = 32.0;
+/// Height of a pane's bar, in logical pixels: `app/src/toolbar.css` draws it.
+pub const BAR_HEIGHT: f64 = 48.0;
+/// Height of the report of what isn't working, under the title bar while it shows.
 pub const REPORT_HEIGHT: f64 = 300.0;
+/// Size of the panel that picks a split, in logical pixels: what
+/// `app/src/screens.css` lays out.
+const SCREENS_SIZE: (f64, f64) = (580.0, 304.0);
+/// The panel's distance from the title bar and the window's right edge.
+const SCREENS_MARGIN: f64 = 6.0;
 
-/// Where the toolbar and the panes sit in a window of the given logical size.
+/// Where everything sits in a window of the given logical size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
+    /// The whole window: the title bar and each pane's bar show where no pane covers it.
     pub toolbar: Rect,
-    pub left: Rect,
-    pub right: Rect,
+    /// By `Pane::index`. A closed pane's is empty.
+    panes: [Rect; Pane::COUNT],
+    /// The panel that picks a split, while it is open: over the panes, at the right.
+    pub screens: Rect,
 }
 
 impl Layout {
-    /// The toolbar spans the top; the panes split the rest into two equal
-    /// halves, the left one taking the odd pixel. Never negative.
-    pub fn for_window(width: f64, height: f64) -> Layout {
-        Layout::with_toolbar(width, height, TOOLBAR_HEIGHT)
-    }
-
-    /// The same, with a toolbar of another height: `REPORT_HEIGHT` while it
-    /// shows what isn't working.
-    pub fn with_toolbar(width: f64, height: f64, toolbar: f64) -> Layout {
+    /// The panes and their bars share what is under the title bar, and under
+    /// the report while it shows, as the split says, with no gap: what does
+    /// not divide goes to the ones further left and up. Each pane's bar is
+    /// along the top or bottom of its part, `BAR_HEIGHT` high but for the one
+    /// `grown` names. Never negative.
+    pub fn new(width: f64, height: f64, report: bool, grown: Option<(Pane, f64)>, split: Split) -> Layout {
         let width = width.max(0.0);
         let height = height.max(0.0);
-        let toolbar_h = toolbar.max(0.0).min(height);
-        let pane_h = height - toolbar_h;
-        let left_w = (width / 2.0).ceil();
-        let right_w = width - left_w;
+        let top = (TITLEBAR_HEIGHT + if report { REPORT_HEIGHT } else { 0.0 }).min(height);
+        let shared = height - top;
+        let mut panes = [Rect { x: 0.0, y: top, width: 0.0, height: 0.0 }; Pane::COUNT];
+        for (pane, (x0, x1, y0, y1)) in Pane::ALL.into_iter().zip(split.parts()) {
+            // The far edge is the window's own, whole pixel or not.
+            let at = |size: f64, part: f64| (size * part / 12.0).ceil().min(size);
+            let (x, y) = (at(width, *x0), at(shared, *y0));
+            let part = at(shared, *y1) - y;
+            let bar = grown.filter(|(p, _)| *p == pane).map_or(BAR_HEIGHT, |(_, h)| h.max(BAR_HEIGHT)).min(part);
+            let above = if split.bar_at_bottom(pane) { 0.0 } else { bar };
+            panes[pane.index()] = Rect { x, y: top + y + above, width: at(width, *x1) - x, height: part - bar };
+        }
+        let screens_w = SCREENS_SIZE.0.min(width);
+        let screens_y = (TITLEBAR_HEIGHT + SCREENS_MARGIN).min(height);
         Layout {
-            toolbar: Rect { x: 0.0, y: 0.0, width, height: toolbar_h },
-            left: Rect { x: 0.0, y: toolbar_h, width: left_w, height: pane_h },
-            right: Rect { x: left_w, y: toolbar_h, width: right_w, height: pane_h },
+            toolbar: Rect { x: 0.0, y: 0.0, width, height },
+            panes,
+            screens: Rect {
+                x: (width - screens_w - SCREENS_MARGIN).max(0.0),
+                y: screens_y,
+                width: screens_w,
+                height: SCREENS_SIZE.1.min(height - screens_y),
+            },
         }
     }
 
     pub fn pane(&self, pane: Pane) -> Rect {
-        match pane {
-            Pane::Left => self.left,
-            Pane::Right => self.right,
-        }
+        self.panes[pane.index()]
     }
 }
 
@@ -160,29 +281,94 @@ pub fn address_to_url(input: &str) -> Result<String, AddressError> {
 mod tests {
     use super::*;
 
+    fn plain(width: f64, height: f64, split: Split) -> Layout {
+        Layout::new(width, height, false, None, split)
+    }
+
+    /// The top of what the panes and their bars share.
+    const TOP: f64 = TITLEBAR_HEIGHT;
+
     #[test]
-    fn layout_splits_below_the_toolbar() {
-        let l = Layout::for_window(1281.0, 800.0);
-        assert_eq!(l.toolbar, Rect { x: 0.0, y: 0.0, width: 1281.0, height: TOOLBAR_HEIGHT });
-        assert_eq!(l.left, Rect { x: 0.0, y: TOOLBAR_HEIGHT, width: 641.0, height: 800.0 - TOOLBAR_HEIGHT });
-        assert_eq!(l.right, Rect { x: 641.0, y: TOOLBAR_HEIGHT, width: 640.0, height: 800.0 - TOOLBAR_HEIGHT });
+    fn panes_sit_under_their_bars() {
+        let l = plain(1281.0, 800.0, Split::Columns2);
+        assert_eq!(l.toolbar, Rect { x: 0.0, y: 0.0, width: 1281.0, height: 800.0 });
+        assert_eq!(l.pane(Pane::Left), Rect { x: 0.0, y: TOP + BAR_HEIGHT, width: 641.0, height: 800.0 - TOP - BAR_HEIGHT });
+        assert_eq!(l.pane(Pane::Right), Rect { x: 641.0, y: TOP + BAR_HEIGHT, width: 640.0, height: 800.0 - TOP - BAR_HEIGHT });
+        assert_eq!((l.pane(Pane::Third).width, l.pane(Pane::Fourth).height), (0.0, 0.0));
     }
 
     #[test]
-    fn a_taller_toolbar_moves_the_panes_down() {
-        let l = Layout::with_toolbar(1280.0, 800.0, REPORT_HEIGHT);
-        assert_eq!(l.toolbar.height, REPORT_HEIGHT);
-        assert_eq!((l.left.y, l.left.height, l.right.width), (REPORT_HEIGHT, 800.0 - REPORT_HEIGHT, 640.0));
-        assert_eq!(Layout::with_toolbar(1280.0, 200.0, REPORT_HEIGHT).left.height, 0.0);
+    fn a_pane_that_does_not_touch_the_top_has_its_bar_along_the_bottom() {
+        let l = plain(1200.0, TOP + 700.0, Split::BigRight);
+        let at = |pane| {
+            let r = l.pane(pane);
+            (r.x, r.y - TOP, r.width, r.height)
+        };
+        assert_eq!(at(Pane::Left), (0.0, BAR_HEIGHT, 600.0, 350.0 - BAR_HEIGHT));
+        assert_eq!(at(Pane::Right), (600.0, BAR_HEIGHT, 600.0, 700.0 - BAR_HEIGHT));
+        assert_eq!(at(Pane::Third), (0.0, 350.0, 600.0, 350.0 - BAR_HEIGHT));
+        // Such a pane reaches the window's bottom, so its bar is at the window's edge.
+        for split in Split::ALL {
+            for pane in Pane::ALL.into_iter().filter(|p| split.bar_at_bottom(*p)) {
+                assert_eq!(split.parts()[pane.index()].3, 12.0, "{split:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_report_moves_the_panes_down_and_a_grown_bar_shrinks_only_its_own() {
+        let l = Layout::new(1280.0, 800.0, true, None, Split::Columns2);
+        assert_eq!(l.pane(Pane::Left).y, TOP + REPORT_HEIGHT + BAR_HEIGHT);
+        assert_eq!(Layout::new(1280.0, 200.0, true, None, Split::Columns2).pane(Pane::Left).height, 0.0);
+        let (was, l) = (plain(1280.0, 800.0, Split::Grid), Layout::new(1280.0, 800.0, false, Some((Pane::Third, 148.0)), Split::Grid));
+        assert_eq!((l.pane(Pane::Third).y, l.pane(Pane::Third).height), (was.pane(Pane::Third).y, was.pane(Pane::Third).height - 100.0));
+        assert_eq!(l.pane(Pane::Fourth), was.pane(Pane::Fourth));
+        let l = Layout::new(1280.0, 800.0, false, Some((Pane::Left, 148.0)), Split::Grid);
+        assert_eq!((l.pane(Pane::Left).y, l.pane(Pane::Left).height), (TOP + 148.0, was.pane(Pane::Left).height - 100.0));
+        // Never thinner than a bar, nor taller than the pane's part.
+        assert_eq!(Layout::new(1280.0, 800.0, false, Some((Pane::Left, 1.0)), Split::Grid), was);
+        assert_eq!(Layout::new(1280.0, 800.0, false, Some((Pane::Left, 9e9)), Split::Grid).pane(Pane::Left).height, 0.0);
+    }
+
+    #[test]
+    fn every_split_fills_the_window_without_a_gap_or_an_overlap() {
+        for split in Split::ALL {
+            for (width, height) in [(1280.0, 800.0), (1279.0, 789.0), (640.5, 392.0)] {
+                let l = plain(width, height, split);
+                let open: Vec<Rect> = Pane::ALL.into_iter().filter(|p| split.shows(*p)).map(|p| l.pane(p)).collect();
+                assert_eq!(open.len(), split.open());
+                let area: f64 = open.iter().map(|r| r.width * (r.height + BAR_HEIGHT)).sum();
+                assert_eq!(area, width * (height - TOP), "{split:?}");
+                for (i, a) in open.iter().enumerate() {
+                    assert!(a.width > 0.0 && a.height > 0.0 && a.x + a.width <= width && a.y + a.height <= height);
+                    for b in &open[..i] {
+                        let apart = a.x >= b.x + b.width || b.x >= a.x + a.width || a.y >= b.y + b.height || b.y >= a.y + a.height;
+                        assert!(apart, "{split:?}: {a:?} {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn splits_have_distinct_names_and_open_the_first_panes() {
+        for split in Split::ALL {
+            assert_eq!(Split::from_name(split.name()), Some(split));
+            assert!(split.shows(Pane::Left));
+        }
+        assert_eq!(Split::ALL.map(Split::open), [1, 2, 2, 3, 3, 3, 3, 3, 4, 4]);
+        assert_eq!(Split::from_name("rows9"), None);
     }
 
     #[test]
     fn layout_never_goes_negative() {
-        let l = Layout::for_window(-5.0, 20.0);
-        assert_eq!(l.toolbar.height, 20.0);
-        assert_eq!(l.left.height, 0.0);
-        assert_eq!(l.left.width, 0.0);
-        assert_eq!(l.right.width, 0.0);
+        for split in Split::ALL {
+            let l = plain(-5.0, 20.0, split);
+            for r in Pane::ALL.map(|p| l.pane(p)).into_iter().chain([l.toolbar, l.screens]) {
+                assert!(r.x >= 0.0 && r.y >= 0.0 && r.width >= 0.0 && r.height >= 0.0, "{split:?}: {r:?}");
+            }
+            assert_eq!(l.toolbar.height, 20.0);
+        }
     }
 
     #[test]

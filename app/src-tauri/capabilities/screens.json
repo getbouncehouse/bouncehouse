@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "screens",
+  "description": "The trusted panel that picks how the window is split, and only it.",
+  "webviews": ["screens"],
+  "permissions": ["allow-get-state", "allow-set-split", "allow-close-screens"]
+}

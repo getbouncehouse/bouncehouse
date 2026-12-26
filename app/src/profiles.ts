@@ -1,6 +1,5 @@
 import type { PaneName, ProfileSummary, ToolbarState } from './api';
-
-export const PANES: PaneName[] = ['left', 'right'];
+import { openPanes } from './split';
 
 /** The profile a pane is on. */
 export function paneProfile(state: ToolbarState, pane: PaneName): ProfileSummary | null {
@@ -9,18 +8,18 @@ export function paneProfile(state: ToolbarState, pane: PaneName): ProfileSummary
 
 /** The panes a profile is open in. */
 export function panesOn(state: ToolbarState, profile: string): PaneName[] {
-  return PANES.filter((pane) => state[pane].profile === profile);
+  return openPanes(state.split).filter((pane) => state[pane].profile === profile);
 }
 
-/** Whether both panes are on one profile, and so share its sign-ins and saves. */
-export function sharesProfile(state: ToolbarState): boolean {
-  return state.left.profile === state.right.profile;
+/** Whether another open pane is on this one's profile, and so shares its sign-ins and saves. */
+export function sharesProfile(state: ToolbarState, pane: PaneName): boolean {
+  return panesOn(state, state[pane].profile).length > 1;
 }
 
 /** What a pane's profile chip says when pointed at. */
 export function chipTitle(profile: ProfileSummary, shared: boolean): string {
   return shared
-    ? `${profile.nickname}, in both panes: they share sign-ins and saves. Change or add a player`
+    ? `${profile.nickname}, in more than one pane: they share sign-ins and saves. Change or add a player`
     : `${profile.nickname}. Change or add a player`;
 }
 

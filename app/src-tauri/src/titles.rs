@@ -62,9 +62,9 @@ struct Stop {
 
 #[derive(Default)]
 pub struct Titles {
-    requests: Mutex<[Option<Request>; 2]>,
-    sessions: Mutex<[Option<Session>; 2]>,
-    stops: Mutex<[Option<Stop>; 2]>,
+    requests: Mutex<[Option<Request>; Pane::COUNT]>,
+    sessions: Mutex<[Option<Session>; Pane::COUNT]>,
+    stops: Mutex<[Option<Stop>; Pane::COUNT]>,
 }
 
 /// The local date play time is counted under.
@@ -81,20 +81,21 @@ pub fn parse_category(category: &str) -> Result<Category, String> {
 }
 
 /// Counts the time since each session was last counted. A profile playing in
-/// both panes is counted once: the right pane's time does not count toward a
-/// title, or a category, the left pane's session already counts it toward.
-fn count(sessions: &mut [Option<Session>; 2]) {
+/// several panes is counted once: a pane's time does not count toward a title,
+/// or a category, that an earlier pane's session already counts it toward.
+fn count(sessions: &mut [Option<Session>; Pane::COUNT]) {
     let now = Instant::now();
-    let left = sessions[0].as_ref().map(|s| (s.profile.clone(), s.app.clone(), s.id.clone(), s.category));
-    for (i, slot) in sessions.iter_mut().enumerate() {
-        let Some(s) = slot.as_mut() else { continue };
+    for i in 0..sessions.len() {
+        let (earlier, rest) = sessions.split_at_mut(i);
+        let Some(s) = rest[0].as_mut() else { continue };
         let ms = now.duration_since(s.counted).as_millis() as i64;
         s.counted = now;
-        let twin = left.as_ref().filter(|_| i == 1).filter(|l| l.0 == s.profile);
-        if twin.is_none_or(|l| l.1 != s.app || l.2 != s.id) {
+        let twins = || earlier.iter().flatten().filter(|e| e.profile == s.profile);
+        let (title, category) = (twins().any(|e| e.app == s.app && e.id == s.id), twins().any(|e| e.category == s.category));
+        if !title {
             s.title_ms += ms;
         }
-        if twin.is_none_or(|l| l.3 != s.category) {
+        if !category {
             s.category_ms += ms;
         }
     }

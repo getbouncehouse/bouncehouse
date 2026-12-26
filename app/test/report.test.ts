@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
 import type { PadSummary, PaneState, Problem, ToolbarState } from '../src/api';
-import { copyText, noticeTitle, padsHint } from '../src/report';
+import { copyText, noticeTitle, padsHint, problemTitle } from '../src/report';
 
 const pane: PaneState = { url: '', profile: 'a', app: null, offered: false, origin: null, temporary: false, category: null, request: null, playing: null };
 const problem = (code: string, title: string): Problem => ({ code, pane: null, title, body: '', details: `Code: ${code}`, search: '' });
-const state = (pads: PadSummary[], problems: Problem[]): ToolbarState => ({ pads, profiles: [], left: pane, right: pane, saving: true, problems, categories: { default: 'candy', limits: { candy: null, veggies: null } } });
+const state = (pads: PadSummary[], problems: Problem[]): ToolbarState => ({ pads, profiles: [], left: pane, right: pane, third: pane, fourth: pane, split: 'cols2', screens: false, saving: true, problems, categories: { default: 'candy', limits: { candy: null, veggies: null } } });
 const pad: PadSummary = { id: 0, name: 'Pad', route: 'left', pointer: false };
 
 describe('the toolbar’s middle', () => {
@@ -17,8 +17,18 @@ describe('the toolbar’s middle', () => {
     expect(padsHint(state([], [problem('BH-PADS', 'Controllers are off.')]))).toBe('Controllers are off');
   });
   it('names every problem to a grown-up, never alarmingly', () => {
-    const title = noticeTitle([problem('BH-STORE-OPEN', 'Saving is off.'), problem('BH-PADS', 'Controllers are off.')]);
+    const title = noticeTitle([problem('BH-STORE-OPEN', 'Saving is off.'), problem('BH-PADS', 'Controllers are off.')], 'cols2');
     expect(title).toBe('Saving is off. Controllers are off. Show this to a grown-up.');
+  });
+});
+
+describe('a problem with a pane', () => {
+  const right: Problem = { ...problem('BH-PANE-OPEN', 'The right pane couldn\'t open.'), pane: 'right' };
+  it('names the pane by where it is', () => {
+    expect(problemTitle(right, 'cols2')).toBe("The right pane couldn't open.");
+    expect(problemTitle(right, 'rows2')).toBe("The bottom pane couldn't open.");
+    expect(problemTitle({ ...right, title: "The left pane couldn't open.", pane: 'left' }, 'one')).toBe("The pane couldn't open.");
+    expect(problemTitle(right, 'grid')).toBe("Screen 2 couldn't open.");
   });
 });
 

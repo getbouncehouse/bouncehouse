@@ -4,6 +4,7 @@ import type { PaneName, PaneState, Problem, ProfileSummary, ToolbarState } from 
 export const fox: ProfileSummary = { id: 'fox', nickname: 'Player 1', color: '#e2552d', avatar: '🦊' };
 export const frog: ProfileSummary = { id: 'frog', nickname: 'Sam', color: '#2d7be2', avatar: '🐸' };
 export const unicorn: ProfileSummary = { id: 'unicorn', nickname: 'Mia', color: '#9b51e0', avatar: '🦄' };
+export const robot: ProfileSummary = { id: 'robot', nickname: 'Alex', color: '#2c9a4b', avatar: '🤖' };
 
 /** The controller check every pane opens on: the address bar shows it as empty. */
 export const START = 'tauri://localhost/padtest.html';
@@ -32,6 +33,10 @@ export function household(over: Partial<ToolbarState> = {}): ToolbarState {
     profiles: [fox, frog],
     left: pane('fox'),
     right: pane('frog'),
+    third: pane('unicorn'),
+    fourth: pane('robot'),
+    split: 'cols2',
+    screens: false,
     categories: { default: 'candy', limits: { candy: 60 * 60_000, veggies: null } },
     saving: true,
     problems: [],
@@ -43,13 +48,13 @@ export function household(over: Partial<ToolbarState> = {}): ToolbarState {
 const WORDS: Record<string, [title: string, body: string]> = {
   'BH-STORE-OPEN': [
     'Saving and daily time limits are off.',
-    "Bounce House couldn't open its saved data, so games can't save progress in Bounce House, players can't be added or changed, and daily play-time limits are off: games aren't asked about or stopped. Games still play in both panes. The saved data was left as it was, so a fix can bring it back.",
+    "Bounce House couldn't open its saved data, so games can't save progress in Bounce House, players can't be added or changed, and daily play-time limits are off: games aren't asked about or stopped. Games still play in every pane. The saved data was left as it was, so a fix can bring it back.",
   ],
   'BH-PROFILE-OPEN': [
     '{pane} pane is on a temporary player.',
     "Bounce House couldn't open this player's sign-ins and site data, so the pane uses a temporary set that is gone when Bounce House closes. Games still play there, and progress saved in Bounce House still goes to the player. Their data was left as it was.",
   ],
-  'BH-PADS': ['Controllers are off.', "Bounce House couldn't read game controllers. Both panes still work with a mouse and keyboard."],
+  'BH-PADS': ['Controllers are off.', "Bounce House couldn't read game controllers. The panes still work with a mouse and keyboard."],
 };
 
 /** A problem as the app reports it, with made-up details. */
@@ -59,7 +64,7 @@ export function problem(code: keyof typeof WORDS, error: string, pane: PaneName 
   return {
     code,
     pane,
-    title: title.replace('{pane}', pane === 'left' ? 'The left' : 'The right'),
+    title: title.replace('{pane}', `The ${pane}`),
     body,
     details: details.join('\n'),
     search: `https://github.com/getbouncehouse/bouncehouse/issues?q=is%3Aissue%20%22${code}%22`,

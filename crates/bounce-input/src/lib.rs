@@ -43,18 +43,31 @@ pub enum Route {
     Off,
     Left,
     Right,
-    Both,
+    Third,
+    Fourth,
+    All,
 }
 
 impl Route {
     pub fn includes(self, pane: Pane) -> bool {
-        matches!((self, pane), (Route::Both, _) | (Route::Left, Pane::Left) | (Route::Right, Pane::Right))
+        self == Route::All || self == Route::only(pane)
     }
 
     fn only(pane: Pane) -> Route {
         match pane {
             Pane::Left => Route::Left,
             Pane::Right => Route::Right,
+            Pane::Third => Route::Third,
+            Pane::Fourth => Route::Fourth,
+        }
+    }
+
+    /// Where it reaches while only the first `open` panes are: a closed
+    /// pane's pads go round the open ones, so no pane gets them all.
+    fn among(self, open: usize) -> Route {
+        match Pane::ALL.into_iter().find(|pane| self == Route::only(*pane)) {
+            Some(pane) => Route::only(Pane::ALL[pane.index() % open]),
+            None => self,
         }
     }
 }
@@ -72,28 +85,32 @@ pub enum InputEvent {
 
 /// The set of panes whose snapshot changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Changed {
-    pub left: bool,
-    pub right: bool,
-}
+pub struct Changed([bool; Pane::COUNT]);
 
 impl Changed {
-    pub const NONE: Changed = Changed { left: false, right: false };
+    pub const NONE: Changed = Changed([false; Pane::COUNT]);
+    pub const ALL: Changed = Changed([true; Pane::COUNT]);
+
+    pub fn only(pane: Pane) -> Changed {
+        Changed(Pane::ALL.map(|p| p == pane))
+    }
+
+    /// The panes in either.
+    #[must_use]
+    pub fn and(self, other: Changed) -> Changed {
+        Changed(std::array::from_fn(|i| self.0[i] || other.0[i]))
+    }
 
     fn mark(&mut self, route: Route) {
-        self.left |= route.includes(Pane::Left);
-        self.right |= route.includes(Pane::Right);
+        *self = self.and(Changed(Pane::ALL.map(|pane| route.includes(pane))));
     }
 
     pub fn includes(self, pane: Pane) -> bool {
-        match pane {
-            Pane::Left => self.left,
-            Pane::Right => self.right,
-        }
+        self.0[pane.index()]
     }
 
     pub fn any(self) -> bool {
-        self.left || self.right
+        self != Changed::NONE
     }
 
     pub fn panes(self) -> impl Iterator<Item = Pane> {
@@ -106,6 +123,7 @@ impl Changed {
 pub struct PadSummary {
     pub id: PadId,
     pub name: String,
+    /// Where it reaches now: an open pane, all of them, or none.
     pub route: Route,
     /// Whether it is set to be a mouse, not only while its trigger is held.
     pub pointer: bool,
@@ -138,6 +156,8 @@ struct Pad {
     name: String,
     gamepad_id: String,
     route: Route,
+    /// How many panes are open.
+    open: usize,
     /// Set to be a mouse: it moves the pointer in its panes, whose pages do not see it.
     pointer: bool,
     /// The trigger that makes it a mouse is held: pages see it at rest.
@@ -151,9 +171,14 @@ struct Pad {
 }
 
 impl Pad {
+    /// The panes its route reaches now.
+    fn reaches(&self) -> Route {
+        self.route.among(self.open)
+    }
+
     /// Where pages see this pad: nowhere while it is being a mouse.
     fn seen(&self) -> Route {
-        if self.pointer { Route::Off } else { self.route }
+        if self.pointer { Route::Off } else { self.reaches() }
     }
 
     fn pressed(&self, button: usize) -> bool {
@@ -191,8 +216,7 @@ impl Pad {
     }
 }
 
-/// Pad state and routes for both panes.
-#[derive(Default)]
+/// Pad state and routes for every pane.
 pub struct Router {
     /// Connected pads, in connection order.
     pads: BTreeMap<PadId, Pad>,
@@ -201,13 +225,15 @@ pub struct Router {
     /// mouse, restored if it returns.
     remembered: HashMap<PadId, (Route, bool)>,
     /// Per pane: pad -> Gamepad API index.
-    slots: [BTreeMap<PadId, u32>; 2],
+    slots: [BTreeMap<PadId, u32>; Pane::COUNT],
+    /// How many panes are open: the first that many.
+    open: usize,
 }
 
-fn slot_of(pane: Pane) -> usize {
-    match pane {
-        Pane::Left => 0,
-        Pane::Right => 1,
+impl Default for Router {
+    /// Every pane open.
+    fn default() -> Router {
+        Router { pads: BTreeMap::new(), order: Vec::new(), remembered: HashMap::new(), slots: Default::default(), open: Pane::COUNT }
     }
 }
 
@@ -235,7 +261,7 @@ impl Router {
         let was = pointing(self);
         let changed = change(self);
         let now = pointing(self);
-        Changed { left: changed.left || was[0] != now[0], right: changed.right || was[1] != now[1] }
+        changed.and(Changed(std::array::from_fn(|i| was[i] != now[i])))
     }
 
     fn fold(&mut self, event: InputEvent) -> Changed {
@@ -251,6 +277,7 @@ impl Router {
                         gamepad_id: gamepad_id(&name, vendor, product),
                         name,
                         route: Route::Off,
+                        open: self.open,
                         pointer,
                         holding: false,
                         spent: 0,
@@ -293,7 +320,7 @@ impl Router {
                 if STICK_CLICKS.contains(&index) && !was_pressed && STICK_CLICKS.iter().all(|b| p.pressed(*b)) {
                     let pointer = !p.pointer;
                     let c = self.set_pointer(pad, pointer);
-                    changed = Changed { left: changed.left || c.left, right: changed.right || c.right };
+                    changed = changed.and(c);
                 }
                 changed
             }
@@ -313,10 +340,17 @@ impl Router {
         }
     }
 
-    /// A new pad goes to the pane that has fewer pads; the left one on a tie.
+    /// A new pad goes to the open pane that has fewer pads, the first on a
+    /// tie. Among the routes that reach it, a closed pane's included, it takes
+    /// the one fewest pads have, so the pads spread out when more panes open.
     fn default_route(&self) -> Route {
-        let count = |pane: Pane| self.pads.values().filter(|p| p.route.includes(pane)).count();
-        if count(Pane::Right) < count(Pane::Left) { Route::Right } else { Route::Left }
+        let count = |route: Route, of: fn(&Pad) -> Route| self.pads.values().filter(|p| matches!(of(p), Route::All) || of(p) == route).count();
+        let route = |pane: Pane| Route::only(pane);
+        let fewest = Pane::ALL.into_iter().min_by_key(|pane| {
+            let reached = route(*pane).among(self.open);
+            (count(reached, Pad::reaches), Pane::ALL.into_iter().position(|p| route(p) == reached), count(route(*pane), |p| p.route))
+        });
+        fewest.map_or(Route::Left, route)
     }
 
     /// Route a connected pad. A pane the pad leaves sees it disconnect, which
@@ -349,9 +383,28 @@ impl Router {
         self.reseat(pad, old, new)
     }
 
+    /// Opens the first `open` panes and closes the rest. A pad routed to a
+    /// closed pane reaches an open one until its own opens. Returns the panes
+    /// whose snapshot changed.
+    pub fn set_open(&mut self, open: usize) -> Changed {
+        let open = open.clamp(1, Pane::COUNT);
+        self.with_pointing(|r| {
+            r.open = open;
+            let mut changed = Changed::NONE;
+            for id in r.order.clone() {
+                let Some(p) = r.pads.get_mut(&id) else { continue };
+                let old = p.seen();
+                p.open = open;
+                let new = p.seen();
+                changed = changed.and(r.reseat(id, old, new));
+            }
+            changed
+        })
+    }
+
     /// What the pads being a mouse in `pane` ask of its pointer; None if none is.
     pub fn pointer_input(&self, pane: Pane) -> Option<PointerInput> {
-        self.pads.values().filter(|p| p.pointing() && p.route.includes(pane)).fold(None, |all, p| {
+        self.pads.values().filter(|p| p.pointing() && p.reaches().includes(pane)).fold(None, |all, p| {
             let mut all: PointerInput = all.unwrap_or_default();
             for i in 0..2 {
                 all.stick[i] = (all.stick[i] + p.axes[i]).clamp(-1.0, 1.0);
@@ -366,7 +419,7 @@ impl Router {
     fn reseat(&mut self, pad: PadId, old: Route, new: Route) -> Changed {
         let mut changed = Changed::NONE;
         for pane in Pane::ALL {
-            let slots = &mut self.slots[slot_of(pane)];
+            let slots = &mut self.slots[pane.index()];
             match (old.includes(pane), new.includes(pane)) {
                 (true, false) => {
                     slots.remove(&pad);
@@ -389,13 +442,13 @@ impl Router {
     pub fn pads(&self) -> Vec<PadSummary> {
         self.order
             .iter()
-            .filter_map(|id| self.pads.get(id).map(|p| PadSummary { id: *id, name: p.name.clone(), route: p.route, pointer: p.pointer }))
+            .filter_map(|id| self.pads.get(id).map(|p| PadSummary { id: *id, name: p.name.clone(), route: p.reaches(), pointer: p.pointer }))
             .collect()
     }
 
     /// What `pane`'s pages see, ordered by index.
     pub fn snapshot(&self, pane: Pane) -> PaneSnapshot {
-        let mut pads: Vec<PadView> = self.slots[slot_of(pane)]
+        let mut pads: Vec<PadView> = self.slots[pane.index()]
             .iter()
             .filter_map(|(id, index)| {
                 let p = self.pads.get(id)?;
@@ -428,6 +481,17 @@ mod tests {
     const B: PadId = PadId(2);
     const C: PadId = PadId(3);
 
+    /// A router with two panes open.
+    fn two() -> Router {
+        let mut r = Router::new();
+        r.set_open(2);
+        r
+    }
+
+    fn changed(panes: &[Pane]) -> Changed {
+        panes.iter().fold(Changed::NONE, |all, pane| all.and(Changed::only(*pane)))
+    }
+
     fn connect(pad: PadId) -> InputEvent {
         InputEvent::Connected { pad, name: format!("Pad {}", pad.0), vendor: Some(0x045e), product: Some(0x0b13) }
     }
@@ -442,10 +506,10 @@ mod tests {
 
     #[test]
     fn new_pads_alternate_left_then_right() {
-        let mut r = Router::new();
-        assert_eq!(r.apply(connect(A)), Changed { left: true, right: false });
-        assert_eq!(r.apply(connect(B)), Changed { left: false, right: true });
-        assert_eq!(r.apply(connect(C)), Changed { left: true, right: false });
+        let mut r = two();
+        assert_eq!(r.apply(connect(A)), Changed::only(Pane::Left));
+        assert_eq!(r.apply(connect(B)), Changed::only(Pane::Right));
+        assert_eq!(r.apply(connect(C)), Changed::only(Pane::Left));
         assert_eq!(routes(&r), vec![(A, Route::Left), (B, Route::Right), (C, Route::Left)]);
         assert_eq!(r.snapshot(Pane::Left).pads.iter().map(|v| v.index).collect::<Vec<_>>(), vec![0, 1]);
         assert_eq!(r.snapshot(Pane::Right).pads.iter().map(|v| v.index).collect::<Vec<_>>(), vec![0]);
@@ -453,7 +517,7 @@ mod tests {
 
     #[test]
     fn each_pane_numbers_its_own_pads_from_zero() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
         r.apply(connect(B));
         let id = gamepad_id("Pad 2", Some(0x045e), Some(0x0b13));
@@ -462,37 +526,38 @@ mod tests {
 
     #[test]
     fn input_reaches_only_the_routed_pane() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
         r.apply(connect(B));
         let changed = r.apply(InputEvent::Button { pad: B, index: 0, value: 1.0 });
-        assert_eq!(changed, Changed { left: false, right: true });
+        assert_eq!(changed, Changed::only(Pane::Right));
         assert_eq!(r.snapshot(Pane::Right).pads[0].pressed, 1);
         assert_eq!(r.snapshot(Pane::Left).pads[0].pressed, 0);
     }
 
     #[test]
-    fn both_shows_one_pad_in_two_panes() {
-        let mut r = Router::new();
+    fn all_shows_one_pad_in_every_pane() {
+        let mut r = two();
         r.apply(connect(A));
-        assert_eq!(r.set_route(A, Route::Both), Changed { left: false, right: true });
-        assert_eq!(r.apply(InputEvent::Axis { pad: A, index: 1, value: -0.5 }), Changed { left: true, right: true });
+        // A closed pane is told too: it has no page to hear it.
+        assert_eq!(r.set_route(A, Route::All), changed(&[Pane::Right, Pane::Third, Pane::Fourth]));
+        assert_eq!(r.apply(InputEvent::Axis { pad: A, index: 1, value: -0.5 }), Changed::ALL);
         assert_eq!(r.snapshot(Pane::Left).pads[0].axes[1], -0.5);
         assert_eq!(r.snapshot(Pane::Right).pads[0].axes[1], -0.5);
     }
 
     #[test]
     fn off_hides_a_pad_everywhere() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
-        assert_eq!(r.set_route(A, Route::Off), Changed { left: true, right: false });
+        assert_eq!(r.set_route(A, Route::Off), Changed::only(Pane::Left));
         assert!(r.snapshot(Pane::Left).pads.is_empty());
         assert_eq!(r.apply(InputEvent::Button { pad: A, index: 0, value: 1.0 }), Changed::NONE);
     }
 
     #[test]
     fn moving_a_pad_takes_the_lowest_free_index_and_keeps_others() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A)); // left 0
         r.apply(connect(B)); // right 0
         r.apply(connect(C)); // left 1
@@ -507,7 +572,7 @@ mod tests {
     fn held_input_survives_a_route_change_in_pad_state() {
         // The pane it leaves sees the pad disconnect; the pane it joins sees
         // its current state, so a button still held is still pressed there.
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
         r.apply(InputEvent::Button { pad: A, index: 7, value: 0.8 });
         r.set_route(A, Route::Right);
@@ -519,19 +584,19 @@ mod tests {
 
     #[test]
     fn a_returning_pad_keeps_its_route() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
-        r.set_route(A, Route::Both);
-        assert_eq!(r.apply(InputEvent::Disconnected { pad: A }), Changed { left: true, right: true });
+        r.set_route(A, Route::All);
+        assert_eq!(r.apply(InputEvent::Disconnected { pad: A }), Changed::ALL);
         assert!(r.pads().is_empty());
         assert!(r.snapshot(Pane::Left).pads.is_empty());
         r.apply(connect(A));
-        assert_eq!(routes(&r), vec![(A, Route::Both)]);
+        assert_eq!(routes(&r), vec![(A, Route::All)]);
     }
 
     #[test]
     fn a_reconnected_pad_starts_released() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
         r.apply(InputEvent::Button { pad: A, index: 0, value: 1.0 });
         r.apply(InputEvent::Disconnected { pad: A });
@@ -541,7 +606,7 @@ mod tests {
 
     #[test]
     fn unknown_pads_indices_and_repeats_change_nothing() {
-        let mut r = Router::new();
+        let mut r = two();
         assert_eq!(r.apply(InputEvent::Button { pad: A, index: 0, value: 1.0 }), Changed::NONE);
         assert_eq!(r.apply(InputEvent::Disconnected { pad: A }), Changed::NONE);
         r.apply(connect(A));
@@ -556,7 +621,7 @@ mod tests {
 
     #[test]
     fn values_are_clamped_and_threshold_decides_pressed() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
         r.apply(InputEvent::Button { pad: A, index: 6, value: PRESSED_THRESHOLD });
         r.apply(InputEvent::Button { pad: A, index: 7, value: 2.0 });
@@ -573,11 +638,11 @@ mod tests {
 
     #[test]
     fn a_pad_being_a_mouse_points_in_its_pane_and_pages_do_not_see_it() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
         r.apply(connect(B));
         assert_eq!(r.pointer_input(Pane::Right), None);
-        assert_eq!(r.set_pointer(B, true), Changed { left: false, right: true });
+        assert_eq!(r.set_pointer(B, true), Changed::only(Pane::Right));
         assert!(r.snapshot(Pane::Right).pads.is_empty());
         assert_eq!(r.apply(InputEvent::Axis { pad: B, index: 0, value: 0.5 }), Changed::NONE);
         press(&mut r, B, 0, 1.0);
@@ -585,22 +650,22 @@ mod tests {
         assert_eq!(r.pointer_input(Pane::Left), None);
         // Its route is its own still: it moves the pointer to the other pane.
         assert!(r.snapshot(Pane::Right).pointing);
-        assert_eq!(r.set_route(B, Route::Left), Changed { left: true, right: true });
+        assert_eq!(r.set_route(B, Route::Left), changed(&[Pane::Left, Pane::Right]));
         assert!(r.snapshot(Pane::Left).pointing && !r.snapshot(Pane::Right).pointing);
         assert_eq!(r.pointer_input(Pane::Right), None);
         assert!(r.pointer_input(Pane::Left).is_some());
         assert_eq!(r.snapshot(Pane::Left).pads.len(), 1);
-        assert_eq!(r.set_pointer(B, false), Changed { left: true, right: false });
+        assert_eq!(r.set_pointer(B, false), Changed::only(Pane::Left));
         assert_eq!(r.snapshot(Pane::Left).pads[1].index, 1);
     }
 
     #[test]
     fn clicking_both_sticks_makes_a_pad_a_mouse_and_back() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
         press(&mut r, A, 10, 1.0);
         assert!(!r.pads()[0].pointer);
-        assert_eq!(press(&mut r, A, 11, 1.0), Changed { left: true, right: false });
+        assert_eq!(press(&mut r, A, 11, 1.0), Changed::only(Pane::Left));
         assert!(r.pads()[0].pointer);
         // Holding them does not turn it back; letting go and clicking again does.
         press(&mut r, A, 11, 0.9);
@@ -613,13 +678,13 @@ mod tests {
 
     #[test]
     fn holding_the_left_trigger_is_a_mouse_and_pages_see_the_pad_at_rest() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
         r.apply(InputEvent::Axis { pad: A, index: 0, value: 1.0 });
         // A light touch does nothing, and no page hears of it.
         assert_eq!(press(&mut r, A, 6, 0.25), Changed::NONE);
         assert_eq!(r.pointer_input(Pane::Left), None);
-        assert_eq!(press(&mut r, A, 6, 0.5), Changed { left: true, right: false });
+        assert_eq!(press(&mut r, A, 6, 0.5), Changed::only(Pane::Left));
         assert_eq!(press(&mut r, A, 6, 0.25), Changed::NONE);
         assert_eq!(press(&mut r, A, 0, 1.0), Changed::NONE);
         assert_eq!(r.pointer_input(Pane::Left), Some(PointerInput { stick: [1.0, 0.0], scroll: [0.0; 2], held: true }));
@@ -627,7 +692,7 @@ mod tests {
         let v = &r.snapshot(Pane::Left).pads[0];
         assert_eq!((v.pressed, v.axes), (0, [0.0; AXES]));
         // Let go with A down: the click ends there, and the game never sees it.
-        assert_eq!(press(&mut r, A, 6, 0.1), Changed { left: true, right: false });
+        assert_eq!(press(&mut r, A, 6, 0.1), Changed::only(Pane::Left));
         assert_eq!(r.pointer_input(Pane::Left), None);
         let v = &r.snapshot(Pane::Left).pads[0];
         assert_eq!((v.pressed, v.axes[0], v.buttons[6]), (0, 1.0, 0.0));
@@ -638,7 +703,7 @@ mod tests {
 
     #[test]
     fn a_mouse_still_counts_toward_its_pane_and_returns_as_a_mouse() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(connect(A));
         r.set_pointer(A, true);
         r.apply(connect(B));
@@ -650,9 +715,73 @@ mod tests {
         assert!(r.snapshot(Pane::Left).pads.is_empty());
     }
 
+    const D: PadId = PadId(4);
+
+    fn seen(r: &Router) -> [Vec<u32>; Pane::COUNT] {
+        Pane::ALL.map(|pane| r.snapshot(pane).pads.iter().map(|p| p.index).collect())
+    }
+
+    #[test]
+    fn four_pads_take_a_pane_each() {
+        let mut r = Router::new();
+        for pad in [A, B, C, D] {
+            r.apply(connect(pad));
+        }
+        assert_eq!(routes(&r), vec![(A, Route::Left), (B, Route::Right), (C, Route::Third), (D, Route::Fourth)]);
+        assert_eq!(press(&mut r, C, 0, 1.0), Changed::only(Pane::Third));
+        r.set_route(A, Route::Fourth);
+        r.apply(connect(PadId(5)));
+        assert_eq!(r.pads()[4].route, Route::Left);
+    }
+
+    #[test]
+    fn a_closed_panes_pads_go_round_the_open_ones_and_return() {
+        let mut r = Router::new();
+        for pad in [A, B, C, D] {
+            r.apply(connect(pad));
+        }
+        assert_eq!(r.set_open(2), Changed::ALL);
+        assert_eq!(routes(&r), vec![(A, Route::Left), (B, Route::Right), (C, Route::Left), (D, Route::Right)]);
+        assert_eq!(seen(&r), [vec![0, 1], vec![0, 1], vec![], vec![]]);
+        assert_eq!(r.set_open(3), changed(&[Pane::Left, Pane::Right, Pane::Third]));
+        assert_eq!(routes(&r)[2..], [(C, Route::Third), (D, Route::Left)]);
+        r.set_open(1);
+        assert_eq!(seen(&r)[0], vec![0, 1, 2, 3]);
+        // As a mouse it points there too, and off is still off.
+        r.set_pointer(B, true);
+        assert!(r.pointer_input(Pane::Left).is_some());
+        r.set_route(A, Route::Off);
+        r.set_open(4);
+        assert_eq!(routes(&r), vec![(A, Route::Off), (B, Route::Right), (C, Route::Third), (D, Route::Fourth)]);
+        assert!(r.pointer_input(Pane::Right).is_some());
+    }
+
+    #[test]
+    fn pads_connected_to_few_panes_spread_out_when_more_open() {
+        let mut r = Router::new();
+        r.set_open(1);
+        for pad in [A, B, C, D] {
+            r.apply(connect(pad));
+        }
+        assert!(routes(&r).iter().all(|(_, route)| *route == Route::Left));
+        r.set_open(4);
+        assert_eq!(seen(&r), [vec![0], vec![0], vec![0], vec![0]]);
+    }
+
+    #[test]
+    fn a_pad_routed_by_hand_stays_there_when_more_panes_open() {
+        let mut r = two();
+        for pad in [A, B, C] {
+            r.apply(connect(pad));
+        }
+        r.set_route(C, Route::Left);
+        r.set_open(4);
+        assert_eq!(routes(&r)[2], (C, Route::Left));
+    }
+
     #[test]
     fn snapshot_serializes_as_the_shim_reads_it() {
-        let mut r = Router::new();
+        let mut r = two();
         r.apply(InputEvent::Connected { pad: A, name: "X".into(), vendor: None, product: None });
         let json = serde_json_like(&r.snapshot(Pane::Left));
         assert!(json.starts_with("{\"pads\":[{\"index\":0,\"id\":\"X (STANDARD GAMEPAD)\",\"seq\":0,\"buttons\":["));

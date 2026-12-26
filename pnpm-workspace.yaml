@@ -13,3 +13,4 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - pgstencil
   - "@pgstencil/*"
+  - selfie.dev

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { displayAddress } from './address';
 import { chipTitle, nicknameEdit, paneProfile, panesOn, sharesProfile } from './profiles';
-import { ISSUES, TEMPORARY_TITLE, copyText, noticeTitle, padsHint } from './report';
+import { ISSUES, TEMPORARY_TITLE, copyText, noticeTitle, padsHint, problemTitle } from './report';
+import { barAtBottom, numbered, openPanes, paneLetter, paneText, paneTitle, splitOf, thePane } from './split';
+import { Titlebar, thisPlatform, type Platform } from './Titlebar';
 import {
   addApp,
   addProfile,
@@ -15,6 +17,7 @@ import {
   setDefaultCategory,
   setCategoryLimit,
   getState,
+  growBar,
   navigate,
   openIssueSearch,
   pageTitle,
@@ -34,24 +37,27 @@ import {
   type Problem,
   type ProfileSummary,
   type Route,
+  type SplitName,
   type ToolbarState,
 } from './api';
 
-const ROUTES: { route: Route; label: string; title: string }[] = [
-  { route: 'left', label: 'L', title: 'Left pane' },
-  { route: 'both', label: 'Both', title: 'Both panes' },
-  { route: 'right', label: 'R', title: 'Right pane' },
-  { route: 'off', label: 'Off', title: 'No pane' },
-];
+/** The routes a pad may be given, and which of them its own shows as. With one pane, any but off reaches it. */
+function routes(split: SplitName): { route: Route; label: string; title: string; is: Route[] }[] {
+  const off = { route: 'off' as const, label: 'Off', title: 'No pane', is: ['off' as const] };
+  if (split === 'one') return [{ route: 'left', label: 'On', title: 'Plays here', is: ['left', 'all'] }, off];
+  const to = openPanes(split).map((pane) => ({ route: pane, label: paneLetter(split, pane), title: paneTitle(split, pane), is: [pane] as Route[] }));
+  if (numbered(split)) return [...to, { route: 'all', label: 'All', title: 'Every screen', is: ['all'] }, off];
+  return [to[0], { route: 'all', label: 'Both', title: 'Both panes', is: ['all'] }, to[1], off];
+}
 
-/** Whose pane this is: the profile's avatar ringed in its color, with its nickname. It opens the profile bar. */
-function ProfileChip({ pane, profile, shared, temporary, onOpen }: { pane: PaneName; profile: ProfileSummary; shared: boolean; temporary: boolean; onOpen: () => void }) {
+/** Whose pane this is: the profile's avatar ringed in its color, with its nickname. It opens the player list. */
+function ProfileChip({ where, profile, shared, temporary, onOpen }: { where: string; profile: ProfileSummary; shared: boolean; temporary: boolean; onOpen: () => void }) {
   return (
     <button
       type="button"
       className={`profile${shared ? ' shared' : ''}${temporary ? ' temporary' : ''}`}
       style={{ color: profile.color }}
-      aria-label={`${pane} pane player: ${profile.nickname}${temporary ? ', temporary' : ''}`}
+      aria-label={`${where} player: ${profile.nickname}${temporary ? ', temporary' : ''}`}
       title={temporary ? `${TEMPORARY_TITLE} ${chipTitle(profile, shared)}` : chipTitle(profile, shared)}
       onClick={onOpen}
     >
@@ -89,10 +95,9 @@ function EditField({ label, title, className, value, onSave }: { label: string; 
 
 /**
  * Who a pane is: every profile to switch to, a new one to add, and the
- * current one's nickname, avatar and color to change. In place of the toolbar,
- * which cannot draw over the panes.
+ * current one's nickname, avatar and color to change.
  */
-function ProfileBar({ pane, state, onClose }: { pane: PaneName; state: ToolbarState; onClose: () => void }) {
+function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarState; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -116,8 +121,7 @@ function ProfileBar({ pane, state, onClose }: { pane: PaneName; state: ToolbarSt
     return () => input.removeEventListener('change', commit);
   }, [pane, current?.id]);
   return (
-    <header className="toolbar profiles" role="dialog" aria-label={`${pane} pane player`}>
-      <strong className="profiles-pane">{pane === 'left' ? '◧ Left pane' : '◨ Right pane'}</strong>
+    <section className="panel profiles" role="dialog" aria-label={`${paneText(state.split, pane)} player`}>
       <div className="profile-list" role="group" aria-label="Players">
         {state.profiles.map((profile) => (
           <button
@@ -133,8 +137,8 @@ function ProfileBar({ pane, state, onClose }: { pane: PaneName; state: ToolbarSt
             <span>{profile.avatar}</span>
             <span className="nickname">{profile.nickname}</span>
             {panesOn(state, profile.id).map((on) => (
-              <span key={on} className="on-pane" title={`In the ${on} pane`}>
-                {on === 'left' ? 'L' : 'R'}
+              <span key={on} className="on-pane" title={`In ${thePane(state.split, on)}`}>
+                {state.split === 'one' ? 'Here' : paneLetter(state.split, on)}
               </span>
             ))}
           </button>
@@ -174,11 +178,11 @@ function ProfileBar({ pane, state, onClose }: { pane: PaneName; state: ToolbarSt
       <button type="button" autoFocus onClick={onClose}>
         Done
       </button>
-    </header>
+    </section>
   );
 }
 
-/** Which question the toolbar is asking, about which pane's page. */
+/** Which question a pane's bar is asking, about that pane's page. */
 interface Prompt {
   pane: PaneName;
   /** allow, stop: saving. title-allow, title-limit: a title the page asked for, or is playing. */
@@ -242,8 +246,8 @@ function LimitSelect({ label, prefix, none, ms, onPick }: { label: string; prefi
 function TitleChip({ pane, state, onPrompt }: { pane: PaneName; state: PaneState; onPrompt: (prompt: Prompt) => void }) {
   if (state.request !== null) {
     return (
-      <button type="button" className="save warn" title={`This page asks to play “${state.request}”`} onClick={() => onPrompt({ pane, kind: 'title-allow', title: state.request! })}>
-        ⚠ Wants “{state.request}”
+      <button type="button" className="save warn" aria-label={`Wants “${state.request}”`} title={`This page asks to play “${state.request}”`} onClick={() => onPrompt({ pane, kind: 'title-allow', title: state.request! })}>
+        ⚠<span className="wide"> Wants “{state.request}”</span>
       </button>
     );
   }
@@ -251,8 +255,9 @@ function TitleChip({ pane, state, onPrompt }: { pane: PaneName; state: PaneState
   if (playing === null) return null;
   const left = playing.remainingMs === null ? 'no limit' : `${Math.ceil(playing.remainingMs / 60_000)} min left`;
   return (
-    <button type="button" className="save" title={`“${playing.name}”, ${choiceText(playing.category)}: ${left} today`} onClick={() => onPrompt({ pane, kind: 'title-limit', title: playing.name })}>
-      <CategoryMark choice={playing.category} /> ⏱ {left}
+    <button type="button" className="save" aria-label={`${playing.name}: ${left}`} title={`“${playing.name}”, ${choiceText(playing.category)}: ${left} today`} onClick={() => onPrompt({ pane, kind: 'title-limit', title: playing.name })}>
+      <CategoryMark choice={playing.category} /> ⏱{playing.remainingMs !== null && ` ${Math.ceil(playing.remainingMs / 60_000)} min`}
+      <span className="wide">{playing.remainingMs === null ? ' no limit' : ' left'}</span>
     </button>
   );
 }
@@ -278,7 +283,7 @@ function TitlePromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; s
     const detail =
       error ?? `${state.app ?? 'This page'} asks to play it. “Default” follows ${state.app ?? 'the site'}. Its own limit is on top of its category’s. It’s for a parent to answer.`;
     return (
-      <header className="toolbar prompt" role="alertdialog" aria-label={headline}>
+      <section className="panel prompt" role="alertdialog" aria-label={headline}>
         <div className="prompt-text">
           <strong>{headline}</strong>
           <span className={error ? 'prompt-error' : undefined} title={detail}>
@@ -295,7 +300,7 @@ function TitlePromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; s
         <button type="button" autoFocus onClick={() => run(dismissTitle(prompt.pane))}>
           Not now
         </button>
-      </header>
+      </section>
     );
   }
   const current = playing.category.own ?? playing.category.inherited;
@@ -303,7 +308,7 @@ function TitlePromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; s
   const detail =
     error ?? 'Limits are for each player, each day; the lesser one counts. Changes are for a parent. Stopping asks the player to stop and forgets today’s time.';
   return (
-    <header className="toolbar prompt" role="alertdialog" aria-label={headline}>
+    <section className="panel prompt" role="alertdialog" aria-label={headline}>
       <div className="prompt-text">
         <strong>{headline}</strong>
         <span className={error ? 'prompt-error' : undefined} title={detail}>
@@ -327,7 +332,7 @@ function TitlePromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; s
       <button type="button" autoFocus onClick={onClose}>
         Close
       </button>
-    </header>
+    </section>
   );
 }
 
@@ -336,8 +341,8 @@ function SaveChip({ pane, state, onPrompt }: { pane: PaneName; state: PaneState;
   const { app } = state;
   if (app !== null) {
     return (
-      <button type="button" className="save" title={`“${app}” saves progress in Bounce House`} onClick={() => onPrompt({ pane, kind: 'stop', title: app })}>
-        {state.category && <CategoryMark choice={state.category} />} 💾 Saving
+      <button type="button" className="save" aria-label="Saving" title={`“${app}” saves progress in Bounce House`} onClick={() => onPrompt({ pane, kind: 'stop', title: app })}>
+        {state.category && <CategoryMark choice={state.category} />} 💾<span className="wide"> Saving</span>
       </button>
     );
   }
@@ -348,13 +353,13 @@ function SaveChip({ pane, state, onPrompt }: { pane: PaneName; state: PaneState;
       () => {},
     );
   return (
-    <button type="button" className="save warn" title="This page has asked to save progress in Bounce House" onClick={ask}>
-      ⚠ Not saving
+    <button type="button" className="save warn" aria-label="Not saving" title="This page has asked to save progress in Bounce House" onClick={ask}>
+      ⚠<span className="wide"> Not saving</span>
     </button>
   );
 }
 
-/** The question, in place of the toolbar: it cannot draw over the panes. */
+/** The question about saving. */
 function PromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; state: PaneState; toolbar: ToolbarState; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [category, setCategory] = useState<Category | null>(null);
@@ -377,7 +382,7 @@ function PromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; state:
   const choice: CategoryChoice = allow ? { own: category, inherited: categories.default } : (state.category ?? { own: null, inherited: categories.default });
   const shown = choice.own ?? choice.inherited;
   return (
-    <header className="toolbar prompt" role="alertdialog" aria-label={headline}>
+    <section className="panel prompt" role="alertdialog" aria-label={headline}>
       <div className="prompt-text">
         <strong>{headline}</strong>
         <span className={error ? 'prompt-error' : undefined} title={error ?? detail}>
@@ -413,12 +418,12 @@ function PromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; state:
       <button type="button" autoFocus onClick={onClose}>
         {allow ? 'Not now' : 'Close'}
       </button>
-    </header>
+    </section>
   );
 }
 
 /** One problem, for a parent: what isn't working, what still does, and what to do. */
-function ProblemReport({ problem }: { problem: Problem }) {
+function ProblemReport({ problem, split }: { problem: Problem; split: SplitName }) {
   const details = useRef<HTMLTextAreaElement>(null);
   const [copied, setCopied] = useState<boolean | null>(null);
   const search = (event: MouseEvent) => {
@@ -428,7 +433,7 @@ function ProblemReport({ problem }: { problem: Problem }) {
   return (
     <article className="problem">
       <p>
-        <strong>{problem.title}</strong> {problem.body}
+        <strong>{problemTitle(problem, split)}</strong> {problem.body}
       </p>
       <p>
         Go to{' '}
@@ -451,8 +456,8 @@ function ProblemReport({ problem }: { problem: Problem }) {
   );
 }
 
-/** What isn't working, in place of the toolbar, which grows taller to fit it while it shows. */
-function ReportBar({ problems, onClose }: { problems: Problem[]; onClose: () => void }) {
+/** What isn't working, under the title bar: the panes move down for it while it shows. */
+function ReportBar({ problems, split, onClose }: { problems: Problem[]; split: SplitName; onClose: () => void }) {
   useEffect(() => {
     void showReport(true);
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
@@ -463,30 +468,31 @@ function ReportBar({ problems, onClose }: { problems: Problem[]; onClose: () => 
     };
   }, [onClose]);
   return (
-    <header className="toolbar report" role="dialog" aria-label="What isn’t working">
+    <section className="report" role="dialog" aria-label="What isn’t working">
       <div className="problems">
         {problems.map((problem) => (
-          <ProblemReport key={`${problem.code} ${problem.pane ?? ''}`} problem={problem} />
+          <ProblemReport key={`${problem.code} ${problem.pane ?? ''}`} problem={problem} split={split} />
         ))}
       </div>
       <button type="button" autoFocus onClick={onClose}>
         Done
       </button>
-    </header>
+    </section>
   );
 }
 
 interface AddressBarProps {
   pane: PaneName;
+  split: SplitName;
   state: PaneState | null;
   profile: ProfileSummary | null;
-  /** Whether the other pane is on this profile too. */
+  /** Whether another pane is on this profile too. */
   shared: boolean;
   onPrompt: (prompt: Prompt) => void;
-  onProfiles: (pane: PaneName) => void;
+  onProfiles: () => void;
 }
 
-function AddressBar({ pane, state, profile, shared, onPrompt, onProfiles }: AddressBarProps) {
+function AddressBar({ pane, split, state, profile, shared, onPrompt, onProfiles }: AddressBarProps) {
   const url = state?.url ?? '';
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -494,7 +500,6 @@ function AddressBar({ pane, state, profile, shared, onPrompt, onProfiles }: Addr
   return (
     <form
       className={`address${error ? ' address-error' : ''}`}
-      style={{ borderBottomColor: profile?.color }}
       onSubmit={(event) => {
         event.preventDefault();
         navigate(pane, shown).then(
@@ -507,7 +512,8 @@ function AddressBar({ pane, state, profile, shared, onPrompt, onProfiles }: Addr
         );
       }}
     >
-      {profile && <ProfileChip pane={pane} profile={profile} shared={shared} temporary={state?.temporary ?? false} onOpen={() => onProfiles(pane)} />}
+      {numbered(split) && <strong className="number">{paneLetter(split, pane)}</strong>}
+      {profile && <ProfileChip where={paneText(split, pane)} profile={profile} shared={shared} temporary={state?.temporary ?? false} onOpen={onProfiles} />}
       <button type="button" className="icon" title="Back" onClick={() => paneHistory(pane, 'back')}>
         ‹
       </button>
@@ -515,8 +521,8 @@ function AddressBar({ pane, state, profile, shared, onPrompt, onProfiles }: Addr
         ↻
       </button>
       <input
-        aria-label={`${pane} pane address`}
-        placeholder={pane === 'left' ? 'Left pane: type an address' : 'Right pane: type an address'}
+        aria-label={`${paneText(split, pane)} address`}
+        placeholder="Type an address"
         spellCheck={false}
         value={shown}
         title={error ?? undefined}
@@ -542,21 +548,84 @@ function AddressBar({ pane, state, profile, shared, onPrompt, onProfiles }: Addr
   );
 }
 
-function PadChip({ pad }: { pad: PadSummary }) {
+const PointerIcon = () => (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+    <path d="M3 1v12l3.2-2.9 2 4.6 2-.9-2-4.5H12.5z" fill="currentColor" />
+  </svg>
+);
+
+const PadIcon = () => (
+  <svg viewBox="0 0 20 14" width="20" height="14" aria-hidden="true">
+    <path
+      fillRule="evenodd"
+      fill="currentColor"
+      d="M5.5 1h9C18 1 20 7.5 20 10.5c0 3-3 3.5-4.5 1L14 9.5H6l-1.5 2C3 14 0 13.5 0 10.5 0 7.5 2 1 5.5 1zM5 3.5v1.25H3.75v1.5H5V7.5h1.5V6.25h1.25v-1.5H6.5V3.5zM14 3.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM12.5 5.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"
+    />
+  </svg>
+);
+
+/** Every controller and the pane it plays in. */
+function ControllersPanel({ state, onClose }: { state: ToolbarState; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <section className="panel" role="dialog" aria-label="Controllers">
+      {state.pads.length === 0 && <span className="hint">{padsHint(state)}</span>}
+      {state.pads.map((pad) => (
+        <PadChip key={pad.id} pad={pad} split={state.split} />
+      ))}
+      <button type="button" autoFocus onClick={onClose}>
+        Done
+      </button>
+    </section>
+  );
+}
+
+/** The controllers that play in a pane, one mark each. It opens the list of them all. */
+function PadsButton({ pane, state, open, onOpen }: { pane: PaneName; state: ToolbarState; open: boolean; onOpen: () => void }) {
+  const pads = state.pads.filter((pad) => pad.route === pane || pad.route === 'all');
+  const names = pads.map((pad) => pad.name).join(', ') || 'none';
+  return (
+    <button
+      type="button"
+      className={`pads${pads.length === 0 ? ' none' : ''}`}
+      aria-label={`${paneText(state.split, pane)} controllers: ${names}`}
+      title={`Controllers here: ${names}. Choose where each one plays`}
+      aria-expanded={open}
+      onClick={onOpen}
+    >
+      {pads.length > 3 ? (
+        <>
+          <PadIcon /> {pads.length}
+        </>
+      ) : (
+        pads.map((pad) => <span key={pad.id}>{pad.pointer ? <PointerIcon /> : <PadIcon />}</span>)
+      )}
+      {pads.length === 0 && <PadIcon />}
+      {state.pads.length === 0 && <span className="wide">{padsHint(state)}</span>}
+    </button>
+  );
+}
+
+function PadChip({ pad, split }: { pad: PadSummary; split: SplitName }) {
   return (
     <div className="pad" role="group" aria-label={pad.name}>
       <span className="pad-name" title={pad.name}>
         {pad.name}
       </span>
       <span className="segments">
-        {ROUTES.map(({ route, label, title }) => (
+        {routes(split).map(({ route, label, title, is }) => (
           <button
             key={route}
             type="button"
             title={title}
-            aria-pressed={pad.route === route}
-            className={pad.route === route ? 'on' : undefined}
-            onClick={() => setRoute(pad.id, route)}
+            aria-pressed={is.includes(pad.route)}
+            className={is.includes(pad.route) ? 'on' : undefined}
+            // Pressing the one it shows as keeps the route it has.
+            onClick={() => is.includes(pad.route) || setRoute(pad.id, route)}
           >
             {label}
           </button>
@@ -574,15 +643,75 @@ function PadChip({ pad }: { pad: PadSummary }) {
         }
         onClick={() => setPointer(pad.id, !pad.pointer)}
       >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <path d="M3 1v12l3.2-2.9 2 4.6 2-.9-2-4.5H12.5z" fill="currentColor" />
-        </svg>
+        <PointerIcon />
       </button>
     </div>
   );
 }
 
-export function Toolbar() {
+/** What a pane's bar has open. */
+type Opened = 'player' | 'pads' | Prompt;
+
+/** The question a prompt asks, unless the pane has left the page it is about. */
+function Question({ prompt, state, onClose }: { prompt: Prompt; state: ToolbarState; onClose: () => void }) {
+  const asked = state[prompt.pane];
+  const stands = {
+    allow: asked.offered,
+    stop: asked.app !== null,
+    'title-allow': asked.request === prompt.title,
+    'title-limit': asked.playing?.name === prompt.title,
+  }[prompt.kind];
+  useEffect(() => {
+    if (!stands) onClose();
+  }, [stands, onClose]);
+  if (!stands) return null;
+  const Bar = prompt.kind === 'allow' || prompt.kind === 'stop' ? PromptBar : TitlePromptBar;
+  return <Bar prompt={prompt} state={asked} toolbar={state} onClose={onClose} />;
+}
+
+/**
+ * A pane's own bar: whose it is, its address and its controllers. What it
+ * opens goes between it and the page, and the page gets shorter for it.
+ */
+function PaneBar({ pane, state, opened, onOpen }: { pane: PaneName; state: ToolbarState; opened: Opened | null; onOpen: (opened: Opened | null) => void }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const isOpen = opened !== null;
+  // The app lays the page out beside the bar, so it is told how tall the bar is.
+  useLayoutEffect(() => {
+    if (!isOpen || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => bar.current && void growBar(pane, bar.current.offsetHeight));
+    observer.observe(bar.current!);
+    return () => {
+      observer.disconnect();
+      void growBar(null, 0);
+    };
+  }, [pane, isOpen]);
+  const close = useCallback(() => onOpen(null), [onOpen]);
+  const toggle = (what: 'player' | 'pads') => onOpen(opened === what ? null : what);
+  const profile = paneProfile(state, pane);
+  return (
+    <div ref={bar} className={`bar${isOpen ? ' open' : ''}`} style={{ borderColor: profile?.color }}>
+      <div className="bar-row">
+        <AddressBar
+          pane={pane}
+          split={state.split}
+          state={state[pane]}
+          profile={profile}
+          shared={sharesProfile(state, pane)}
+          onPrompt={onOpen}
+          onProfiles={() => toggle('player')}
+        />
+        <PadsButton pane={pane} state={state} open={opened === 'pads'} onOpen={() => toggle('pads')} />
+      </div>
+      {opened === 'player' && <PlayerPanel pane={pane} state={state} onClose={close} />}
+      {opened === 'pads' && <ControllersPanel state={state} onClose={close} />}
+      {opened !== null && typeof opened === 'object' && <Question prompt={opened} state={state} onClose={close} />}
+    </div>
+  );
+}
+
+/** Fills the window: the title bar, and each pane's bar on the pane's own edge. The panes' webviews lie over the rest. */
+export function Toolbar({ platform = thisPlatform() }: { platform?: Platform }) {
   const [state, setState] = useState<ToolbarState | null>(null);
   useEffect(() => {
     let live = true;
@@ -593,47 +722,51 @@ export function Toolbar() {
       unlisten.then((f) => f());
     };
   }, []);
-  const [prompt, setPrompt] = useState<Prompt | null>(null);
-  const close = useCallback(() => setPrompt(null), []);
-  const [picking, setPicking] = useState<PaneName | null>(null);
-  const donePicking = useCallback(() => setPicking(null), []);
+  /** One bar at a time has something open. */
+  const [open, setOpen] = useState<{ pane: PaneName; what: Opened } | null>(null);
   const [reporting, setReporting] = useState(false);
   const doneReporting = useCallback(() => setReporting(false), []);
-  // A question about a page the pane has since left is no longer a question.
-  const asked = prompt && state ? state[prompt.pane] : null;
-  if (prompt && asked) {
-    if (prompt.kind === 'title-allow' ? asked.request === prompt.title : prompt.kind === 'title-limit' ? asked.playing?.name === prompt.title : false) {
-      return <TitlePromptBar prompt={prompt} state={asked} toolbar={state!} onClose={close} />;
-    }
-    if (prompt.kind === 'allow' ? asked.offered : prompt.kind === 'stop' && asked.app !== null) {
-      return <PromptBar prompt={prompt} state={asked} toolbar={state!} onClose={close} />;
-    }
-  }
-  if (reporting && state && state.problems.length > 0) return <ReportBar problems={state.problems} onClose={doneReporting} />;
-  if (picking && state) return <ProfileBar pane={picking} state={state} onClose={donePicking} />;
-  const bar = (pane: PaneName) => (
-    <AddressBar
-      pane={pane}
-      state={state?.[pane] ?? null}
-      profile={state && paneProfile(state, pane)}
-      shared={state !== null && sharesProfile(state)}
-      onPrompt={setPrompt}
-      onProfiles={setPicking}
-    />
-  );
+  const problems = state?.problems ?? [];
   return (
-    <header className="toolbar">
-      {bar('left')}
-      <div className="pads" aria-label="Controllers">
-        {state && state.problems.length > 0 && (
-          <button type="button" className="notice" title={noticeTitle(state.problems)} onClick={() => setReporting(true)}>
+    <div className="app">
+      <Titlebar state={state} platform={platform}>
+        {state && problems.length > 0 && (
+          <button type="button" className="notice" title={noticeTitle(problems, state.split)} onClick={() => setReporting(true)}>
             ⚠ Show a grown-up
           </button>
         )}
-        {state && state.pads.length === 0 && <span className="hint">{padsHint(state)}</span>}
-        {state?.pads.map((pad) => <PadChip key={pad.id} pad={pad} />)}
+      </Titlebar>
+      {state && reporting && problems.length > 0 && <ReportBar problems={problems} split={state.split} onClose={doneReporting} />}
+      <div className="parts">
+        {state &&
+          splitOf(state.split).panes.map((box, i) => {
+            const pane = openPanes(state.split)[i];
+            const [x, y, w, h] = box.map((fraction) => `${fraction * 100}%`);
+            return (
+              <Part key={pane} pane={pane} state={state} opened={open?.pane === pane ? open.what : null} setOpen={setOpen} atBottom={barAtBottom(box)} style={{ left: x, top: y, width: w, height: h }} />
+            );
+          })}
       </div>
-      {bar('right')}
-    </header>
+    </div>
+  );
+}
+
+interface PartProps {
+  pane: PaneName;
+  state: ToolbarState;
+  opened: Opened | null;
+  setOpen: (open: { pane: PaneName; what: Opened } | null) => void;
+  atBottom: boolean;
+  style: CSSProperties;
+}
+
+/** A pane's part of the window: its bar, and the room its webview covers. */
+function Part({ pane, state, opened, setOpen, atBottom, style }: PartProps) {
+  const onOpen = useCallback((what: Opened | null) => setOpen(what && { pane, what }), [pane, setOpen]);
+  return (
+    <section className={`part${atBottom ? ' at-bottom' : ''}`} aria-label={paneTitle(state.split, pane)} style={style}>
+      <PaneBar pane={pane} state={state} opened={opened} onOpen={onOpen} />
+      <div className="page" />
+    </section>
   );
 }

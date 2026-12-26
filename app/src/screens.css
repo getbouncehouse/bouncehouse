@@ -1,0 +1,8 @@
+/* The panel fills its webview: SCREENS_SIZE in crates/bounce-core/src/lib.rs is this size. */
+.screens-panel { height: 100%; display: grid; align-content: center; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); overflow: auto; user-select: none; }
+.screens-row { display: flex; align-items: center; gap: 4px; }
+.screens-row strong { width: 78px; font-size: 14px; white-space: nowrap; }
+.screens-row button { display: grid; padding: 9px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); }
+.screens-row button:hover { background: var(--line); }
+.screens-row button[aria-pressed='true'] { background: var(--accent); color: var(--accent-fg); }
+.screens-row button:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }

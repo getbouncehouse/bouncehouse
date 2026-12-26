@@ -4,7 +4,8 @@
 // docs/specs/titles.md says; nothing is counted down.
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { Category, CategoryChoice, PaneName, PaneState, ProfileSummary, Route, ToolbarState } from '../src/api';
+import type { Category, CategoryChoice, PaneName, PaneState, ProfileSummary, Route, SplitName, ToolbarState } from '../src/api';
+import { PANES, openPanes } from '../src/split';
 
 /** What a story's backend starts from, and how it answers what the fixture alone cannot. */
 export interface Backend {
@@ -21,7 +22,7 @@ const effective = (choice: CategoryChoice): Category => choice.own ?? choice.inh
 
 /** Fills in what follows from the rest: inherited categories, limits and time left. */
 function settle(state: ToolbarState, played: Backend['played']) {
-  for (const pane of ['left', 'right'] as const) {
+  for (const pane of PANES) {
     const p = state[pane];
     if (p.category) p.category.inherited = state.categories.default;
     if (p.playing) {
@@ -43,10 +44,20 @@ const minutes = (m: unknown) => (m === null || m === undefined ? null : Number(m
 /** Answers the toolbar's commands for one story. Call again for the next. */
 export function mockBackend(backend: Backend) {
   clearMocks();
-  document.documentElement.style.removeProperty('--toolbar-height');
   const state: ToolbarState = structuredClone(backend.state);
+  // The route each pad was given: while its pane is closed it reaches an open one.
+  const given = new Map(state.pads.map((pad) => [pad.id, pad.route]));
+  const reach = () => {
+    const open = openPanes(state.split);
+    for (const pad of state.pads) {
+      const route = given.get(pad.id)!;
+      pad.route = route === 'off' || route === 'all' ? route : open[PANES.indexOf(route) % open.length];
+    }
+  };
+  reach();
   settle(state, backend.played);
   const push = () => {
+    reach();
     settle(state, backend.played);
     void emit('state', structuredClone(state));
   };
@@ -69,11 +80,9 @@ export function mockBackend(backend: Backend) {
           break;
         case 'pane_history':
           return;
-        case 'set_route': {
-          const pad = state.pads.find((x) => x.id === args.pad);
-          if (pad) pad.route = args.route as Route;
+        case 'set_route':
+          given.set(Number(args.pad), args.route as Route);
           break;
-        }
         case 'set_pointer': {
           const pad = state.pads.find((x) => x.id === args.pad);
           if (pad) pad.pointer = Boolean(args.pointer);
@@ -126,10 +135,16 @@ export function mockBackend(backend: Backend) {
         case 'disallow_title':
           p!.playing = null;
           break;
-        case 'show_report':
-          // The app makes the toolbar taller while it shows the report; the stories' window follows this.
-          document.documentElement.style.setProperty('--toolbar-height', args.open ? '300px' : '56px');
-          return;
+        case 'toggle_screens':
+          state.screens = !state.screens;
+          break;
+        case 'close_screens':
+          state.screens = false;
+          break;
+        case 'set_split':
+          state.split = args.split as SplitName;
+          state.screens = false;
+          break;
         default:
           // Event plumbing is answered by the mocks themselves.
           return;

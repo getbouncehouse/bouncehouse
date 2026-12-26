@@ -8,6 +8,7 @@ const repo = fileURLToPath(new URL('../..', import.meta.url));
 
 const config: StorybookConfig = {
   stories: ['../stories/**/*.stories.tsx'],
+  addons: ['selfie.dev'],
   // The pictures the emails load from bouncehou.se.
   staticDirs: [{ from: '../../server/public/email', to: '/email' }],
   framework: '@storybook/react-vite',

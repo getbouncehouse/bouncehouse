@@ -1,12 +1,16 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
-export type Route = 'off' | 'left' | 'right' | 'both';
-export type PaneName = 'left' | 'right';
+/** The panes, in the order a split opens them. The first two keep the names they had when there were only two. */
+export type PaneName = 'left' | 'right' | 'third' | 'fourth';
+export type Route = 'off' | PaneName | 'all';
+/** How the window is split: `SPLITS` in split.ts says what each looks like. */
+export type SplitName = 'one' | 'cols2' | 'rows2' | 'cols3' | 'big-left' | 'big-right' | 'big-top' | 'big-bottom' | 'cols4' | 'grid';
 
 export interface PadSummary {
   id: number;
   name: string;
+  /** Where it reaches now: an open pane, all of them, or none. */
   route: Route;
   /** Whether it is being a mouse in the panes it is routed to. */
   pointer: boolean;
@@ -64,12 +68,14 @@ export interface Problem {
   search: string;
 }
 
-export interface ToolbarState {
+/** Each pane by its name: while it is closed, its profile and nothing of a page. */
+export interface ToolbarState extends Record<PaneName, PaneState> {
   pads: PadSummary[];
   /** Every profile, oldest first. */
   profiles: ProfileSummary[];
-  left: PaneState;
-  right: PaneState;
+  split: SplitName;
+  /** Whether the panel that picks a split is open. */
+  screens: boolean;
   /** The category of an app without its own, and each category's daily limit. */
   categories: { default: Category; limits: Record<Category, number | null> };
   /** False while the household store could not be opened: nothing is kept. */
@@ -106,7 +112,15 @@ export const setCategoryLimit = (category: Category, limitMinutes: number | null
 export const dismissTitle = (pane: PaneName) => invoke<void>('dismiss_title', { pane });
 export const setTitleLimit = (pane: PaneName, limitMinutes: number | null) => invoke<void>('set_title_limit', { pane, limitMinutes });
 export const disallowTitle = (pane: PaneName) => invoke<void>('disallow_title', { pane });
-/** Makes the toolbar taller while it shows what isn't working. */
+/** Opens the panel that picks how the window is split, or closes it. */
+export const toggleScreens = () => invoke<void>('toggle_screens');
+/** Closes that panel. `refocus` gives the keyboard back to the toolbar. */
+export const closeScreens = (refocus: boolean) => invoke<void>('close_screens', { refocus });
+/** Splits the window another way, which closes the panel. */
+export const setSplit = (split: SplitName) => invoke<void>('set_split', { split });
+/** Gives a pane's bar this height, out of the pane's own room; with no pane, every bar its usual height. */
+export const growBar = (pane: PaneName | null, height: number) => invoke<void>('grow_bar', { pane, height });
+/** Moves the panes down while the toolbar shows what isn't working. */
 export const showReport = (open: boolean) => invoke<void>('show_report', { open });
 /** Opens the issue search for a problem's code in the system browser. */
 export const openIssueSearch = (code: string) => invoke<void>('open_issue_search', { code });

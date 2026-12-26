@@ -1,6 +1,6 @@
 # Bounce House
 
-A split-screen browser for playing together on one computer: two panes, each on a browsing profile chosen for it, and gamepads routed to one pane or both. Built with Tauri 2 (Rust) on the system webview, with a React and TypeScript toolbar built by Vite.
+A split-screen browser for playing together on one computer: one to four panes, each on a browsing profile chosen for it, and gamepads routed to one pane or all. Built with Tauri 2 (Rust) on the system webview, with a React and TypeScript toolbar built by Vite.
 
 ## Setup
 
@@ -27,7 +27,7 @@ pnpm build       # build an installer for this machine
 - **`crates/bounce-core/`** — Panes, their layout, and what the address bar accepts. No platform code.
 - **`crates/bounce-input/`** — The gamepad router: pad state, routes, per-pane indices and snapshots. Independent of Tauri and of the device reader.
 - **`crates/bounce-store/`** — The local store behind `window.bounce`: household, profiles, each pane's profile, apps and their entries in SQLite, with the limits and URL scopes. No Tauri.
-- **`app/`** — The trusted toolbar (`app/src/`), the controller-check page panes open on (`app/padtest.html`) and the storage check (`app/storagetest.html`).
+- **`app/`** — The trusted toolbar and screens panel (`app/src/`), the controller-check page panes open on (`app/padtest.html`) and the storage check (`app/storagetest.html`).
   - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, the problem report and its native message box, and the scripts panes run: `shim/gamepad.js`, `shim/pointer.js` and `shim/bounce.js`.
 - **`retro/`** — The retro player: a static site that plays a player's own game files on emulator cores, which `pnpm -C retro cores` fetches.
 - **`server/`** — Parent accounts: the sign-in page (`server/src/`) and the Cloudflare Worker behind it (`server/worker/`).
@@ -40,7 +40,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 
 **Must choose a `Files` / `Code Map` section or section-local `Source of truth:` pointers, never both.** Either way, name the entrypoint a reader starts from and follows through imports, not every file or symbol a rule touches.
 
-- **`docs/specs/panes.md`** — The window, the toolbar and two panes, the profile each pane is on, the address bar, and the trust boundary between the toolbar and the panes.
+- **`docs/specs/panes.md`** — The window, the toolbar and the panes, the profile each pane is on, the address bar, and the trust boundary between the toolbar and the panes.
 - **`docs/specs/gamepad-routing.md`** — Routes, per-pane indices, the device reader, a pad as a pane's mouse, and the Gamepad API a page in a pane sees. Read before touching the shim.
 - **`docs/specs/app-storage.md`** — `window.bounce`: which pages are apps, entries and their limits, the local store, and the bridge from a page to the app. Read before touching `shim/bounce.js` or a capability.
 - **`docs/specs/startup.md`** — What runs when a part fails to start or stops, what a parent sees, the log, and forcing a failure.

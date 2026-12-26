@@ -7,6 +7,7 @@ import preview from '../.storybook/preview';
 import * as controllerCheck from '../stories/ControllerCheck.stories';
 import * as emails from '../stories/Emails.stories';
 import * as retro from '../stories/Retro.stories';
+import * as screens from '../stories/Screens.stories';
 import * as toolbar from '../stories/Toolbar.stories';
 
 setProjectAnnotations(preview);
@@ -28,6 +29,7 @@ function runAll(file: string, stories: Parameters<typeof composeStories>[0]) {
 }
 
 runAll('Toolbar', toolbar);
+runAll('Screens', screens);
 runAll('Retro player', retro);
 runAll('Controller check', controllerCheck);
 runAll('Emails', emails);

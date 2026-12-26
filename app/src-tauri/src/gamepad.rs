@@ -105,7 +105,7 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
 }
 
 /// Whether each pane has a pointer, and whether it is pressed.
-fn pressing(router: &Router) -> [Option<bool>; 2] {
+fn pressing(router: &Router) -> [Option<bool>; Pane::COUNT] {
     Pane::ALL.map(|pane| router.pointer_input(pane).map(|input| input.held))
 }
 
@@ -116,7 +116,7 @@ fn release_all<R: Runtime>(app: &AppHandle<R>, shared: &Shared) {
         let pads: Vec<PadId> = router.pads().iter().map(|pad| pad.id).collect();
         pads.into_iter().fold(Changed::NONE, |all, pad| {
             let c = router.apply(InputEvent::Disconnected { pad });
-            Changed { left: all.left || c.left, right: all.right || c.right }
+            all.and(c)
         })
     };
     crate::push_snapshots(app, shared, changed);
@@ -170,8 +170,7 @@ fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert:
             let was = pressing(&router);
             for e in events {
                 let c = router.apply(e);
-                changed.left |= c.left;
-                changed.right |= c.right;
+                changed = changed.and(c);
             }
             let button = pressing(&router) != was;
             drop(router);
@@ -189,7 +188,7 @@ fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert:
             last_drive = now;
         }
         if resend {
-            changed = Changed { left: true, right: true };
+            changed = Changed::ALL;
         }
         if changed.any() {
             crate::push_snapshots(app, shared, changed);
