@@ -8,6 +8,8 @@ export interface PadSummary {
   id: number;
   name: string;
   route: Route;
+  /** Whether it is being a mouse in the panes it is routed to. */
+  pointer: boolean;
 }
 
 export type Category = 'candy' | 'veggies';
@@ -78,6 +80,8 @@ export interface ToolbarState {
 
 export const getState = () => invoke<ToolbarState>('get_state');
 export const setRoute = (pad: number, route: Route) => invoke<void>('set_route', { pad, route });
+/** Makes a pad a mouse in the panes it is routed to, or a pad again. */
+export const setPointer = (pad: number, pointer: boolean) => invoke<void>('set_pointer', { pad, pointer });
 export const navigate = (pane: PaneName, address: string) => invoke<void>('navigate', { pane, address });
 export const paneHistory = (pane: PaneName, action: 'back' | 'forward' | 'reload') =>
   invoke<void>('pane_history', { pane, action });

@@ -12,9 +12,10 @@ mod titles;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use bounce_core::{Layout, Pane, REPORT_HEIGHT, TOOLBAR_HEIGHT};
-use bounce_input::{Changed, PadId, PadSummary, Route, Router};
+use bounce_input::{Changed, PadId, PadSummary, Pointer, Route, Router};
 use problems::{Code, Problem, forced, lock};
 use serde::Serialize;
 use tauri::webview::{PageLoadEvent, Webview, WebviewBuilder};
@@ -23,6 +24,10 @@ use tauri::{AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manag
 
 /// The document-start script every pane runs in every frame.
 const GAMEPAD_SHIM: &str = include_str!("../shim/gamepad.js");
+/// The document-start script that draws a pane's pointer, in its top frame,
+/// where the app does not draw it itself.
+#[cfg(not(target_os = "macos"))]
+const POINTER_SHIM: &str = include_str!("../shim/pointer.js");
 /// The page a pane opens on: shows what the pane's Gamepad API sees.
 const START_PAGE: &str = "padtest.html";
 const TOOLBAR: &str = "toolbar";
@@ -31,6 +36,12 @@ const WINDOW: &str = "main";
 /// State shared by the commands and the gamepad thread.
 pub struct Shared {
     router: Mutex<Router>,
+    /// Each pane's pointer, while a pad there is being a mouse, and whether
+    /// it is drawn.
+    pointers: Mutex<[(Pointer, bool); 2]>,
+    /// Where the window's size last put everything.
+    layout: Mutex<Option<Layout>>,
+    started: Instant,
     urls: Mutex<[String; 2]>,
     storage: storage::Storage,
     titles: titles::Titles,
@@ -46,6 +57,9 @@ impl Shared {
     fn new(storage: storage::Storage) -> Shared {
         Shared {
             router: Mutex::new(Router::new()),
+            pointers: Mutex::default(),
+            layout: Mutex::new(None),
+            started: Instant::now(),
             urls: Mutex::new([String::new(), String::new()]),
             storage,
             titles: titles::Titles::default(),
@@ -140,6 +154,39 @@ pub(crate) fn push_snapshots<R: Runtime>(app: &AppHandle<R>, shared: &Shared, ch
     }
 }
 
+/// Whether a pushed stick is moving a pointer, which takes steps in time.
+pub(crate) fn pointers_moving(shared: &Shared) -> bool {
+    let router = lock(&shared.router);
+    Pane::ALL.into_iter().any(|pane| router.pointer_input(pane).is_some_and(|input| input.moving()))
+}
+
+/// Carries each pane's pointer to now: sends its webview what the pointer did,
+/// and draws it there, again if `resend`.
+pub(crate) fn drive_pointers<R: Runtime>(app: &AppHandle<R>, shared: &Shared, resend: bool) {
+    let Some(layout) = *lock(&shared.layout) else { return };
+    // Held to the end, so what two threads send stays in order.
+    let mut pointers = lock(&shared.pointers);
+    for pane in Pane::ALL {
+        let input = lock(&shared.router).pointer_input(pane);
+        let (pointer, shown) = &mut pointers[pane.index()];
+        if input.is_none() && !*shown {
+            continue;
+        }
+        let rect = layout.pane(pane);
+        let events = pointer.step(input, [rect.width, rect.height], shared.started.elapsed());
+        let show = input.is_some();
+        let redraw = resend || show != *shown || !events.is_empty();
+        *shown = show;
+        let Some(webview) = app.get_webview(pane.label()) else { continue };
+        if redraw {
+            native::draw_pointer(&webview, pointer.at().filter(|_| show).map(|[x, y]| native::Arrow { x, y, held: pointer.held() }));
+        }
+        if !events.is_empty() {
+            native::point(&webview, events);
+        }
+    }
+}
+
 fn parse_pane(pane: &str) -> Result<Pane, String> {
     Pane::from_name(pane).ok_or_else(|| format!("no pane {pane:?}"))
 }
@@ -178,6 +225,16 @@ fn copy_details(shared: State<'_, Arc<Shared>>, code: Code, pane: Option<String>
 fn set_route<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pad: u32, route: Route) {
     let changed = lock(&shared.router).set_route(PadId(pad), route);
     push_snapshots(&app, &shared, changed);
+    drive_pointers(&app, &shared, false);
+    notify_toolbar(&app, &shared);
+}
+
+/// Makes a pad a mouse in the panes it is routed to, or a pad again.
+#[tauri::command]
+fn set_pointer<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pad: u32, pointer: bool) {
+    let changed = lock(&shared.router).set_pointer(PadId(pad), pointer);
+    push_snapshots(&app, &shared, changed);
+    drive_pointers(&app, &shared, false);
     notify_toolbar(&app, &shared);
 }
 
@@ -369,7 +426,9 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
 fn layout<R: Runtime>(window: &tauri::Window<R>, shared: &Shared) -> tauri::Result<Layout> {
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let toolbar = if shared.report_open.load(Ordering::SeqCst) { REPORT_HEIGHT } else { TOOLBAR_HEIGHT };
-    Ok(Layout::with_toolbar(size.width, size.height, toolbar))
+    let layout = Layout::with_toolbar(size.width, size.height, toolbar);
+    *lock(&shared.layout) = Some(layout);
+    Ok(layout)
 }
 
 /// Opens a pane's webview on the browsing data `browsing` names, or on a
@@ -391,6 +450,12 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
             push_snapshots(app, &shared, changed);
             notify_toolbar(app, &shared);
         });
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.initialization_script(POINTER_SHIM);
+    let builder = match native::user_agent() {
+        Some(agent) => builder.user_agent(&agent),
+        None => builder,
+    };
     let builder = match browsing {
         Some(browsing) => builder.profile_identifier(browsing),
         None => builder.incognito(true),
@@ -455,12 +520,16 @@ fn apply_layout<R: Runtime>(window: &tauri::Window<R>, shared: &Shared) -> tauri
 fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<(), Problem> {
     let window = forced("window")
         .and_then(|()| {
-            WindowBuilder::new(app, WINDOW)
+            let builder = WindowBuilder::new(app, WINDOW)
                 .title("Bounce House")
                 .inner_size(1280.0, 800.0)
-                .min_inner_size(640.0, 360.0)
-                .build()
-                .map_err(|e| e.to_string())
+                .min_inner_size(640.0, 360.0);
+            // Tauri's default style runs the content view up under the title
+            // bar, which then covers the top of the toolbar. This one starts
+            // the content below it.
+            #[cfg(target_os = "macos")]
+            let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
+            builder.build().map_err(|e| e.to_string())
         })
         .map_err(|e| Problem::new(Code::Window, None, &e))?;
     let toolbar = forced("webview").and_then(|()| forced("toolbar")).and_then(|()| {
@@ -541,6 +610,7 @@ pub fn run() {
     let commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
         get_state,
         set_route,
+        set_pointer,
         navigate,
         pane_history,
         page_title,

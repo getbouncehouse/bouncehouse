@@ -21,6 +21,7 @@ import {
   onState,
   paneHistory,
   removeApp,
+  setPointer,
   setProfile,
   setRoute,
   showReport,
@@ -561,6 +562,22 @@ function PadChip({ pad }: { pad: PadSummary }) {
           </button>
         ))}
       </span>
+      <button
+        type="button"
+        className={`mouse${pad.pointer ? ' on' : ''}`}
+        aria-label="Use as a mouse"
+        aria-pressed={pad.pointer}
+        title={
+          pad.pointer
+            ? 'Always a mouse: left stick moves, A clicks, right stick scrolls. Click here, or both sticks at once, to play with it again.'
+            : 'Always use as a mouse, as clicking both sticks at once does. Or hold the left trigger to be a mouse for a moment.'
+        }
+        onClick={() => setPointer(pad.id, !pad.pointer)}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path d="M3 1v12l3.2-2.9 2 4.6 2-.9-2-4.5H12.5z" fill="currentColor" />
+        </svg>
+      </button>
     </div>
   );
 }

@@ -4,6 +4,16 @@
 
 Snapshots are pushed whole, not as diffs, so a lost or reordered push leaves nothing out of step: the next one is complete. The periodic resend covers the gap between a page's document start, when the shim installs with no pads, and the next change: a page that loads while nobody touches a pad would otherwise see no pads until someone does. The app also pushes on each page-load event, but a frame that loads later than its page is caught only by the resend or by asking its parent.
 
+## Pointer mode
+
+Script-made events were weighed and dropped: they are untrusted, so they give no user activation (sound, fullscreen, pop-ups) and no default actions a game may count on, and the app can run script only in the top frame, so they never reach a cross-origin game frame. Moving the system's pointer was dropped because there is only one.
+
+Measured on macOS 27.3, 2026-12, with two WKWebViews in one window, then in the app with two simulated pads on a page with a cross-origin frame: `mouseDown:`, `mouseDragged:`, `mouseUp:` and `scrollWheel:` called on a webview give trusted events in the frame under them, in both panes at once. `mouseMoved:` gives none, as WebKit takes moves from its own tracking area; `mouseDragged:` with no button held gives a plain `mousemove`. A page's `event.buttons` comes from `NSEvent.pressedMouseButtons`, the real mouse's, so the app answers that call itself while it hands an event over. On Windows the app sends `Input.dispatchMouseEvent` through WebView2's DevTools protocol, since `SendMouseInput` belongs to composition hosting, which wry does not use; that path has been type-checked only.
+
+A hold is short and frequent, and a game may pause or ask for the controller each time one disconnects, so the pad stays connected through it. Only the left trigger is taken from games, so the right one still works in them.
+
+The first build moved the pointer on every stick reading and drew it in the page on both platforms, and it lagged in a real game. Measured on macOS 27.3, 2026-12, with two simulated pads: at 1,000 readings a second a light page got about 1,500 moves a second, where a mouse sends about 125; and on a page busy for 25 ms a frame, the page's call to draw the arrow came 12 ms late at the median and 24 ms at the 95th percentile, before the wait for its frame. A view of the app's own over the webview moves in 0.2 ms at the median whatever the page does. Nothing of the app's can lie over a WebView2 hosted in a window without a window of its own, so Windows keeps the page's arrow.
+
 ## What a page sees
 
 Reading pads natively does not stop a page seeing them through the browser's own Gamepad API, and both WKWebView and WebView2 expose every connected pad to whichever page has focus. Without the shim the focused pane would see both players' pads, and the other pane none. Replacing `Navigator.prototype.getGamepads` and dropping trusted connection events hides the browser's view entirely, so a pane sees only what the router gives it.

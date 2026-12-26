@@ -8,6 +8,7 @@ One native window holds three child webviews: the **toolbar** across the top and
 
 - **Must lay out from `Layout::with_toolbar` on every resize and scale change**: the toolbar spans the top at a fixed height, taller only while it shows a problem (`docs/specs/startup.md` -> "Telling a parent"), and the panes split the rest into equal halves, the left one taking the odd pixel.
 - **Must pin Tauri to one minor version**: child webviews (`Window::add_child`) are behind its `unstable` feature, which may change in any minor release. Retest the panes after every Tauri or webview upgrade.
+- **Must send from every pane the user agent of the platform's own browser**, Safari on macOS and Edge on Windows, at its installed version: sites turn away a browser they do not recognize.
 
 Source of truth: `open_window` in `app/src-tauri/src/lib.rs`; `Layout` in `crates/bounce-core/src/lib.rs`.
 
@@ -54,7 +55,7 @@ Source of truth: `address_to_url` in `crates/bounce-core/src/lib.rs`; `navigate`
 
 ## Trust boundary
 
-The toolbar is the only trusted webview. Panes load arbitrary sites and get two things from the app and nothing else: the gamepad snapshots `docs/specs/gamepad-routing.md` defines, and the storage call `docs/specs/app-storage.md` -> "Bridge" defines.
+The toolbar is the only trusted webview. Panes load arbitrary sites and get two things from the app and nothing else: the gamepad snapshots and pointer `docs/specs/gamepad-routing.md` defines, and the storage call `docs/specs/app-storage.md` -> "Bridge" defines.
 
 - **Must grant app commands and events by webview label alone**: `app/src-tauri/capabilities/toolbar.json` lists the `toolbar` webview and no window, because a window grant reaches every pane in that window. `app/src-tauri/capabilities/panes.json` is the panes' only grant, and names them by the two labels a pane's webview keeps when it is replaced.
 - **Must declare every app command in `app/src-tauri/build.rs`**, so each needs a permission and no webview a capability omits can call it.

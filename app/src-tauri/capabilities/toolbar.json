@@ -8,6 +8,7 @@
     "core:event:allow-unlisten",
     "allow-get-state",
     "allow-set-route",
+    "allow-set-pointer",
     "allow-navigate",
     "allow-pane-history",
     "allow-page-title",

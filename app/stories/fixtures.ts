@@ -28,7 +28,7 @@ export const game = (name: string, own: 'candy' | 'veggies' | null, ownLimitMs: 
 
 export function household(over: Partial<ToolbarState> = {}): ToolbarState {
   return {
-    pads: [{ id: 1, name: 'Xbox Wireless Controller', route: 'left' }],
+    pads: [{ id: 1, name: 'Xbox Wireless Controller', route: 'left', pointer: false }],
     profiles: [fox, frog],
     left: pane('fox'),
     right: pane('frog'),

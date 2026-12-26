@@ -95,6 +95,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .segments button { border: 0; padding: 4px 8px; background: transparent; }
 .segments button + button { border-left: 1px solid var(--line); }
 .segments button.on { background: var(--accent); color: var(--accent-fg); }
+.mouse { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: transparent; }
+.mouse.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .notice { flex: none; height: 28px; padding: 0 10px; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn); color: var(--warn-fg); font-weight: 600; white-space: nowrap; }
 .notice:hover { filter: brightness(1.08); }
 /* A temporary player: the ring is dashed. */

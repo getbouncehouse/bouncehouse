@@ -2,7 +2,7 @@
 // (backend.ts): what a parent sees and answers. Stories that open a prompt
 // click through to it, as a parent would.
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
-import { expect } from 'storybook/test';
+import { expect, waitFor } from 'storybook/test';
 import { Toolbar } from '../src/Toolbar';
 import toolbarCss from '../src/toolbar.css?inline';
 import { mockBackend, type Backend } from './backend';
@@ -47,13 +47,30 @@ export const ManyControllers: Story = {
   parameters: backend({
     state: household({
       pads: [
-        { id: 1, name: 'Xbox Wireless Controller', route: 'left' },
-        { id: 2, name: 'DualSense Wireless Controller', route: 'right' },
-        { id: 3, name: '8BitDo SN30 Pro', route: 'both' },
-        { id: 4, name: 'Nintendo Switch Pro Controller', route: 'off' },
+        { id: 1, name: 'Xbox Wireless Controller', route: 'left', pointer: false },
+        { id: 2, name: 'DualSense Wireless Controller', route: 'right', pointer: false },
+        { id: 3, name: '8BitDo SN30 Pro', route: 'both', pointer: false },
+        { id: 4, name: 'Nintendo Switch Pro Controller', route: 'off', pointer: false },
       ],
     }),
   }),
+};
+
+export const ControllerAsMouse: Story = {
+  parameters: backend({
+    state: household({
+      pads: [
+        { id: 1, name: 'Xbox Wireless Controller', route: 'left', pointer: false },
+        { id: 2, name: 'DualSense Wireless Controller', route: 'right', pointer: true },
+      ],
+    }),
+  }),
+  play: async ({ canvas, userEvent }) => {
+    const [left, right] = await canvas.findAllByRole('button', { name: 'Use as a mouse' });
+    await expect(right).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(left!);
+    await waitFor(() => expect(left).toHaveAttribute('aria-pressed', 'true'));
+  },
 };
 
 export const OnePlayerInBothPanes: Story = { parameters: backend({ state: household({ left: pane('fox'), right: pane('fox') }) }) };
