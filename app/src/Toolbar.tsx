@@ -44,7 +44,7 @@ import {
 /** The routes a pad may be given, and which of them its own shows as. With one pane, any but off reaches it. */
 function routes(split: SplitName): { route: Route; label: string; title: string; is: Route[] }[] {
   const off = { route: 'off' as const, label: 'Off', title: 'No pane', is: ['off' as const] };
-  if (split === 'one') return [{ route: 'all', label: 'On', title: 'Plays here', is: ['left', 'all'] }, off];
+  if (split === 'one') return [{ route: 'left', label: 'On', title: 'Plays here', is: ['left', 'all'] }, off];
   const to = openPanes(split).map((pane) => ({ route: pane, label: paneLetter(split, pane), title: paneTitle(split, pane), is: [pane] as Route[] }));
   if (numbered(split)) return [...to, { route: 'all', label: 'All', title: 'Every screen', is: ['all'] }, off];
   return [to[0], { route: 'all', label: 'Both', title: 'Both panes', is: ['all'] }, to[1], off];

@@ -92,6 +92,22 @@ export const OneScreen: Story = {
   },
 };
 
+/** Turned off and on again with one screen, a controller plays in one pane, not all, when there are two. */
+export const OffAndOnWithOneScreen: Story = {
+  args: { split: 'one' },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: /pane controllers/ }));
+    const pad = () => within(canvas.getByRole('group', { name: 'DualSense Wireless Controller' }));
+    await userEvent.click(pad().getByRole('button', { name: 'Off' }));
+    await waitFor(() => expect(pad().getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true'));
+    await userEvent.click(pad().getByRole('button', { name: 'On' }));
+    await userEvent.click(canvas.getByRole('button', { name: '1 screen' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Side by side' }));
+    await waitFor(() => expect(pad().getByRole('button', { name: 'L' })).toHaveAttribute('aria-pressed', 'true'));
+    await expect(pad().getByRole('button', { name: 'Both' })).toHaveAttribute('aria-pressed', 'false');
+  },
+};
+
 /** The bottom pane doesn't touch the top of the window, so its bar is along its bottom. */
 export const Stacked: Story = {
   args: { split: 'rows2', platform: 'windows' },
