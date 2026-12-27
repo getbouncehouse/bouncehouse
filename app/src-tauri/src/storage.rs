@@ -34,7 +34,7 @@ pub(crate) struct Directory {
     apps: Vec<App>,
     /// Every profile, oldest first.
     profiles: Vec<Profile>,
-    /// The ID of the profile each pane is on. Both may be on one.
+    /// The ID of the profile each pane is on. Several may be on one.
     panes: [String; Pane::COUNT],
     /// (pane, app ID) -> what a document of that app in that pane must send.
     /// Made fresh each run and each time the pane's webview is replaced, and
@@ -289,12 +289,12 @@ impl Storage {
         }
     }
 
-    /// What the toolbar shows of a pane: its profile, and the app its page is in.
     /// The ID of the app a URL is in.
     pub fn app_at(&self, url: &str) -> Option<String> {
         read(&self.directory).resolve(url).map(|app| app.id.clone())
     }
 
+    /// What the toolbar shows of a pane: its profile, and the app its page is in.
     pub fn pane_summary(&self, pane: Pane, url: &str) -> PaneSummary {
         let directory = read(&self.directory);
         let app = directory.resolve(url);
