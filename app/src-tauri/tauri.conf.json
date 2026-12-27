@@ -25,7 +25,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM0NEI3MUFENTIwMkZCMjEKUldRaCt3SlNyWEZMTkpRK2s0cWFtTjBHQUkxMXhvZ3U5QUp2MGhKM1c0Yy96ZUF6dk1VZ0NNTUUK",
       "endpoints": ["https://bouncehousebrowser.com/desktop-latest.json"],
       "requireSignedVersion": true,
       "windows": { "installMode": "passive" }
