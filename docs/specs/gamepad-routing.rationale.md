@@ -2,6 +2,8 @@
 
 ## Device reader
 
+On Windows in December 2026, two Xbox controllers appeared in the toolbar but the controller check stayed still. During the same stick movements a separate gilrs Windows.Gaming.Input reader reported only connections while XInput returned changing positions for both pads. The probe ran in the background, so it cannot isolate a focus issue. The player confirmed that both controllers worked in the XInput build. The default retains support for other devices. The two gilrs features are mutually exclusive.
+
 Snapshots are pushed whole, not as diffs, so a lost or reordered push leaves nothing out of step: the next one is complete. The periodic resend covers the gap between a page's document start, when the shim installs with no pads, and the next change: a page that loads while nobody touches a pad would otherwise see no pads until someone does. The app also pushes on each page-load event, but a frame that loads later than its page is caught only by the resend or by asking its parent.
 
 ## Pointer mode

@@ -29,6 +29,8 @@ Each pane numbers its own pads from 0, as the Gamepad API `index`.
 
 ## Device reader
 
+- **Must select one Windows reader per build.** The default is Windows.Gaming.Input. For up to four XInput controllers, build with `--no-default-features --features xinput` (rationale).
+
 A thread reads gilrs events, maps them to the W3C standard gamepad layout (17 buttons, 4 axes), and folds them into the router. Sticks report Y positive down; a D-pad reported as an axis becomes its four buttons. A button reads as pressed above `PRESSED_THRESHOLD`.
 
 - **Must push a pane its whole snapshot after any change it can see**, at most every few milliseconds, and **must resend every pane's snapshot at least twice a second**, so a page that loaded between changes catches up without asking (rationale).
