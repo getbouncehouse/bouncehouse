@@ -4,7 +4,8 @@
 //! either runs out. Contract: docs/specs/titles.md.
 
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use bounce_core::Pane;
@@ -63,6 +64,9 @@ pub struct Titles {
     requests: Mutex<[Option<Request>; Pane::COUNT]>,
     sessions: Mutex<[Option<Session>; Pane::COUNT]>,
     stops: Mutex<[Option<Stop>; Pane::COUNT]>,
+    /// Set for the rest of the run once the play-time counter stopped: no
+    /// limit applies and no time is counted.
+    stopped: AtomicBool,
 }
 
 /// The local date play time is counted under.
@@ -157,13 +161,32 @@ pub fn categories(storage: &Storage) -> Categories {
 }
 
 impl Titles {
+    /// The sessions, with their time counted up to now unless the counter
+    /// stopped.
+    fn counted(&self) -> MutexGuard<'_, [Option<Session>; Pane::COUNT]> {
+        let mut sessions = lock(&self.sessions);
+        if !self.stopped.load(Ordering::SeqCst) {
+            count(&mut sessions);
+        }
+        sessions
+    }
+
+    /// The play-time counter stopped: write what each session counted until
+    /// now, then count nothing and apply no limit for the rest of the run.
+    fn stop_counting(&self, storage: &Storage) {
+        let mut sessions = self.counted();
+        self.stopped.store(true, Ordering::SeqCst);
+        for session in sessions.iter_mut().flatten() {
+            Self::flush(storage, session);
+        }
+    }
+
     /// Play time a profile has had with a title today: written, plus counted
     /// in any pane and not yet written.
     fn title_played(&self, storage: &Storage, app: &str, id: &str, profile: &str) -> Result<i64, Error> {
         let day = today();
         let written = lock(&storage.store).played_ms(app, id, profile, &day)?;
-        let mut sessions = lock(&self.sessions);
-        count(&mut sessions);
+        let sessions = self.counted();
         let live: i64 = sessions.iter().flatten().filter(|s| s.app == app && s.id == id && s.profile == profile && s.day == day).map(|s| s.title_ms).sum();
         Ok(written + live)
     }
@@ -171,15 +194,17 @@ impl Titles {
     fn category_played(&self, storage: &Storage, profile: &str, category: Category) -> Result<i64, Error> {
         let day = today();
         let written = lock(&storage.store).category_played_ms(profile, &day, category)?;
-        let mut sessions = lock(&self.sessions);
-        count(&mut sessions);
+        let sessions = self.counted();
         let live: i64 = sessions.iter().flatten().filter(|s| s.profile == profile && s.category == category && s.day == day).map(|s| s.category_ms).sum();
         Ok(written + live)
     }
 
     /// What is left today of a title's own limit and its category's, whichever
-    /// is less; `None` when neither has a limit.
+    /// is less; `None` when neither has a limit, or the counter stopped.
     fn remaining(&self, storage: &Storage, app: &str, title: &Title, category: Category, profile: &str) -> Result<Option<i64>, Error> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
         let category_limit = lock(&storage.store).category_limit(category)?;
         let own = match title.daily_limit_ms {
             Some(limit) => Some(limit - self.title_played(storage, app, &title.id, profile)?),
@@ -268,8 +293,7 @@ impl Titles {
 
     /// Stops counting play time in a pane: its page stopped, or left.
     pub fn end(&self, storage: &Storage, pane: Pane) {
-        let mut sessions = lock(&self.sessions);
-        count(&mut sessions);
+        let mut sessions = self.counted();
         if let Some(mut session) = sessions[pane.index()].take() {
             Self::flush(storage, &mut session);
         }
@@ -286,8 +310,7 @@ impl Titles {
     /// A parent changed a category, or a limit: write what each session
     /// counted under the old one, then read what each plays under now.
     fn refresh(&self, storage: &Storage) {
-        let mut sessions = lock(&self.sessions);
-        count(&mut sessions);
+        let mut sessions = self.counted();
         for session in sessions.iter_mut().flatten() {
             Self::flush(storage, session);
             if let Ok(Some((_, category))) = Self::lookup(storage, &session.app, &session.id) {
@@ -437,8 +460,7 @@ pub fn disallow<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane) 
     shared.storage.refuse_unsaved()?;
     let (app, id) = playing(shared, pane)?;
     let stopped: Vec<Pane> = {
-        let mut sessions = lock(&shared.titles.sessions);
-        count(&mut sessions);
+        let mut sessions = shared.titles.counted();
         Pane::ALL
             .into_iter()
             .filter(|p| {
@@ -477,9 +499,15 @@ pub fn spawn<R: Runtime>(handle: AppHandle<R>, shared: Arc<Shared>) {
                 break e;
             }
         };
+        // Limits are off from here even if telling the pages panics.
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            shared.titles.stop_counting(&shared.storage);
+            refresh(handle, shared);
+        }));
         crate::report(handle, shared, Problem::new(Code::PlayTime, None, &stopped));
     });
     if let Err(e) = spawned {
+        shared.titles.stop_counting(&shared.storage);
         crate::report(&handle, &shared, Problem::new(Code::PlayTime, None, &format!("no thread for the play-time counter: {e}")));
     }
 }
@@ -489,8 +517,7 @@ fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
     let titles = &shared.titles;
     let day = today();
     {
-        let mut sessions = lock(&titles.sessions);
-        count(&mut sessions);
+        let mut sessions = titles.counted();
         for session in sessions.iter_mut().flatten() {
             if session.day != day || session.flushed.elapsed() >= FLUSH_EVERY {
                 Titles::flush(storage, session);
@@ -661,6 +688,36 @@ mod tests {
         assert!(written >= 30, "{written}");
         assert_eq!(store.category_played_ms(&profile, &today(), Category::Candy).unwrap(), written);
         drop(store);
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn once_the_counter_stopped_no_limit_applies_and_no_time_is_counted() {
+        let (storage, dir, app, profile) = storage();
+        let titles = Titles::default();
+        lock(&storage.store).allow_title(&app, "rom", "Game", None, Some(60_000)).unwrap();
+        titles.play(&storage, Pane::Left, &app, &profile, Some("rom")).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        titles.stop_counting(&storage);
+        // What was counted before the stop is kept.
+        let before = lock(&storage.store).played_ms(&app, "rom", &profile, &today()).unwrap();
+        assert!(before >= 30, "{before}");
+        assert_eq!(titles.get(&storage, &app, &profile, "rom").unwrap()["remainingMs"], json!(null));
+
+        // A title with no time left today plays, with no limit, and its time is not written.
+        lock(&storage.store).add_play_time(&app, "rom", &profile, &today(), 60_000).unwrap();
+        assert_eq!(titles.request(&storage, Pane::Left, &app, &profile, "rom", "Game").unwrap().0["remainingMs"], json!(null));
+        assert_eq!(titles.play(&storage, Pane::Left, &app, &profile, Some("rom")).unwrap()["remainingMs"], json!(null));
+        assert_eq!(titles.pane_summary(&storage, Pane::Left, Some(&app)).playing.unwrap().remaining_ms, None);
+        std::thread::sleep(Duration::from_millis(30));
+        titles.page_left(&storage, Pane::Left);
+        let store = lock(&storage.store);
+        assert_eq!(store.played_ms(&app, "rom", &profile, &today()).unwrap(), before + 60_000);
+        assert_eq!(store.category_played_ms(&profile, &today(), Category::Candy).unwrap(), before);
+        drop(store);
+        // A title no parent allowed is still refused.
+        assert!(titles.play(&storage, Pane::Left, &app, &profile, Some("other")).is_err());
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
     }

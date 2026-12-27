@@ -117,7 +117,6 @@ impl Storage {
     /// The household store at `path`. On an error the file is as it was:
     /// nothing here deletes, moves or rewrites one that would not open.
     pub fn open(path: &Path) -> Result<Storage, String> {
-        crate::problems::forced("store")?;
         let device = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "This computer".into());
         let failed = |e: Error| format!("{e} ({})", path.display());
         let store = Store::open(path, &device).map_err(failed)?;
