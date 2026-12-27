@@ -29,7 +29,7 @@ Source of truth: `RELEASE_FNAMES` in `scripts/sign-and-deploy.sh`.
 7. **Merge the branch with a merge commit, never a squash**, so the tag stays in `main`'s history.
 8. **Verify** on each OS: the download opens with no warning, and the previous version updates itself.
 
-A stage that fails is run again by its own subcommand (`./scripts/sign-and-deploy.sh --help`), or everything after the build by `resume`.
+Rerun a failed stage by its subcommand (`./scripts/sign-and-deploy.sh --help`), or everything after the build by `resume`.
 
 ## One-time setup
 
@@ -88,4 +88,4 @@ Source of truth: `spawn` and `install` in `app/src-tauri/src/updates.rs`; `Updat
 
 1. **A `.dmg` for a Mac's first download**, signed and notarized, beside the `.tar.gz` that updates it. An app opened from Downloads runs from a read-only copy, which can't update itself.
 2. **Notarize by a stored keychain profile**, so the Apple password is not an argument other processes can read.
-3. **A security audit that gates a release**: the signing script already refuses a tag whose release workflow failed, so the audit runs there.
+3. **A security audit that gates a release**, in the release workflow.
