@@ -724,6 +724,11 @@ export function Toolbar({ platform = thisPlatform() }: { platform?: Platform }) 
   }, []);
   /** One bar at a time has something open. */
   const [open, setOpen] = useState<{ pane: PaneName; what: Opened } | null>(null);
+  // A pane the split closes closes what its bar had open, so it isn't open again when the pane returns.
+  const closed = open !== null && state !== null && !openPanes(state.split).includes(open.pane);
+  useEffect(() => {
+    if (closed) setOpen(null);
+  }, [closed]);
   const [reporting, setReporting] = useState(false);
   const doneReporting = useCallback(() => setReporting(false), []);
   const problems = state?.problems ?? [];

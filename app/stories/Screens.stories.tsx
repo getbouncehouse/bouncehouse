@@ -154,6 +154,21 @@ export const PickingAPlayerAtTheBottom: Story = {
   },
 };
 
+/** A pane the split closes closes what its bar had open: back at four screens, screen 3's players are shut. */
+export const ClosingAPaneWithItsPlayersOpen: Story = {
+  args: { split: 'grid' },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'screen 3 player: Mia' }));
+    await expect(canvas.getByRole('dialog', { name: 'screen 3 player' })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: '4 screens' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Side by side' }));
+    await userEvent.click(await canvas.findByRole('button', { name: '2 screens' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Two by two' }));
+    await expect(await canvas.findByRole('button', { name: 'screen 3 player: Mia' })).toBeVisible();
+    await expect(canvas.queryByRole('dialog', { name: 'screen 3 player' })).toBeNull();
+  },
+};
+
 /** A question asked in the bar of the pane it is about. */
 export const AQuestionAtTheBottom: Story = {
   args: { split: 'grid', over: { fourth: retro('robot', { request: 'Concentration Room' }) } },
