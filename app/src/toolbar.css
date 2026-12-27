@@ -108,6 +108,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .mouse.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .notice { flex: none; height: 24px; margin-right: 6px; padding: 0 10px; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn); color: var(--warn-fg); font-weight: 600; white-space: nowrap; }
 .notice:hover { filter: brightness(1.08); }
+.update { flex: none; height: 24px; margin-right: 6px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); font-weight: 600; white-space: nowrap; }
+.update:hover:enabled { background: var(--line); }
+.update:disabled { color: var(--muted); cursor: default; }
 /* A temporary player: the ring is dashed. */
 .profile.temporary .avatar { border-style: dashed; }
 /* REPORT_HEIGHT in crates/bounce-core/src/lib.rs is this height. */

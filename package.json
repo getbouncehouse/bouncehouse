@@ -8,9 +8,10 @@
   },
   "scripts": {
     "test": "pnpm test:checks && pnpm -C app test && cargo test --workspace",
-    "test:checks": "pnpm lint:specs && pnpm lint:md",
+    "test:checks": "pnpm lint:specs && pnpm lint:md && pnpm test:release",
     "lint:specs": "node scripts/spec-lint.mjs",
     "lint:md": "node scripts/md-unwrap.mjs && node --test scripts/md-unwrap.test.mjs scripts/md-merge.test.mjs",
+    "test:release": "node --test scripts/release-check.test.mjs scripts/sign-and-deploy.test.mjs",
     "setup:git": "node scripts/setup-git.mjs",
     "dev": "pnpm -C app tauri dev",
     "build": "pnpm -C app tauri build"

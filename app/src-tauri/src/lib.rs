@@ -9,6 +9,7 @@ mod native;
 mod problems;
 mod storage;
 mod titles;
+mod updates;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -58,6 +59,7 @@ pub struct Shared {
     screens: Mutex<(bool, Option<Instant>)>,
     storage: storage::Storage,
     titles: titles::Titles,
+    updates: updates::Updates,
     /// What isn't working this run: one per code and pane.
     problems: Mutex<Vec<Problem>>,
     /// Each pane open on a temporary profile in place of its own.
@@ -81,6 +83,7 @@ impl Shared {
             screens: Mutex::new((false, None)),
             storage,
             titles: titles::Titles::default(),
+            updates: updates::Updates::default(),
             problems: Mutex::new(Vec::new()),
             temporary: Mutex::default(),
             report_open: AtomicBool::new(false),
@@ -141,6 +144,8 @@ struct ToolbarState {
     saving: bool,
     /// What isn't working, oldest first.
     problems: Vec<Problem>,
+    /// A newer version of the app, once a check has found one.
+    update: Option<updates::Summary>,
 }
 
 fn toolbar_state(shared: &Shared) -> ToolbarState {
@@ -157,7 +162,7 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
     let problems = lock(&shared.problems).clone();
     let categories = titles::categories(&shared.storage);
     let (split, screens) = (lock(&shared.split).name(), lock(&shared.screens).0);
-    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, third, fourth, split, screens, categories, saving: shared.storage.saving, problems }
+    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, third, fourth, split, screens, categories, saving: shared.storage.saving, problems, update: shared.updates.summary() }
 }
 
 /// Tell the toolbar, and only the toolbar, what changed.
@@ -793,7 +798,8 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
         alert::fatal(&problem);
     }
     gamepad::spawn(app.handle().clone(), shared.clone());
-    titles::spawn(app.handle().clone(), shared);
+    titles::spawn(app.handle().clone(), shared.clone());
+    updates::spawn(app.handle().clone(), shared);
 }
 
 pub fn run() {
@@ -824,9 +830,12 @@ pub fn run() {
         close_screens,
         set_split,
         open_issue_search,
-        copy_details
+        copy_details,
+        updates::approve_update,
+        updates::restart_to_update
     ]);
-    let ran = tauri::Builder::default()
+    let built = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // A pane's one call is taken here, not as a generated command: who is
         // calling must be read as the message arrives, before any thread hop.
         .invoke_handler(move |invoke| {
@@ -841,8 +850,13 @@ pub fn run() {
             setup(app);
             Ok(())
         })
-        .run(tauri::generate_context!());
-    if let Err(e) = ran {
-        alert::fatal(&Problem::new(Code::Start, None, &e.to_string()));
+        .build(tauri::generate_context!());
+    match built {
+        Ok(app) => app.run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                updates::install_at_exit(app);
+            }
+        }),
+        Err(e) => alert::fatal(&Problem::new(Code::Start, None, &e.to_string())),
     }
 }

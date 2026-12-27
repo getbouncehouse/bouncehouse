@@ -14,3 +14,7 @@ app/storybook-static/
 .wrangler/
 .pgstencil/
 server/dist/
+# Release: downloads, signed work and the update manifest (docs/specs/release.md).
+release-signed/
+artifact-manifest.sha256
+artifact-executables.txt
