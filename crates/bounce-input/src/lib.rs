@@ -402,8 +402,12 @@ impl Router {
         })
     }
 
-    /// What the pads being a mouse in `pane` ask of its pointer; None if none is.
+    /// What the pads being a mouse in `pane` ask of its pointer; None if none
+    /// is, or if `pane` is closed.
     pub fn pointer_input(&self, pane: Pane) -> Option<PointerInput> {
+        if pane.index() >= self.open {
+            return None;
+        }
         self.pads.values().filter(|p| p.pointing() && p.reaches().includes(pane)).fold(None, |all, p| {
             let mut all: PointerInput = all.unwrap_or_default();
             for i in 0..2 {
@@ -754,6 +758,21 @@ mod tests {
         r.set_open(4);
         assert_eq!(routes(&r), vec![(A, Route::Off), (B, Route::Right), (C, Route::Third), (D, Route::Fourth)]);
         assert!(r.pointer_input(Pane::Right).is_some());
+    }
+
+    #[test]
+    fn a_mouse_routed_to_all_points_only_in_the_open_panes() {
+        let mut r = Router::new();
+        r.apply(connect(A));
+        r.set_route(A, Route::All);
+        r.set_pointer(A, true);
+        assert!(Pane::ALL.iter().all(|pane| r.snapshot(*pane).pointing));
+        assert_eq!(r.set_open(2), changed(&[Pane::Third, Pane::Fourth]));
+        assert!(r.pointer_input(Pane::Right).is_some());
+        assert_eq!(r.pointer_input(Pane::Third), None);
+        assert!(!r.snapshot(Pane::Fourth).pointing);
+        assert_eq!(r.set_open(4), changed(&[Pane::Third, Pane::Fourth]));
+        assert!(r.pointer_input(Pane::Third).is_some());
     }
 
     #[test]
