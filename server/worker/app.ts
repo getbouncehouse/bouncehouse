@@ -57,6 +57,13 @@ app.all('/api/auth/*', (c) => auth.fetch(c.req.raw, c.env, c.executionCtx));
 app.get('/api/providers', (c) => auth.fetch(c.req.raw, c.env, c.executionCtx));
 app.get('/api/health', (c) => c.json({ ok: true }));
 app.all('/api/*', (c) => c.json({ message: 'Not found.' }, 404));
+// What installed apps ask for updates. An address with no file gets the page, which is no manifest.
+app.get('/desktop-latest.json', async (c) => {
+  const manifest = await c.env.ASSETS.fetch(c.req.raw);
+  return manifest.headers.get('content-type')?.startsWith('text/html')
+    ? c.json({ message: 'Not found.' }, 404)
+    : manifest;
+});
 app.get('*', (c) => c.env.ASSETS.fetch(c.req.raw));
 app.onError((_error, c) =>
   c.json({ message: 'Sign-in is temporarily unavailable.' }, 503),

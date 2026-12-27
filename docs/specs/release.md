@@ -25,9 +25,10 @@ Source of truth: `RELEASE_FNAMES` in `scripts/sign-and-deploy.sh`.
 3. **Commit and tag**: `git commit -am "Release vX.Y.Z"`, then `git tag vX.Y.Z`.
 4. **Push** the branch, then the tag, which starts the build: `git push -u origin HEAD && git push origin vX.Y.Z`.
 5. **Sign and publish**: plug in the PIV key and run `./scripts/sign-and-deploy.sh all X.Y.Z`. It waits for the build.
-6. **Offer the update**: copy `release-signed/desktop-latest.json` to `site/public/` in the marketing repository and deploy that site. Installed apps see nothing before this.
-7. **Merge the branch with a merge commit, never a squash**, so the tag stays in `main`'s history.
-8. **Verify** on each OS: the download opens with no warning, and the previous version updates itself.
+6. **Try the download** on each OS: no warning.
+7. **Commit `desktop-latest.json`**, now in `server/public/`, and **merge with a merge commit, never a squash**, so the tag stays in `main`'s history.
+8. **Offer the update**: deploy the server (`docs/specs/accounts.md` -> "Deploying"). Installed apps see nothing before.
+9. **Update** the previous version on each OS.
 
 Rerun a failed stage by its subcommand (`./scripts/sign-and-deploy.sh --help`), or everything after the build by `resume`.
 
@@ -56,12 +57,12 @@ Source of truth: `main` in `scripts/sign-and-deploy.sh`; `.github/workflows/rele
 
 ## Update manifest
 
-`https://bouncehousebrowser.com/desktop-latest.json` names the newest version, and each platform's bundle and its signature.
+`https://bouncehou.se/desktop-latest.json`, served by the sign-in server, names the newest version, and each platform's bundle and its signature.
 
 - **Never move it or change the updater key** except by a release that installed apps can still take under the old ones: each app asks the address, and trusts the key, it shipped with.
 - **Must sign each bundle for its version, and require that of an update** (`requireSignedVersion`), so a tampered manifest can't pass an old release off as a new one.
 
-Source of truth: `sign_updates` in `scripts/sign-and-deploy.sh`; `plugins.updater` in `app/src-tauri/tauri.conf.json`.
+Source of truth: `sign_updates` and `create_release` in `scripts/sign-and-deploy.sh`; `plugins.updater` in `app/src-tauri/tauri.conf.json`.
 
 ## Updating an installed app
 

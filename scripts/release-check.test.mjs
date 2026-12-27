@@ -58,7 +58,7 @@ test('a release needs its tag, versions, changelog and updater key to agree', ()
 // Every installed app takes its next update on this configuration's word.
 test('the updater asks one https address of ours, and checks the version each update was signed for', () => {
   const { updater } = conf.plugins;
-  assert.deepEqual(updater.endpoints, ['https://bouncehousebrowser.com/desktop-latest.json']);
+  assert.deepEqual(updater.endpoints, ['https://bouncehou.se/desktop-latest.json']);
   assert.equal(updater.requireSignedVersion, true);
   for (const name of Object.keys(updater)) assert.doesNotMatch(name, /^dangerous|^allowDowngrades/);
   // Tauri merges a platform's own file over tauri.conf.json.

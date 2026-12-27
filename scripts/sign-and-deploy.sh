@@ -909,6 +909,8 @@ create_release() {
         exit 1
     fi
 
+    [[ -f "$WORK_DIR/$UPDATE_MANIFEST" ]] || error "Update manifest not found at $WORK_DIR/$UPDATE_MANIFEST. Run sign-updates first."
+
     # Extract changelog for this version
     local notes_file="$WORK_DIR/release-notes.md"
     if [[ -f "$REPO_ROOT/CHANGELOG.md" ]]; then
@@ -963,7 +965,12 @@ create_release() {
     rm -f "$notes_file"
 
     log "GitHub Release created: https://github.com/$GITHUB_REPO/releases/tag/$tag"
-    log "Installed apps see it once $WORK_DIR/$UPDATE_MANIFEST is live at https://bouncehousebrowser.com/$UPDATE_MANIFEST"
+
+    # Only now, so a manifest in the checkout never names a release that isn't
+    # published, and an unfinished run leaves the checkout clean.
+    mkdir -p "$REPO_ROOT/server/public"
+    cp "$WORK_DIR/$UPDATE_MANIFEST" "$REPO_ROOT/server/public/$UPDATE_MANIFEST"
+    log "Wrote server/public/$UPDATE_MANIFEST. Installed apps see the release once that is merged and the server is deployed from main."
 }
 
 # =============================================================================

@@ -168,6 +168,7 @@ test('release notes match literal version and retain the final line of the last 
   const root = fixture(t);
   put(root, 'CHANGELOG.md', '## [1x2x3]\nwrong\n\n## [1.2.3]\n\nlast release line');
   put(root, 'release-signed/work/.completed-sign-updates');
+  put(root, 'release-signed/desktop-latest.json', 'manifest');
   for (const file of ASSETS) put(root, `release-signed/release-assets/${file}`, 'bundle');
   succeeds(shell(root, `
 gh() {
@@ -205,6 +206,7 @@ main "$@"`, [command, '1.2.3']);
 
 test('a published release stops the retry path before it clobbers immutable assets', t => {
   const root = fixture(t);
+  put(root, 'release-signed/desktop-latest.json', 'manifest');
   put(root, 'release-signed/work/.completed-sign-updates');
   for (const file of ASSETS) put(root, `release-signed/release-assets/${file}`, 'bundle');
   const result = shell(root, `
@@ -223,6 +225,7 @@ create_release 1.2.3`);
 
 test('a draft release is repaired and published with a verified tag', t => {
   const root = fixture(t);
+  put(root, 'release-signed/desktop-latest.json', 'manifest');
   put(root, 'release-signed/work/.completed-sign-updates');
   for (const file of ASSETS) put(root, `release-signed/release-assets/${file}`, 'bundle');
   succeeds(shell(root, `
@@ -238,10 +241,22 @@ create_release 1.2.3`));
   assert.equal(calls.length, 2);
   assert.match(calls[0], /^upload .*--clobber/);
   assert.match(calls[1], /^edit .*--tag v1\.2\.3 --verify-tag --draft=false/);
+  assert.equal(readFileSync(join(root, 'server/public/desktop-latest.json'), 'utf8'), 'manifest');
+});
+
+test('a release that fails to publish leaves no manifest to deploy', t => {
+  const root = fixture(t);
+  put(root, 'release-signed/desktop-latest.json', 'manifest');
+  put(root, 'release-signed/work/.completed-sign-updates');
+  for (const file of ASSETS) put(root, `release-signed/release-assets/${file}`, 'bundle');
+  assert.notEqual(shell(root, 'gh() { [[ "$2" == view ]] || touch "$REPO_ROOT/tried"; return 1; }; create_release 1.2.3').status, 0);
+  assert.equal(existsSync(join(root, 'tried')), true);
+  assert.equal(existsSync(join(root, 'server')), false);
 });
 
 test('existing unexpected GitHub assets block release updates', t => {
   const root = fixture(t);
+  put(root, 'release-signed/desktop-latest.json', 'manifest');
   put(root, 'release-signed/work/.completed-sign-updates');
   for (const file of ASSETS) put(root, `release-signed/release-assets/${file}`, 'bundle');
   const result = shell(root, `
