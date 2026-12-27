@@ -1,7 +1,10 @@
 //! What Tauri has no API for, done on the webview's native handle: replacing a
-//! document-start script after the webview exists, reading the page title, and
-//! moving a mouse in one webview that is not the system's.
-//! Why each is needed: docs/specs/app-storage.rationale.md -> "Bridge".
+//! document-start script after the webview exists, reading the page title,
+//! moving and drawing a mouse in one webview that is not the system's,
+//! rounding a webview's corners, telling whether it has the keyboard, and the
+//! user agent a pane sends. Why the script and title are needed:
+//! docs/specs/app-storage.rationale.md -> "Bridge"; the mouse:
+//! docs/specs/gamepad-routing.rationale.md -> "Pointer mode".
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};

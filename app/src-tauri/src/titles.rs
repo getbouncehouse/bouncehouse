@@ -39,8 +39,6 @@ struct Session {
     id: String,
     profile: String,
     category: Category,
-    /// The title's own daily limit.
-    own_limit: Option<i64>,
     /// Play time counted since the last write to the store, toward the
     /// title and toward its category.
     title_ms: i64,
@@ -245,7 +243,6 @@ impl Titles {
             id: id.into(),
             profile: profile.into(),
             category,
-            own_limit: title.daily_limit_ms,
             title_ms: 0,
             category_ms: 0,
             counted: now,
@@ -293,9 +290,8 @@ impl Titles {
         count(&mut sessions);
         for session in sessions.iter_mut().flatten() {
             Self::flush(storage, session);
-            if let Ok(Some((title, category))) = Self::lookup(storage, &session.app, &session.id) {
+            if let Ok(Some((_, category))) = Self::lookup(storage, &session.app, &session.id) {
                 session.category = category;
-                session.own_limit = title.daily_limit_ms;
             }
             session.shown_minutes = None;
         }
