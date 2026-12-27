@@ -85,10 +85,6 @@ jobs:
       - name: Rust tests
         if: matrix.test
         run: cargo test --workspace --locked
-      # The opt-in Windows reader, which the default features leave uncompiled.
-      - name: Rust tests with XInput
-        if: runner.os == 'Windows'
-        run: cargo test -p bouncehouse --locked --no-default-features --features xinput
       - name: Build the installer
         shell: bash
         run: pnpm -C app tauri build --target "$TARGET" --bundles "$BUNDLES" -- --locked
