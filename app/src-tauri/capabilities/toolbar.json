@@ -17,6 +17,7 @@
     "allow-set-profile",
     "allow-switch-profile",
     "allow-add-profile",
+    "allow-set-kid-safe",
     "allow-show-report",
     "allow-grow-bar",
     "allow-toggle-screens",

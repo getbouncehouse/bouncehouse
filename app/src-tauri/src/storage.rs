@@ -202,6 +202,19 @@ impl Storage {
         bounce_store::browsing_bytes(&profile.browsing_id).ok_or_else(|| format!("the profile's browsing-data identifier {:?} is not 32 hex digits", profile.browsing_id))
     }
 
+    /// Whether kid safe is on for a profile. For one that isn't here, it is.
+    #[cfg(target_os = "macos")]
+    pub fn kid_safe(&self, profile: &str) -> bool {
+        read(&self.directory).profiles.iter().find(|p| p.id == profile).is_none_or(|p| p.kid_safe)
+    }
+
+    /// Turns kid safe on or off for a profile.
+    pub fn set_kid_safe(&self, profile: &str, on: bool) -> Result<(), String> {
+        self.refuse_unsaved()?;
+        lock(&self.store).set_kid_safe(profile, on).map_err(|e| e.to_string())?;
+        self.reload(None).map_err(|e| e.to_string())
+    }
+
     /// A new profile, on no pane yet. Its ID.
     pub fn add_profile(&self) -> Result<String, String> {
         self.refuse_unsaved()?;

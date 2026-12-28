@@ -66,6 +66,8 @@ pub enum Error {
     BadTitle,
     NoSuchTitle,
     BadLimit,
+    /// Kid safe cannot be turned off for a kid.
+    KidStaysSafe,
     Db(rusqlite::Error),
 }
 
@@ -84,6 +86,7 @@ impl fmt::Display for Error {
             Error::BadTitle => write!(f, "a title ID is 1 to {MAX_TITLE_ID_BYTES} bytes and a name 1 to {MAX_TITLE_NAME_CHARS} characters"),
             Error::NoSuchTitle => f.write_str("no such title"),
             Error::BadLimit => f.write_str("a daily limit cannot be negative"),
+            Error::KidStaysSafe => f.write_str("kid safe stays on for a kid"),
             Error::Db(e) => write!(f, "the store failed: {e}"),
         }
     }
@@ -169,6 +172,8 @@ pub struct Profile {
     pub color: String,
     pub avatar: String,
     pub role: Role,
+    /// Whether kid safe is on for it: always, for a kid.
+    pub kid_safe: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -371,6 +376,13 @@ ALTER TABLE device ADD COLUMN split TEXT;
 PRAGMA user_version = 4;
 ";
 
+/// Version 5: whether kid safe is on for an adult's profile. It is until
+/// someone turns it off.
+const SCHEMA_5: &str = "
+ALTER TABLE profile ADD COLUMN kid_safe INTEGER NOT NULL DEFAULT 1;
+PRAGMA user_version = 5;
+";
+
 pub struct Store {
     conn: Connection,
     household: String,
@@ -416,6 +428,9 @@ impl Store {
         if version < 4 {
             conn.execute_batch(&format!("BEGIN; {SCHEMA_4} COMMIT;"))?;
         }
+        if version < 5 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA_5} COMMIT;"))?;
+        }
         let household = conn.query_row("SELECT id FROM household", [], |r| r.get(0))?;
         let device = conn.query_row("SELECT id FROM device", [], |r| r.get(0))?;
         let mut store = Store { conn, household, device };
@@ -456,7 +471,7 @@ impl Store {
         )?;
         tx.execute("INSERT INTO device_profile (browsing_id, profile_id) VALUES (?1, ?2)", [browsing_id, id.as_str()])?;
         tx.commit()?;
-        Ok(Profile { id, browsing_id: browsing_id.into(), nickname, color: color.into(), avatar: avatar.into(), role: Role::Parent })
+        Ok(Profile { id, browsing_id: browsing_id.into(), nickname, color: color.into(), avatar: avatar.into(), role: Role::Parent, kid_safe: true })
     }
 
     /// The pilot profile: the one a new install has, and the left pane's in
@@ -468,21 +483,33 @@ impl Store {
     /// The profiles with browsing data on this device, oldest first.
     pub fn profiles(&self) -> Result<Vec<Profile>> {
         let mut query = self.conn.prepare(
-            "SELECT p.id, d.browsing_id, p.nickname, p.color, p.avatar, p.role
+            "SELECT p.id, d.browsing_id, p.nickname, p.color, p.avatar, p.role, p.kid_safe
              FROM profile p JOIN device_profile d ON d.profile_id = p.id ORDER BY p.rowid",
         )?;
         let rows = query.query_map([], |r| {
             let role: String = r.get(5)?;
+            let role = if role == "kid" { Role::Kid } else { Role::Parent };
             Ok(Profile {
                 id: r.get(0)?,
                 browsing_id: r.get(1)?,
                 nickname: r.get(2)?,
                 color: r.get(3)?,
                 avatar: r.get(4)?,
-                role: if role == "kid" { Role::Kid } else { Role::Parent },
+                role,
+                kid_safe: role == Role::Kid || r.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Turns kid safe on or off for a profile. A kid's stays on.
+    pub fn set_kid_safe(&mut self, profile: &str, on: bool) -> Result<()> {
+        let profile = self.profiles()?.into_iter().find(|p| p.id == profile).ok_or(Error::NoSuchProfile)?;
+        if !on && profile.role == Role::Kid {
+            return Err(Error::KidStaysSafe);
+        }
+        self.conn.execute("UPDATE profile SET kid_safe = ?2 WHERE id = ?1", params![profile.id, on])?;
+        Ok(())
     }
 
     /// The profile a pane is on: the one it was last put on, and the pilot
@@ -1051,7 +1078,8 @@ mod tests {
         store.allow_title("a", "rom", "Game", None, None).unwrap();
         assert_eq!(store.app_category("a").unwrap(), Choice { own: None, inherited: Category::Candy });
         let version: i64 = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
+        assert!(store.profiles().unwrap().iter().all(|p| p.kid_safe));
         assert_eq!(store.split().unwrap(), None);
         store.set_split("rows2").unwrap();
         drop(store);
@@ -1061,6 +1089,24 @@ mod tests {
         assert_eq!(store.split().unwrap().as_deref(), Some("rows2"));
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn kid_safe_is_on_until_an_adult_turns_it_off_and_always_on_for_a_kid() {
+        let mut store = Store::open_in_memory().unwrap();
+        let (adult, kid) = (store.pilot().unwrap(), store.add_profile().unwrap());
+        assert!(adult.kid_safe && kid.kid_safe);
+        for profile in [&adult, &kid] {
+            store.set_kid_safe(&profile.id, false).unwrap();
+        }
+        // Off, then made a kid's: on, whatever was stored.
+        store.conn.execute("UPDATE profile SET role = 'kid' WHERE id = ?1", [&kid.id]).unwrap();
+        let on = |store: &Store| store.profiles().unwrap().iter().map(|p| p.kid_safe).collect::<Vec<_>>();
+        assert_eq!(on(&store), [false, true]);
+        assert!(matches!(store.set_kid_safe(&kid.id, false), Err(Error::KidStaysSafe)));
+        assert!(matches!(store.set_kid_safe("nobody", false), Err(Error::NoSuchProfile)));
+        store.set_kid_safe(&adult.id, true).unwrap();
+        assert_eq!(on(&store), [true, true]);
     }
 
     #[test]

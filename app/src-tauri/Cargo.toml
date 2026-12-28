@@ -38,6 +38,10 @@ webview2-com = "0.39"
 windows-core = "0.62"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+bounce-kidsafe.workspace = true
+libc = "0.2"
+# A proxy for each pane: docs/specs/kid-safe.md.
+tauri = { version = "~2.13", features = ["macos-proxy"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSCell", "NSControl", "NSCursor", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageCell", "NSImageView", "NSResponder", "NSScreen", "NSView", "NSWindow", "objc2-core-graphics"] }
 objc2-core-foundation = "0.3"

@@ -4,6 +4,7 @@
 import { composeStories, setProjectAnnotations } from '@storybook/react-vite';
 import { afterEach, describe, it } from 'vitest';
 import preview from '../.storybook/preview';
+import * as blocked from '../stories/Blocked.stories';
 import * as controllerCheck from '../stories/ControllerCheck.stories';
 import * as emails from '../stories/Emails.stories';
 import * as retro from '../stories/Retro.stories';
@@ -32,4 +33,5 @@ runAll('Toolbar', toolbar);
 runAll('Screens', screens);
 runAll('Retro player', retro);
 runAll('Controller check', controllerCheck);
+runAll('Blocked', blocked);
 runAll('Emails', emails);

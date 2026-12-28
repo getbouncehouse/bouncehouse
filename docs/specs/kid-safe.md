@@ -1,0 +1,63 @@
+# Kid safe
+
+> - Owns **kid safe**: the bundle of protections it is, which profiles have it, how each platform applies it, and what happens when it fails. The code a parent sees is `docs/specs/startup.md` -> "Degraded start".
+
+## The bundle
+
+Kid safe is one switch for a profile. On, all of these hold; off, none do.
+
+| Protection | What it does |
+|---|---|
+| Locked search | Google, Bing, DuckDuckGo, Brave Search, Ecosia and YouTube connect to the server each runs for networks that force safe search, YouTube's at its strict level |
+| Blocked search | A search engine with no such server, or none seen to work, doesn't open |
+| Blocked web proxies | A site that opens any other site inside itself doesn't open |
+| Family filter | Every other site is checked with Cloudflare for Families before it opens; an adult or harmful one doesn't |
+
+- **Never turn one protection on or off by itself**, and never let a platform apply some of them and call it kid safe.
+- **Must decide with `bounce_kidsafe::decide` on every platform**, so that a site opens on all of them or on none.
+- **Must lock every host a site answers searches on**, including one that does not redirect to `www.`, as `ipv4.google.com` and `www2.bing.com` do not.
+- **Never lock a site before seeing its results change in a pane** (rationale).
+- **Must open nothing the filter has not answered for.** What it last said of a site stands while it can't be reached.
+- **Must send the filter a site's name and nothing else**: never the page's address, the profile, or anything that names the household.
+- **Never ask the filter about this computer or the home's own network**: their names stay in the home, and they open.
+- **Must still look a site's address up as the system does**, so a filter on the home's network counts too.
+- **Never promise it finds everything.** It misses new and obscure sites, adult posts on sites for everyone, what strangers say, and a site opened by its IP address.
+
+Source of truth: `decide` in `crates/bounce-kidsafe/src/lib.rs`; `rule` in `crates/bounce-kidsafe/src/rules.rs`; `Filter` in `crates/bounce-kidsafe/src/filter.rs`.
+
+## Which profiles
+
+- **Must have kid safe on for every profile until it is turned off for that one**, with no account.
+- **Never turn it off for a kid's profile**: the store refuses, and a profile that becomes a kid's has it whatever was stored.
+- **Must apply a change at once in every pane on the profile**: its open connections end and its pages load again. Other profiles' panes are not touched.
+- **Must let only the toolbar change it**, by the `set_kid_safe` command. No screen offers it yet, and nothing checks that a grown-up asked (**kid-safe-next**).
+
+Source of truth: `Store::set_kid_safe` in `crates/bounce-store/src/lib.rs`; `set_kid_safe` in `app/src-tauri/src/lib.rs`.
+
+## Platforms
+
+| Platform | Kid safe |
+|---|---|
+| macOS | A proxy for each profile ("The proxy") |
+| Windows | None: the setting is kept and does nothing (**kid-safe-next**) |
+
+## The proxy
+
+The app runs an HTTP CONNECT proxy on a loopback port for each profile a pane has been on, and every pane's webview is built to use its profile's, whether kid safe is on or off. The page's encryption runs through it untouched.
+
+- **Must build every pane's webview with its profile's proxy**, on a temporary profile too: WebKit keeps it on the browsing data, which panes on one profile share.
+- **Never decrypt a page's connection, and never log a host a pane asks for.**
+- **Must fail closed**: with no proxy, a pane loads no web page, whether kid safe is on or off. It never connects around it.
+- **Must listen on loopback only, and answer nothing but CONNECT**, so a page that fetches the port gets an error.
+- **Must raise the limit on open files at start** (rationale).
+- **Must show `app/blocked.html` in a pane that was opening a blocked site itself**, with the reason, whether it was typed, linked or redirected to; going back returns to the page before. A blocked part of a page is only left out.
+
+Source of truth: `serve` in `crates/bounce-kidsafe/src/proxy.rs`; `Proxies` in `app/src-tauri/src/kidsafe.rs`; `open_pane` and `show_blocked` in `app/src-tauri/src/lib.rs`.
+
+## Future
+
+**Scope: kid-safe-next** — near-term, in order:
+
+1. **Windows.** Try giving each profile its proxy in WebView2, on a real PC.
+2. **A setting for a grown-up's profile**, behind the parent gate **storage-next** brings.
+3. **iOS and Android**, with their apps. A WKWebView on iOS takes a proxy as a Mac's does; Android's proxy is for the whole app, so it needs another way to tell profiles apart.

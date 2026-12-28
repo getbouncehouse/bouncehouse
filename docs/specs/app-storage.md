@@ -81,7 +81,7 @@ One SQLite database the app owns, `store/household.sqlite3` in its local data di
 |---|---|
 | Household | Its ID. Created at first launch. |
 | Device | Its ID and name, each profile's browsing-data identifier, and each pane's profile. |
-| Profile | Its household-wide ID, nickname, color, avatar, and parent or kid role. |
+| Profile | Its household-wide ID, nickname, color, avatar, parent or kid role, and whether kid safe is on (`docs/specs/kid-safe.md` -> "Which profiles"). |
 | App | Its ID, title and URL scope. |
 | Entry | The current value or deletion, with its metadata. |
 | Prior version | The last five values an entry had on this device. |
