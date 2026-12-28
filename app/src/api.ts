@@ -82,6 +82,8 @@ export interface ToolbarState extends Record<PaneName, PaneState> {
   saving: boolean;
   /** What isn't working, oldest first. */
   problems: Problem[];
+  /** A newer version of the app, once a check has found one: not asked for, downloading, or installed as the app closes. */
+  update: { version: string; status: 'available' | 'downloading' | 'ready' } | null;
 }
 
 export const getState = () => invoke<ToolbarState>('get_state');
@@ -124,5 +126,9 @@ export const growBar = (pane: PaneName | null, height: number) => invoke<void>('
 export const showReport = (open: boolean) => invoke<void>('show_report', { open });
 /** Opens the issue search for a problem's code in the system browser. */
 export const openIssueSearch = (code: string) => invoke<void>('open_issue_search', { code });
+/** Downloads the update on offer, which installs as the app closes. */
+export const approveUpdate = () => invoke<void>('approve_update');
+/** Installs the downloaded update now, and opens the app again. */
+export const restartToUpdate = () => invoke<void>('restart_to_update');
 /** Puts a problem's details on the system clipboard. */
 export const copyDetails = (problem: Problem) => invoke<void>('copy_details', { code: problem.code, pane: problem.pane });

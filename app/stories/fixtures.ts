@@ -40,6 +40,7 @@ export function household(over: Partial<ToolbarState> = {}): ToolbarState {
     categories: { default: 'candy', limits: { candy: 60 * 60_000, veggies: null } },
     saving: true,
     problems: [],
+    update: null,
     ...over,
   };
 }
@@ -53,6 +54,10 @@ const WORDS: Record<string, [title: string, body: string]> = {
   'BH-PROFILE-OPEN': [
     '{pane} pane is on a temporary player.',
     "Bounce House couldn't open this player's sign-ins and site data, so the pane uses a temporary set that is gone when Bounce House closes. Games still play there, and progress saved in Bounce House still goes to the player. Their data was left as it was.",
+  ],
+  'BH-UPDATE': [
+    "The update didn't install.",
+    'Bounce House is still the version it was, and everything in it still works. It offers the update again the next time it is opened.',
   ],
   'BH-PADS': ['Controllers are off.', "Bounce House couldn't read game controllers. The panes still work with a mouse and keyboard."],
 };

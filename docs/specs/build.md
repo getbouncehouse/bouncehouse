@@ -1,6 +1,6 @@
 # Build
 
-> Owns the build targets, what CI checks and produces, and the identifiers a release must keep. How to run things locally is `AGENTS.md`.
+> Owns the build targets, what CI checks and produces, and the identifiers a release must keep. How a release is made is `docs/specs/release.md`. How to run things locally is `AGENTS.md`.
 
 ## Targets
 
@@ -23,17 +23,16 @@
 
 - **Must pin every action to a full commit SHA**, its release tag in a trailing comment. The `tend-*.yaml` workflows are generated from `.config/tend.yaml` and pin tend itself by release.
 - **Must build with `--locked`**: `Cargo.lock` and `pnpm-lock.yaml` are committed and CI never resolves anew.
-- **Installers are unsigned**: macOS Gatekeeper and Windows SmartScreen warn on first open (**release**).
+- **CI's installers are unsigned**: macOS Gatekeeper and Windows SmartScreen warn on first open.
 
 ## Identifiers
 
 - **Never change the bundle identifier `com.bouncehousebrowser.desktop`**: it names the app's data directory on both platforms, so a new one starts every user with empty profiles.
+- **Never change `publisher` or `productName` in `app/src-tauri/tauri.conf.json`**: they name the Windows registry keys an update finds the installed app by.
 
 ## Future
 
 **Scope: release** — in order:
 
-1. **Signing.** Apple Developer ID signing and notarization; Windows Authenticode.
-2. **A release workflow** on a version tag: signed installers attached to a GitHub release, plus updater artifacts.
-3. **Windows on ARM**: `aarch64-pc-windows-msvc` as a fourth build row, tested on a `windows-11-arm` runner.
-4. **Run the Intel build**, on an Intel runner or a physical Mac, before the first public release.
+1. **Windows on ARM**: `aarch64-pc-windows-msvc` as a fourth build row, tested on a `windows-11-arm` runner.
+2. **Run the Intel build**, on an Intel runner or a physical Mac, before the first public release.

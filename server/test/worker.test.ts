@@ -56,7 +56,7 @@ async function elapse(url: string, minutes: number) {
 }
 
 /** The production Worker in workerd, on its own Postgres, with stand-ins for Postmark and the providers. */
-async function start(enabled: readonly Ours[] = ours) {
+async function start(enabled: readonly Ours[] = ours, files: Record<string, unknown> = {}) {
   const context = await createTestContext({ migrations });
   cleanups.push(() => context.close());
   const provider = await mockOAuthServer({ betterAuth: true });
@@ -105,8 +105,12 @@ async function start(enabled: readonly Ours[] = ours) {
       // Docker publishes Postgres on IPv4 only, and on Windows workerd hangs on `localhost`'s IPv6 address.
       hyperdrives: { HYPERDRIVE: context.database.url.replace('localhost', '127.0.0.1') },
       serviceBindings: {
-        ASSETS: () =>
-          new WorkerResponse('<!doctype html>', { headers: { 'content-type': 'text/html' } }),
+        ASSETS: (request: WorkerRequest) => {
+          const file = files[new URL(request.url).pathname];
+          return file
+            ? WorkerResponse.json(file)
+            : new WorkerResponse('<!doctype html>', { headers: { 'content-type': 'text/html' } });
+        },
       },
       outboundService,
     } as Parameters<typeof convertV4MiniflareOptions>[0]),
@@ -292,6 +296,16 @@ test('only providers with credentials are offered', async () => {
   const parent = browser();
   expect(await (await parent.request('/api/providers')).json()).toEqual(['google']);
   expect((await parent.post('sign-in/social', { provider: 'facebook' })).ok).toBe(false);
+});
+
+test('the update manifest is served as deployed, and is missing rather than the page', async () => {
+  const path = '/desktop-latest.json';
+  const none = await start();
+  expect((await none.worker.dispatchFetch(origin + path)).status).toBe(404);
+  const manifest = { version: '1.2.3' };
+  const some = await start(ours, { [path]: manifest });
+  const served = await some.worker.dispatchFetch(origin + path);
+  expect([served.status, await served.json()]).toEqual([200, manifest]);
 });
 
 test('other sites and other hostnames are refused, and pages carry the policy', async () => {
