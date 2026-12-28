@@ -22,6 +22,7 @@ serde_json.workspace = true
 # Child webviews (Window::add_child) are behind Tauri's `unstable` feature, so
 # the minor version is pinned: docs/specs/panes.md -> "Window".
 tauri = { version = "~2.13", features = ["unstable"] }
+tauri-plugin-updater = "2.14"
 # On Windows, XInput and not gilrs's default, Windows.Gaming.Input:
 # docs/specs/gamepad-routing.md -> "Device reader".
 gilrs = { version = "0.11", default-features = false, features = ["xinput"] }

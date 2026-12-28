@@ -141,6 +141,9 @@ export function mockBackend(backend: Backend) {
         case 'close_screens':
           state.screens = false;
           break;
+        case 'approve_update':
+          state.update!.status = 'downloading';
+          break;
         case 'set_split':
           state.split = args.split as SplitName;
           state.screens = false;

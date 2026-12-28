@@ -1,6 +1,6 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { ReactNode } from 'react';
-import { toggleScreens, type ToolbarState } from './api';
+import { approveUpdate, restartToUpdate, toggleScreens, type ToolbarState } from './api';
 import { screensText, splitOf } from './split';
 
 /** Whose window buttons: a Mac draws its own over the left of the title bar; elsewhere the title bar has them. */
@@ -10,12 +10,28 @@ export const thisPlatform = (): Platform => (/Macintosh/.test(navigator.userAgen
 
 const act = (action: 'minimize' | 'toggleMaximize' | 'close') => () => void getCurrentWindow()[action]();
 
+/** A newer version of the app: a press downloads it, and once it is ready another restarts into it. */
+function UpdateButton({ update }: { update: NonNullable<ToolbarState['update']> }) {
+  const [text, title, press] = {
+    available: ['Update', `Bounce House ${update.version} is out. Click to download it; it installs when you close Bounce House.`, approveUpdate],
+    downloading: ['Updating…', `Downloading Bounce House ${update.version}`, undefined],
+    ready: ['Restart to update', `Bounce House ${update.version} is ready. It installs when you close Bounce House, or click to restart now.`, restartToUpdate],
+  }[update.status] as [string, string, (() => Promise<void>) | undefined];
+  return (
+    // A failure to install shows as a problem, so nothing is said here.
+    <button type="button" className="update" title={title} disabled={!press} onClick={() => void press?.().catch(() => {})}>
+      {text}
+    </button>
+  );
+}
+
 /** The window's title bar, which drags it. Its controls sit at the right, after `children`. */
 export function Titlebar({ state, platform, children }: { state: ToolbarState | null; platform: Platform; children?: ReactNode }) {
   return (
     <div className={`titlebar ${platform}`} data-tauri-drag-region="deep">
       <span className="titlebar-name">Bounce House</span>
       {children}
+      {state?.update && <UpdateButton update={state.update} />}
       {state && (
         <button
           type="button"

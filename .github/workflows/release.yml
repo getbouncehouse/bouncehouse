@@ -1,0 +1,117 @@
+# A version tag: builds each target unsigned, and attests and uploads what
+# scripts/sign-and-deploy.sh then verifies, signs and publishes from a Mac
+# (docs/specs/release.md). No signing key is ever here.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.artifact }}
+    # Admits `v*` tags alone, which only admins can create, so no other ref
+    # mints the provenance token `id-token: write` allows. It holds no secrets.
+    environment:
+      name: release-attest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+            artifact: win-x64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app
+            artifact: mac-aarch64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app
+            artifact: mac-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
+      RELEASE_DIR: target/${{ matrix.target }}/release
+    # No cache in any step: a release restores nothing another ref's run could
+    # have written.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Check the tag is this version
+        shell: bash
+        run: node scripts/release-check.mjs tag "$GITHUB_REF_NAME"
+      - name: Install Rust stable
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target "$TARGET"
+          rustup default stable
+      - run: pnpm install --frozen-lockfile
+      - name: Build the app
+        shell: bash
+        run: pnpm -C app tauri build --target "$TARGET" --bundles "$BUNDLES" -- --locked
+      - name: Copy the NSIS plugin the installer is rebuilt with
+        if: matrix.bundles == 'nsis'
+        shell: bash
+        # The bundler caches it by version, so match the version rather than pin it here.
+        run: |
+          shopt -s nullglob
+          dlls=("$LOCALAPPDATA"/tauri/NSIS-plugins/nsis_tauri_utils-*/Plugins/x86-unicode/nsis_tauri_utils.dll)
+          if (( ${#dlls[@]} != 1 )); then
+            echo "Expected one cached nsis_tauri_utils.dll, found ${#dlls[@]}: ${dlls[*]}" >&2
+            exit 1
+          fi
+          mkdir -p "$RELEASE_DIR/nsis/x64/plugins"
+          cp "${dlls[0]}" "$RELEASE_DIR/nsis/x64/plugins/"
+      - name: Generate artifact manifest
+        shell: bash
+        # At the repo root, so the artifact's paths start there. The ZIP an
+        # artifact travels in loses executable bits, so what had them is
+        # listed, and hashed with the rest.
+        run: |
+          set -euo pipefail
+          sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi; }
+          manifest=artifact-manifest.sha256
+          executables=artifact-executables.txt
+          : > "$executables"
+          for path in "$RELEASE_DIR/bouncehouse.exe" "$RELEASE_DIR/nsis" "$RELEASE_DIR/bundle/nsis" "$RELEASE_DIR/bundle/macos"; do
+            if [[ -e "$path" ]]; then find "$path" -type f -print; fi
+          done | sort -u | while IFS= read -r file; do
+            if [[ -x "$file" ]]; then printf '%s\n' "$file" >> "$executables"; fi
+            sha256 "$file"
+          done > "$manifest"
+          [[ -s "$manifest" ]]
+          sha256 "$executables" >> "$manifest"
+          cat "$manifest"
+      - name: Attest artifact manifest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artifact-manifest.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          if-no-files-found: error
+          # A dotfile dropped here is still in the manifest, and would fail verification.
+          include-hidden-files: true
+          path: |
+            artifact-manifest.sha256
+            artifact-executables.txt
+            ${{ env.RELEASE_DIR }}/bouncehouse.exe
+            ${{ env.RELEASE_DIR }}/nsis/**
+            ${{ env.RELEASE_DIR }}/bundle/nsis/**
+            ${{ env.RELEASE_DIR }}/bundle/macos/**

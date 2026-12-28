@@ -2,8 +2,9 @@
  * The plumbing the repo's lints share: the repo root, EOL-normalized reads,
  * and the tracked-file list. Rules and patterns stay in each lint.
  */
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,4 +39,27 @@ let trackedCache = null;
 export function trackedFiles() {
   trackedCache ??= gitPaths();
   return trackedCache;
+}
+
+/** The script a workflow's named step runs, for a test to run too. */
+export function workflowRunBlock(workflow, stepName) {
+  const step = workflow.indexOf(`      - name: ${stepName}\n`);
+  if (step < 0) throw new Error(`missing workflow step: ${stepName}`);
+  const next = workflow.indexOf('\n      - ', step + 1);
+  const marker = '        run: |\n';
+  const start = workflow.indexOf(marker, step);
+  if (start < 0 || (next >= 0 && start > next)) throw new Error(`missing run block for workflow step: ${stepName}`);
+  const body = [];
+  for (const line of workflow.slice(start + marker.length).split('\n')) {
+    if (line && !line.startsWith('          ')) break;
+    body.push(line.slice(10));
+  }
+  return body.join('\n');
+}
+
+/** A temp directory removed when the test finishes. */
+export function tempDir(t, prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
 }

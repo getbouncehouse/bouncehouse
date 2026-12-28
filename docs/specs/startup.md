@@ -13,6 +13,7 @@ The app always starts: each failure costs the least it can, and the rest runs. E
 | `BH-PANE-OPEN` | A pane's webview, on its profile and on a temporary one | Everything but that pane |
 | `BH-PADS` | The controller reader, at start or later | Every pane, by mouse and keyboard |
 | `BH-PLAY-TIME` | The play-time counter, at start or later | Every pane, with daily limits off |
+| `BH-UPDATE` | Installing an update (`docs/specs/release.md` -> "Updating an installed app") | Everything, at the version it was |
 | `BH-TOOLBAR` | The toolbar's webview | Every pane, pads on their default routes |
 | `BH-WEBVIEW` | Every webview | Nothing |
 | `BH-WINDOW` | The window | Nothing |
@@ -61,6 +62,7 @@ Source of truth: `log` and `install_panic_hook` in `app/src-tauri/src/problems.r
 | `pads` | `BH-PADS` at start |
 | `pads-panic` | `BH-PADS` from a panic holding the router's lock |
 | `play-time` | `BH-PLAY-TIME`, a second after start |
+| `update` | `BH-UPDATE` |
 | `toolbar` | `BH-TOOLBAR` |
 | `webview` | `BH-WEBVIEW` |
 | `window` | `BH-WINDOW` |

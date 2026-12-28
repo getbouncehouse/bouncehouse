@@ -29,6 +29,7 @@ Source of truth: `app` in `server/worker/app.ts`; `server/wrangler.jsonc`; `serv
 
 `pnpm -C server run deploy` builds the page and deploys the Worker by hand; CI only tests. Migrations run first, with `pnpm -C server db:migrate --env-file .env.production`.
 
+- **Must deploy from an up-to-date `main`.** An older one also withdraws the newest update (`docs/specs/release.md` -> "Update manifest").
 - **Must keep Hyperdrive's query caching off**, or a revoked login keeps working.
 - **Must give migrations Neon's direct connection string**, never the pooled one.
 - **Must replace Apple's client secret before 180 days**: it is a signed token, made by `server/scripts/apple-secret.mjs`, and Apple sign-in stops when it expires. Microsoft's expires too, on the date chosen when it was made.

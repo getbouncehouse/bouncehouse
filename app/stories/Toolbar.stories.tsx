@@ -201,6 +201,24 @@ export const AnswerFails: Story = {
   },
 };
 
+// --- Updating the app ------------------------------------------------------
+
+export const UpdateAvailable: Story = { parameters: backend({ state: household({ update: { version: '0.2.0', status: 'available' } }) }) };
+
+export const UpdateDownloading: Story = {
+  parameters: UpdateAvailable.parameters,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Update' }));
+    await expect(await canvas.findByRole('button', { name: 'Updating…' })).toBeDisabled();
+  },
+};
+
+export const UpdateReady: Story = { parameters: backend({ state: household({ update: { version: '0.2.0', status: 'ready' } }) }) };
+
+export const UpdateFailed: Story = {
+  parameters: backend({ state: household({ problems: [problem('BH-UPDATE', 'updating from 0.1.0 to 0.2.0: the installer did not finish')] }) }),
+};
+
 // --- What isn't working ----------------------------------------------------
 
 const storeOpen = problem('BH-STORE-OPEN', 'database disk image is malformed');
