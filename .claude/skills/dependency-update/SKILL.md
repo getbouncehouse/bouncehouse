@@ -49,6 +49,7 @@ Minimum age of a routine release: a patch 1 day, a minor 3 days, a major 14 days
 - **Cargo**: `cargo update -p <crate>`, and edit `Cargo.toml` only when its range refuses the release.
 - **Release age**: pnpm enforces only the one-day floor and Cargo none here, so check dates with `npm view <pkg> time --json` and on crates.io. Never pass a flag that skips the cooldown.
 - Read the lockfile diff before committing: every changed package must be one you meant to move, or a dependency of one.
+- **Merging `main` into a dependency PR**: resolve `package.json` and `pnpm-workspace.yaml` by hand, take `main`'s `pnpm-lock.yaml`, then run the PR's update again for every package its body lists, as above, pinned to the listed version (`<pkg>@<version>`) so the rerun can't move past it. pnpm refuses a version for a package that is only transitive: leave it off, and check where it landed. Do the same with `Cargo.lock`, using `cargo update -p <crate> --precise <version>`. Re-resolving `main`'s lockfile alone leaves a lockfile-only bump at the old version wherever the range still admits it, and CI stays green. Before pushing, check the lockfile diff against `main` moves each listed package to its listed version.
 - Run the tests of each part whose dependencies moved. CI runs the rest, the Windows and macOS builds included.
 
 The PR body lists each package with its old and new version, and anything in the release notes that affects how we use it.
