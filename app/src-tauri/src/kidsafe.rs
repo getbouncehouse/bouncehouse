@@ -79,6 +79,32 @@ pub fn blocked_page(app: &Url, site: &Url, why: Why) -> Option<Url> {
     Some(page)
 }
 
+/// The site that a pane showing the blocked page was opening. None for any
+/// other page.
+pub fn blocked_site(app: &Url, page: &Url) -> Option<Url> {
+    let ours = app.join(BLOCKED_PAGE).ok()?;
+    if (page.scheme(), page.host(), page.port(), page.path()) != (ours.scheme(), ours.host(), ours.port(), ours.path()) {
+        return None;
+    }
+    let site: Url = page.query_pairs().find(|(name, _)| name == "to")?.1.parse().ok()?;
+    matches!(site.scheme(), "http" | "https").then_some(site)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_apps_blocked_page_names_a_blocked_site() {
+        let url = |s: &str| s.parse::<Url>().unwrap();
+        let (app, site) = (url("tauri://localhost"), url("https://a.example/x?y=1&z=2"));
+        assert_eq!(blocked_site(&app, &blocked_page(&app, &site, Why::Filter).unwrap()), Some(site));
+        for other in ["tauri://localhost/padtest.html?to=https://a.example/", "https://b.example/blocked.html?to=https://a.example/", "tauri://localhost/blocked.html?to=javascript:1", "tauri://localhost/blocked.html"] {
+            assert_eq!(blocked_site(&app, &url(other)), None, "{other}");
+        }
+    }
+}
+
 /// An app opened from the Finder may have 256 files open, and each connection
 /// a page makes now takes two of them: four panes of games use that up.
 fn allow_many_connections() {

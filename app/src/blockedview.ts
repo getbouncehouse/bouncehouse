@@ -17,7 +17,7 @@ const WHY: Record<string, (site: string) => [title: string, body: string]> = {
   search: (site) => [`${site} is blocked`, 'This search engine has no safe search that stays on. Google, Bing and DuckDuckGo work.'],
   proxy: (site) => [`${site} is blocked`, 'It can open any other site, even blocked ones.'],
   filter: (site) => [`${site} is blocked`, 'It’s on a list of sites that aren’t for kids or aren’t safe.'],
-  unchecked: (site) => [`Couldn’t check ${site}`, 'Each site is checked before it opens, and the check isn’t answering. See if this computer is online, then try again.'],
+  unchecked: (site) => [`Couldn’t check ${site}`, 'Each site is checked before it opens, and the check isn’t answering. This computer may be offline, or its network may block the check.'],
 };
 
 export function blockedHtml(search: string): string {

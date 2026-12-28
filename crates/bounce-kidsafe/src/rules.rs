@@ -33,8 +33,11 @@ const PROXIES: [&str; 26] = [
     "steganos.com", "unblockvideos.com", "vpnbook.com", "whoer.net", "zalmos.com", "zend2.com", "megaproxy.com", "anonymouse.org",
 ];
 
-/// Names only a home's own network gives, which no filter knows.
-const HOME: [&str; 6] = ["localhost", "local", "lan", "internal", "home.arpa", "test"];
+/// Names that a home's own network gives, which no filter knows: endings that
+/// are nobody's on the internet, and the ones routers are sold with.
+const HOME: [&str; 13] = [
+    "localhost", "local", "lan", "internal", "home.arpa", "test", "home", "corp", "intranet", "private", "localdomain", "fritz.box", "speedport.ip",
+];
 
 /// What is known of a host, however it is written.
 pub fn rule(host: &str) -> Rule {
@@ -123,7 +126,7 @@ mod tests {
 
     #[test]
     fn this_computer_and_this_home_are_open() {
-        for host in ["localhost", "127.0.0.1", "::1", "[::1]", "192.168.1.20", "nas", "nas.local", "game.localhost", "router.lan."] {
+        for host in ["localhost", "127.0.0.1", "::1", "[::1]", "192.168.1.20", "nas", "nas.local", "game.localhost", "router.lan.", "fritz.box", "nas.fritz.box", "tv.home"] {
             assert_eq!(rule(host), Rule::Open, "{host}");
         }
     }

@@ -570,12 +570,17 @@ async fn add_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared
     result
 }
 
+/// Where the app's own pages are.
+#[cfg(target_os = "macos")]
+fn own_pages<R: Runtime>(app: &AppHandle<R>) -> Option<Url> {
+    if tauri::is_dev() { app.config().build.dev_url.clone() } else { "tauri://localhost".parse().ok() }
+}
+
 /// Shows the page that says so in each pane on `profile` that is opening
 /// `host` itself. A part of a page that is blocked is only left out.
 #[cfg(target_os = "macos")]
 fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, profile: &str, host: &str, why: bounce_kidsafe::Why) {
-    let home = if tauri::is_dev() { app.config().build.dev_url.clone() } else { "tauri://localhost".parse().ok() };
-    let Some(home) = home else { return };
+    let Some(home) = own_pages(app) else { return };
     for pane in Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane) == profile) {
         let Some(webview) = app.get_webview(pane.label()) else { continue };
         // While a page is opening, its address is the webview's already.
@@ -598,7 +603,13 @@ async fn set_kid_safe<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Share
         shared.proxies.set(&profile, shared.storage.kid_safe(&profile));
         let on_it = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane) == profile);
         for webview in on_it.filter_map(|pane| app.get_webview(pane.label())) {
-            webview.eval("location.reload()").map_err(|e| e.to_string())?;
+            let page = webview.url().ok();
+            match own_pages(&app).zip(page).and_then(|(own, page)| kidsafe::blocked_site(&own, &page)) {
+                // The page that says a site is blocked may no longer be true of it.
+                Some(site) => webview.navigate(site),
+                None => webview.eval("location.reload()"),
+            }
+            .map_err(|e| e.to_string())?;
         }
     }
     #[cfg(not(target_os = "macos"))]

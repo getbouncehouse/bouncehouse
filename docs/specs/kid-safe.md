@@ -17,9 +17,9 @@ Kid safe is one switch for a profile. On, all of these hold; off, none do.
 - **Must decide with `bounce_kidsafe::decide` on every platform**, so that a site opens on all of them or on none.
 - **Must lock every host a site answers searches on**, including one that does not redirect to `www.`, as `ipv4.google.com` and `www2.bing.com` do not.
 - **Never lock a site before seeing its results change in a pane** (rationale).
-- **Must open nothing the filter has not answered for.** What it last said of a site stands while it can't be reached.
+- **Must open nothing the filter has not answered for.** What it last said of a site stands while it can't be reached, so on a network that blocks Cloudflare's resolvers no new site opens.
 - **Must send the filter a site's name and nothing else**: never the page's address, the profile, or anything that names the household.
-- **Never ask the filter about this computer or the home's own network**: their names stay in the home, and they open.
+- **Never ask the filter about this computer, or a name the home's network gives by a usual ending** (`HOME` in `rules.rs`): they open. A home that names its devices some other way has those names sent.
 - **Must still look a site's address up as the system does**, so a filter on the home's network counts too.
 - **Never promise it finds everything.** It misses new and obscure sites, adult posts on sites for everyone, what strangers say, and a site opened by its IP address.
 
@@ -29,7 +29,7 @@ Source of truth: `decide` in `crates/bounce-kidsafe/src/lib.rs`; `rule` in `crat
 
 - **Must have kid safe on for every profile until it is turned off for that one**, with no account.
 - **Never turn it off for a kid's profile**: the store refuses, and a profile that becomes a kid's has it whatever was stored.
-- **Must apply a change at once in every pane on the profile**: its open connections end and its pages load again. Other profiles' panes are not touched.
+- **Must apply a change at once in every pane on the profile**: its open connections end and its pages load again, a blocked site's page trying the site. Other profiles' panes are not touched.
 - **Must let only the toolbar change it**, by the `set_kid_safe` command. No screen offers it yet, and nothing checks that a grown-up asked (**kid-safe-next**).
 
 Source of truth: `Store::set_kid_safe` in `crates/bounce-store/src/lib.rs`; `set_kid_safe` in `app/src-tauri/src/lib.rs`.
