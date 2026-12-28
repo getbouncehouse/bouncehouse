@@ -114,12 +114,13 @@ function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarS
   const picker = useRef<HTMLInputElement>(null);
   useEffect(() => {
     // The native event: it fires once the picker closes, React's on every drag.
+    // The picker is keyed by the color, so a saved color is a new input to listen to.
     const input = picker.current;
     if (!input) return;
     const commit = () => run(setProfile(pane, { color: input.value }));
     input.addEventListener('change', commit);
     return () => input.removeEventListener('change', commit);
-  }, [pane, current?.id]);
+  }, [pane, current?.id, current?.color]);
   return (
     <section className="panel profiles" role="dialog" aria-label={`${paneText(state.split, pane)} player`}>
       <div className="profile-list" role="group" aria-label="Players">
