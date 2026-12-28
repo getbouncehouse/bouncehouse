@@ -95,6 +95,13 @@ impl Shared {
         problems.push(problem);
     }
 
+    /// A pane's webview closed: its page counts no more play time, and the
+    /// toolbar shows no address for it until another page loads there.
+    fn page_gone(&self, pane: Pane) {
+        self.titles.page_left(&self.storage, pane);
+        lock(&self.urls)[pane.index()].clear();
+    }
+
     /// A pane opened, on its own profile or a temporary one: what was wrong
     /// with the webview it had no longer is.
     fn pane_opened(&self, pane: Pane, temporary: bool) {
@@ -349,13 +356,13 @@ fn change_split<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, split: Spl
             }
             lock(&shared.was_at)[pane.index()] = url;
         }
-        shared.titles.page_left(&shared.storage, pane);
-        lock(&shared.urls)[pane.index()].clear();
+        shared.page_gone(pane);
         shared.pane_opened(pane, false);
         shared.storage.pane_replaced(pane);
     }
     let changed = lock(&shared.router).set_open(split.open());
-    apply_layout(&window, shared).map_err(|e| e.to_string())?;
+    // Carry on past it: the split is already recorded, so its panes must open.
+    let laid_out = apply_layout(&window, shared).map_err(|e| format!("the panes could not be laid out: {e}"));
     for pane in Pane::ALL.into_iter().filter(|pane| split.shows(*pane) && !was.shows(*pane)) {
         if app.get_webview(pane.label()).is_some() {
             continue;
@@ -369,7 +376,7 @@ fn change_split<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, split: Spl
     push_snapshots(app, shared, changed);
     drive_pointers(app, shared, false);
     shared.storage.remember_split(split);
-    closed
+    laid_out.and(closed)
 }
 
 /// A new pane's webview opened on the start page. It goes to an address only
@@ -579,6 +586,7 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
         }
     };
     close()?;
+    shared.page_gone(pane);
     let switched = forced(&format!("profile-{pane}"))
         .and_then(|()| forced(&format!("pane-{pane}")))
         .and_then(|()| open_pane(&window, shared, pane, Some(browsing)).map(drop))
