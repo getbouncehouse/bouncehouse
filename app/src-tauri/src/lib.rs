@@ -9,6 +9,7 @@ mod native;
 mod problems;
 mod storage;
 mod titles;
+mod updates;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -58,6 +59,7 @@ pub struct Shared {
     screens: Mutex<(bool, Option<Instant>)>,
     storage: storage::Storage,
     titles: titles::Titles,
+    updates: updates::Updates,
     /// What isn't working this run: one per code and pane.
     problems: Mutex<Vec<Problem>>,
     /// Each pane open on a temporary profile in place of its own.
@@ -81,6 +83,7 @@ impl Shared {
             screens: Mutex::new((false, None)),
             storage,
             titles: titles::Titles::default(),
+            updates: updates::Updates::default(),
             problems: Mutex::new(Vec::new()),
             temporary: Mutex::default(),
             report_open: AtomicBool::new(false),
@@ -93,6 +96,13 @@ impl Shared {
         let mut problems = lock(&self.problems);
         problems.retain(|p| (p.code, &p.pane) != (problem.code, &problem.pane));
         problems.push(problem);
+    }
+
+    /// A pane's webview closed: its page counts no more play time, and the
+    /// toolbar shows no address for it until another page loads there.
+    fn page_gone(&self, pane: Pane) {
+        self.titles.page_left(&self.storage, pane);
+        lock(&self.urls)[pane.index()].clear();
     }
 
     /// A pane opened, on its own profile or a temporary one: what was wrong
@@ -141,6 +151,8 @@ struct ToolbarState {
     saving: bool,
     /// What isn't working, oldest first.
     problems: Vec<Problem>,
+    /// A newer version of the app, once a check has found one.
+    update: Option<updates::Summary>,
 }
 
 fn toolbar_state(shared: &Shared) -> ToolbarState {
@@ -157,7 +169,7 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
     let problems = lock(&shared.problems).clone();
     let categories = titles::categories(&shared.storage);
     let (split, screens) = (lock(&shared.split).name(), lock(&shared.screens).0);
-    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, third, fourth, split, screens, categories, saving: shared.storage.saving, problems }
+    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, third, fourth, split, screens, categories, saving: shared.storage.saving, problems, update: shared.updates.summary() }
 }
 
 /// Tell the toolbar, and only the toolbar, what changed.
@@ -349,13 +361,13 @@ fn change_split<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, split: Spl
             }
             lock(&shared.was_at)[pane.index()] = url;
         }
-        shared.titles.page_left(&shared.storage, pane);
-        lock(&shared.urls)[pane.index()].clear();
+        shared.page_gone(pane);
         shared.pane_opened(pane, false);
         shared.storage.pane_replaced(pane);
     }
     let changed = lock(&shared.router).set_open(split.open());
-    apply_layout(&window, shared).map_err(|e| e.to_string())?;
+    // Carry on past it: the split is already recorded, so its panes must open.
+    let laid_out = apply_layout(&window, shared).map_err(|e| format!("the panes could not be laid out: {e}"));
     for pane in Pane::ALL.into_iter().filter(|pane| split.shows(*pane) && !was.shows(*pane)) {
         if app.get_webview(pane.label()).is_some() {
             continue;
@@ -369,7 +381,7 @@ fn change_split<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, split: Spl
     push_snapshots(app, shared, changed);
     drive_pointers(app, shared, false);
     shared.storage.remember_split(split);
-    closed
+    laid_out.and(closed)
 }
 
 /// A new pane's webview opened on the start page. It goes to an address only
@@ -579,6 +591,7 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
         }
     };
     close()?;
+    shared.page_gone(pane);
     let switched = forced(&format!("profile-{pane}"))
         .and_then(|()| forced(&format!("pane-{pane}")))
         .and_then(|()| open_pane(&window, shared, pane, Some(browsing)).map(drop))
@@ -696,7 +709,7 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
     let window = forced("window")
         .and_then(|()| {
             let builder = WindowBuilder::new(app, WINDOW)
-                .title("Bounce House")
+                .title("Bounce House Browser")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(640.0, 392.0);
             // The toolbar draws the title bar. A Mac draws its own buttons
@@ -795,7 +808,8 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
         alert::fatal(&problem);
     }
     gamepad::spawn(app.handle().clone(), shared.clone());
-    titles::spawn(app.handle().clone(), shared);
+    titles::spawn(app.handle().clone(), shared.clone());
+    updates::spawn(app.handle().clone(), shared);
 }
 
 pub fn run() {
@@ -826,9 +840,12 @@ pub fn run() {
         close_screens,
         set_split,
         open_issue_search,
-        copy_details
+        copy_details,
+        updates::approve_update,
+        updates::restart_to_update
     ]);
-    let ran = tauri::Builder::default()
+    let built = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // A pane's one call is taken here, not as a generated command: who is
         // calling must be read as the message arrives, before any thread hop.
         .invoke_handler(move |invoke| {
@@ -843,8 +860,13 @@ pub fn run() {
             setup(app);
             Ok(())
         })
-        .run(tauri::generate_context!());
-    if let Err(e) = ran {
-        alert::fatal(&Problem::new(Code::Start, None, &e.to_string()));
+        .build(tauri::generate_context!());
+    match built {
+        Ok(app) => app.run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                updates::install_at_exit(app);
+            }
+        }),
+        Err(e) => alert::fatal(&Problem::new(Code::Start, None, &e.to_string())),
     }
 }

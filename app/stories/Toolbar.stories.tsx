@@ -80,6 +80,20 @@ export const PickingAPlayer: Story = {
   },
 };
 
+/** Every color picked while the player panel is open is saved, not just the first. */
+export const PickingColorsInARow: Story = {
+  parameters: backend({ state: household() }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: /left pane player/ }));
+    for (const color of ['#00aa00', '#0000ff']) {
+      const picker = canvas.getByLabelText<HTMLInputElement>('Color');
+      picker.value = color;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+      await waitFor(() => expect(canvas.getByRole('button', { name: 'left pane player: Player 1' })).toHaveStyle({ color }));
+    }
+  },
+};
+
 export const LongAddresses: Story = {
   parameters: backend({
     state: household({
@@ -185,6 +199,24 @@ export const AnswerFails: Story = {
     await userEvent.click(await canvas.findByRole('button', { name: /allow/ }));
     await expect(await canvas.findByText('this pane’s page is not asking for anything')).toBeVisible();
   },
+};
+
+// --- Updating the app ------------------------------------------------------
+
+export const UpdateAvailable: Story = { parameters: backend({ state: household({ update: { version: '0.2.0', status: 'available' } }) }) };
+
+export const UpdateDownloading: Story = {
+  parameters: UpdateAvailable.parameters,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Update' }));
+    await expect(await canvas.findByRole('button', { name: 'Updating…' })).toBeDisabled();
+  },
+};
+
+export const UpdateReady: Story = { parameters: backend({ state: household({ update: { version: '0.2.0', status: 'ready' } }) }) };
+
+export const UpdateFailed: Story = {
+  parameters: backend({ state: household({ problems: [problem('BH-UPDATE', 'updating from 0.1.0 to 0.2.0: the installer did not finish')] }) }),
 };
 
 // --- What isn't working ----------------------------------------------------

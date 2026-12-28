@@ -27,6 +27,8 @@
     "core:window:allow-close",
     "allow-open-issue-search",
     "allow-copy-details",
+    "allow-approve-update",
+    "allow-restart-to-update",
     "allow-allow-title",
     "allow-dismiss-title",
     "allow-set-title-limit",
