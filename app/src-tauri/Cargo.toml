@@ -23,7 +23,9 @@ serde_json.workspace = true
 # the minor version is pinned: docs/specs/panes.md -> "Window".
 tauri = { version = "~2.13", features = ["unstable"] }
 tauri-plugin-updater = "2.14"
-gilrs = "0.11"
+# On Windows, XInput and not gilrs's default, Windows.Gaming.Input:
+# docs/specs/gamepad-routing.md -> "Device reader".
+gilrs = { version = "0.11", default-features = false, features = ["xinput"] }
 bounce-store.workspace = true
 base64 = "0.23"
 url = "2"

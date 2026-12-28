@@ -585,6 +585,7 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
     };
     close()?;
     let switched = forced(&format!("profile-{pane}"))
+        .and_then(|()| forced(&format!("pane-{pane}")))
         .and_then(|()| open_pane(&window, shared, pane, Some(browsing)).map(drop))
         .and_then(|()| storage.assign(pane, profile));
     if switched.is_ok() {
@@ -779,6 +780,7 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
     let opened = data.and_then(|dir| {
         // Beside the webview profiles, never inside one.
         let dir = dir.join("store");
+        forced("store")?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{e} ({})", dir.display()))?;
         storage::Storage::open(&dir.join("household.sqlite3"))
     });

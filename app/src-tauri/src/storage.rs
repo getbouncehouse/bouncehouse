@@ -34,7 +34,7 @@ pub(crate) struct Directory {
     apps: Vec<App>,
     /// Every profile, oldest first.
     profiles: Vec<Profile>,
-    /// The ID of the profile each pane is on. Both may be on one.
+    /// The ID of the profile each pane is on. Several may be on one.
     panes: [String; Pane::COUNT],
     /// (pane, app ID) -> what a document of that app in that pane must send.
     /// Made fresh each run and each time the pane's webview is replaced, and
@@ -117,7 +117,6 @@ impl Storage {
     /// The household store at `path`. On an error the file is as it was:
     /// nothing here deletes, moves or rewrites one that would not open.
     pub fn open(path: &Path) -> Result<Storage, String> {
-        crate::problems::forced("store")?;
         let device = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "This computer".into());
         let failed = |e: Error| format!("{e} ({})", path.display());
         let store = Store::open(path, &device).map_err(failed)?;
@@ -289,12 +288,12 @@ impl Storage {
         }
     }
 
-    /// What the toolbar shows of a pane: its profile, and the app its page is in.
     /// The ID of the app a URL is in.
     pub fn app_at(&self, url: &str) -> Option<String> {
         read(&self.directory).resolve(url).map(|app| app.id.clone())
     }
 
+    /// What the toolbar shows of a pane: its profile, and the app its page is in.
     pub fn pane_summary(&self, pane: Pane, url: &str) -> PaneSummary {
         let directory = read(&self.directory);
         let app = directory.resolve(url);

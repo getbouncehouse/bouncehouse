@@ -2,6 +2,8 @@
 
 ## Device reader
 
+On Windows in December 2026, two Xbox controllers appeared in the toolbar but the controller check stayed still. During the same stick movements a separate gilrs Windows.Gaming.Input reader reported only connections while XInput returned changing positions for both pads. The player confirmed that both controllers worked in the XInput build. Microsoft documents that an app must have focus to receive Windows.Gaming.Input input (https://learn.microsoft.com/en-us/uwp/api/windows.gaming.input); focus sitting in a pane's WebView2 process is the suspected cause, not a confirmed one, and the probe itself ran in the background. XInput reads at most four controllers and does not recognize DirectInput-only devices (https://learn.microsoft.com/en-us/windows/win32/xinput/xinput-and-directinput). One reader was chosen over a build option so that every build is the one that was tested.
+
 Snapshots are pushed whole, not as diffs, so a lost or reordered push leaves nothing out of step: the next one is complete. The periodic resend covers the gap between a page's document start, when the shim installs with no pads, and the next change: a page that loads while nobody touches a pad would otherwise see no pads until someone does. The app also pushes on each page-load event, but a frame that loads later than its page is caught only by the resend or by asking its parent.
 
 ## Pointer mode
