@@ -171,6 +171,12 @@ impl Titles {
         sessions
     }
 
+    /// Takes the stops whose grace is up at `now`, by pane.
+    fn due_stops(&self, now: Instant) -> Vec<(Pane, Stop)> {
+        let mut stops = lock(&self.stops);
+        Pane::ALL.into_iter().filter_map(|pane| stops[pane.index()].take_if(|stop| now >= stop.deadline).map(|stop| (pane, stop))).collect()
+    }
+
     /// The play-time counter stopped: write what each session counted until
     /// now, then count nothing and apply no limit for the rest of the run.
     fn stop_counting(&self, storage: &Storage) {
@@ -485,7 +491,8 @@ pub fn disallow<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane) 
 /// page whose time ran out, and reloads a pane whose page did not stop.
 /// When the thread can't start, or a tick panics, play time stops being
 /// counted and limits stop being applied: the toolbar says so, and the
-/// panes go on.
+/// panes go on. Once a tick has failed the thread goes on reloading panes
+/// whose pages were told to stop; if it never started, none reloads.
 pub fn spawn<R: Runtime>(handle: AppHandle<R>, shared: Arc<Shared>) {
     let (thread_handle, thread_shared) = (handle.clone(), shared.clone());
     let spawned = std::thread::Builder::new().name("titles".into()).spawn(move || {
@@ -505,10 +512,27 @@ pub fn spawn<R: Runtime>(handle: AppHandle<R>, shared: Arc<Shared>) {
             refresh(handle, shared);
         }));
         crate::report(handle, shared, Problem::new(Code::PlayTime, None, &stopped));
+        // A page told to stop, as by `disallow`, still reloads once its grace
+        // is up. A panic here ends only the reloading.
+        while std::panic::catch_unwind(AssertUnwindSafe(|| reload_stopped(handle, shared))).is_ok() {
+            std::thread::sleep(TICK);
+        }
     });
     if let Err(e) = spawned {
         shared.titles.stop_counting(&shared.storage);
         crate::report(&handle, &shared, Problem::new(Code::PlayTime, None, &format!("no thread for the play-time counter: {e}")));
+    }
+}
+
+/// A page that was told to stop and did not: reload its pane, if it still
+/// shows that app. Runs whether or not play time is still being counted.
+fn reload_stopped<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
+    for (pane, stop) in shared.titles.due_stops(Instant::now()) {
+        let url = lock(&shared.urls)[pane.index()].clone();
+        let same_app = read(&shared.storage.directory).resolve(&url).is_some_and(|a| a.id == stop.app);
+        if same_app && let Some(webview) = handle.get_webview(pane.label()) {
+            let _ = webview.eval("location.reload()");
+        }
     }
 }
 
@@ -552,22 +576,7 @@ fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
         push_status(handle, shared, app, id);
     }
 
-    // A page that was told to stop and did not: reload its pane, if it still shows that app.
-    for pane in Pane::ALL {
-        let due = {
-            let mut stops = lock(&titles.stops);
-            match &stops[pane.index()] {
-                Some(stop) if Instant::now() >= stop.deadline => stops[pane.index()].take(),
-                _ => None,
-            }
-        };
-        let Some(stop) = due else { continue };
-        let url = lock(&shared.urls)[pane.index()].clone();
-        let same_app = read(&storage.directory).resolve(&url).is_some_and(|a| a.id == stop.app);
-        if same_app && let Some(webview) = handle.get_webview(pane.label()) {
-            let _ = webview.eval("location.reload()");
-        }
-    }
+    reload_stopped(handle, shared);
 
     if toolbar || !ran_out.is_empty() {
         crate::notify_toolbar(handle, shared);
@@ -720,6 +729,20 @@ mod tests {
         assert!(titles.play(&storage, Pane::Left, &app, &profile, Some("other")).is_err());
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stop_comes_due_after_its_grace_once_the_counter_stopped() {
+        let storage = Storage::unsaved();
+        let titles = Titles::default();
+        titles.stop_counting(&storage);
+        let now = Instant::now();
+        lock(&titles.stops)[Pane::Right.index()] = Some(Stop { app: "retro".into(), deadline: now + GRACE });
+        assert!(titles.due_stops(now).is_empty());
+        let due = titles.due_stops(now + GRACE);
+        assert_eq!(due.iter().map(|(pane, stop)| (*pane, stop.app.as_str())).collect::<Vec<_>>(), [(Pane::Right, "retro")]);
+        // Each stop reloads its pane once.
+        assert!(titles.due_stops(now + GRACE).is_empty());
     }
 
     #[test]
