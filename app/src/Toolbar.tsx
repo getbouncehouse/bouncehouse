@@ -50,6 +50,15 @@ function routes(split: SplitName): { route: Route; label: string; title: string;
   return [to[0], { route: 'all', label: 'Both', title: 'Both panes', is: ['all'] }, to[1], off];
 }
 
+/** Calls `onClose` when Escape is pressed. */
+function useEscape(onClose: () => void) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+}
+
 /** Whose pane this is: the profile's avatar ringed in its color, with its nickname. It opens the player list. */
 function ProfileChip({ where, profile, shared, temporary, onOpen }: { where: string; profile: ProfileSummary; shared: boolean; temporary: boolean; onOpen: () => void }) {
   return (
@@ -100,11 +109,7 @@ function EditField({ label, title, className, value, onSave }: { label: string; 
 function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarState; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
   const current = paneProfile(state, pane);
   const run = (action: Promise<void>) => {
     setBusy(true);
@@ -268,11 +273,7 @@ function TitlePromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; s
   const [error, setError] = useState<string | null>(null);
   const [category, setCategory] = useState<Category | null>(null);
   const [limit, setLimit] = useState<number | null>(null);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
   const fail = (e: unknown) => setError(String(e));
   const run = (work: Promise<void>) => void work.then(onClose, fail);
   const stay = (work: Promise<void>) => void work.then(() => setError(null), fail);
@@ -364,11 +365,7 @@ function SaveChip({ pane, state, onPrompt }: { pane: PaneName; state: PaneState;
 function PromptBar({ prompt, state, toolbar, onClose }: { prompt: Prompt; state: PaneState; toolbar: ToolbarState; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [category, setCategory] = useState<Category | null>(null);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
   const allow = prompt.kind === 'allow';
   const page = `“${prompt.title}”${state.origin ? ` (${state.origin})` : ''}`;
   const headline = allow ? 'Progress on this page isn’t being saved to Bounce House.' : `${page} saves your progress in Bounce House.`;
@@ -459,15 +456,11 @@ function ProblemReport({ problem, split }: { problem: Problem; split: SplitName 
 
 /** What isn't working, under the title bar: the panes move down for it while it shows. */
 function ReportBar({ problems, split, onClose }: { problems: Problem[]; split: SplitName; onClose: () => void }) {
+  useEscape(onClose);
   useEffect(() => {
     void showReport(true);
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      void showReport(false);
-    };
-  }, [onClose]);
+    return () => void showReport(false);
+  }, []);
   return (
     <section className="report" role="dialog" aria-label="What isn’t working">
       <div className="problems">
@@ -567,11 +560,7 @@ const PadIcon = () => (
 
 /** Every controller and the pane it plays in. */
 function ControllersPanel({ state, onClose }: { state: ToolbarState; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
   return (
     <section className="panel" role="dialog" aria-label="Controllers">
       {state.pads.length === 0 && <span className="hint">{padsHint(state)}</span>}
