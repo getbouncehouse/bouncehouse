@@ -701,7 +701,7 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
     let window = forced("window")
         .and_then(|()| {
             let builder = WindowBuilder::new(app, WINDOW)
-                .title("Bounce House")
+                .title("Bounce House Browser")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(640.0, 392.0);
             // The toolbar draws the title bar. A Mac draws its own buttons

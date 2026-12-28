@@ -327,7 +327,7 @@ rebuild_windows_installer "$REPO_ROOT/installer.exe"`);
 test('CI records original executable paths, dotfiles included, in its hashed inventory', t => {
   const root = fixture(t);
   const release = 'target/aarch64-apple-darwin/release';
-  const app = `${release}/bundle/macos/Bounce House.app`;
+  const app = `${release}/bundle/macos/Bounce House Browser.app`;
   put(root, `${app}/Contents/MacOS/bouncehouse`, 'binary');
   put(root, `${app}/Contents/Resources/.hidden`, 'data');
   put(root, `${release}/deps/ignored`, 'not shipped');
@@ -343,7 +343,7 @@ test('CI records original executable paths, dotfiles included, in its hashed inv
 test('macOS signing: every Mach-O under the team identity, then the app, on both architectures', t => {
   const root = fixture(t);
   const apps = { aarch64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' };
-  const app = arch => join(root, `release-signed/work/mac-${arch}/target/${apps[arch]}/release/bundle/macos/Bounce House.app`);
+  const app = arch => join(root, `release-signed/work/mac-${arch}/target/${apps[arch]}/release/bundle/macos/Bounce House Browser.app`);
   for (const arch of Object.keys(apps)) {
     put(app(arch), 'Contents/MacOS/bouncehouse', '# MACHO');
     put(app(arch), 'Contents/Resources/lib.dylib', '# MACHO');

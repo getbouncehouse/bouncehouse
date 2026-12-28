@@ -65,3 +65,8 @@ test('the updater asks one https address of ours, and checks the version each up
   const overlays = readdirSync(join(app, 'src-tauri')).filter((name) => /^tauri\..+\.conf\.json5?$|^Tauri(\..+)?\.toml$/.test(name));
   assert.deepEqual(overlays, []);
 });
+
+test('the signing script looks for the app by the name it is built under', () => {
+  const script = readFileSync(new URL('./sign-and-deploy.sh', import.meta.url), 'utf8');
+  assert.equal(script.match(/^PRODUCT_NAME="(.+)"$/m)[1], conf.productName);
+});

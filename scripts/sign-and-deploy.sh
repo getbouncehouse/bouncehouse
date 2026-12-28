@@ -49,7 +49,7 @@ TSA_URL="http://ts.ssl.com"
 GITHUB_REPO="getbouncehouse/bouncehouse"
 
 # The app's name in the bundles Tauri builds: productName in tauri.conf.json.
-PRODUCT_NAME="Bounce House"
+PRODUCT_NAME="Bounce House Browser"
 
 # The file every installed app asks for: plugins.updater.endpoints in tauri.conf.json.
 UPDATE_MANIFEST="desktop-latest.json"
