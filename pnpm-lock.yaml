@@ -294,10 +294,10 @@ importers:
     dependencies:
       '@pgstencil/auth':
         specifier: ^0.5.4
-        version: 0.5.4(hono@4.13.27)(kysely@0.29.10)(pg@8.23.1)(pgstencil@0.5.4(kysely@0.29.10)(node-pg-migrate@9.0.1(pg@8.23.1))(testcontainers@12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2)))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
+        version: 0.5.4(hono@4.13.28)(kysely@0.29.10)(pg@8.23.1)(pgstencil@0.5.4(kysely@0.29.10)(node-pg-migrate@9.0.1(pg@8.23.1))(testcontainers@12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2)))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
       hono:
         specifier: ^4.13.8
-        version: 4.13.27
+        version: 4.13.28
       kysely:
         specifier: ^0.29.5
         version: 0.29.10
@@ -313,7 +313,7 @@ importers:
     devDependencies:
       '@hono/node-server':
         specifier: ^2.1.6
-        version: 2.1.13(hono@4.13.27)
+        version: 2.1.13(hono@4.13.28)
       '@types/node':
         specifier: ^24.13.6
         version: 24.19.5
@@ -2142,10 +2142,6 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
-  hono@4.13.27:
-    resolution: {integrity: sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==}
-    engines: {node: '>=16.9.0'}
-
   hono@4.13.28:
     resolution: {integrity: sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==}
     engines: {node: '>=16.9.0'}
@@ -3439,9 +3435,9 @@ snapshots:
     dependencies:
       hono: 4.13.28
 
-  '@hono/node-server@2.1.13(hono@4.13.27)':
+  '@hono/node-server@2.1.13(hono@4.13.28)':
     dependencies:
-      hono: 4.13.27
+      hono: 4.13.28
 
   '@img/colour@1.1.0': {}
 
@@ -3706,10 +3702,10 @@ snapshots:
   '@oxc-resolver/binding-win32-x64-msvc@11.21.2':
     optional: true
 
-  '@pgstencil/auth@0.5.4(hono@4.13.27)(kysely@0.29.10)(pg@8.23.1)(pgstencil@0.5.4(kysely@0.29.10)(node-pg-migrate@9.0.1(pg@8.23.1))(testcontainers@12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2)))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))':
+  '@pgstencil/auth@0.5.4(hono@4.13.28)(kysely@0.29.10)(pg@8.23.1)(pgstencil@0.5.4(kysely@0.29.10)(node-pg-migrate@9.0.1(pg@8.23.1))(testcontainers@12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2)))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))':
     dependencies:
       better-auth: 1.7.30(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
-      hono: 4.13.27
+      hono: 4.13.28
       jose: 6.3.1
       kysely: 0.29.10
       pgstencil: 0.5.4(kysely@0.29.10)(node-pg-migrate@9.0.1(pg@8.23.1))(testcontainers@12.2.3(bare-buffer@3.7.4)(supports-color@10.2.2))
@@ -4537,8 +4533,6 @@ snapshots:
   hasown@2.0.4:
     dependencies:
       function-bind: 1.1.2
-
-  hono@4.13.27: {}
 
   hono@4.13.28: {}
 

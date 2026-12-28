@@ -316,6 +316,83 @@ check_git_clean() {
     log "Git status clean."
 }
 
+# Uses every tool, secret and key the release needs, on nothing that matters, so
+# a wrong one stops it here and not after a public tag and a long build.
+preflight() {
+    log "Checking tools, secrets and keys before anything is public..."
+
+    check_command gh "brew install gh && gh auth login"
+    check_command jsign "brew install jsign"
+    check_command makensis "brew install makensis"
+    check_command perl "Install Perl"
+    check_command pnpm "Install pnpm with corepack: corepack enable pnpm"
+    check_command xcrun "xcode-select --install"
+    gh auth status &>/dev/null || error "GitHub CLI is not logged in. Run: gh auth login"
+    check_gh_attestation_support
+    pnpm --dir "$REPO_ROOT/app" exec tauri --version &>/dev/null \
+        || error "Tauri CLI not found in workspace dependencies. Run: pnpm install --frozen-lockfile"
+    security find-identity -v -p codesigning | grep "$MACOS_IDENTITY" >/dev/null \
+        || error "Signing identity not found: $MACOS_IDENTITY"
+
+    prompt_secret APPLE_SIGN_PASS "Enter Apple ID password (or app-specific password)"
+    prompt_secret EV_SIGN_PIN "Enter PIV PIN for Windows signing"
+    prompt_secret_multiline TAURI_SIGNING_PRIVATE_KEY "Enter Tauri signing private key"
+    # Set but empty is a key with no password.
+    [[ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+set}" ]] \
+        || prompt_secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD "Enter Tauri signing private key password"
+
+    local dir
+    dir=$(mktemp -d)
+    echo "# preflight" > "$dir/check.ps1"
+
+    log "  Updater key"
+    TAURI_SIGNING_PRIVATE_KEY="$TAURI_SIGNING_PRIVATE_KEY" \
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" \
+        pnpm --dir "$REPO_ROOT/app" exec tauri signer sign --app-version 0.0.0 "$dir/check.ps1" >/dev/null \
+        || error "The updater key or its password is wrong"
+    node "$SCRIPT_DIR/release-check.mjs" bundle 0.0.0 "$dir/check.ps1" \
+        || error "TAURI_SIGNING_PRIVATE_KEY is not the key in tauri.conf.json"
+
+    log "  Apple password"
+    xcrun notarytool history --apple-id "$APPLE_ID" --team-id "$MACOS_TEAM_ID" --password "$APPLE_SIGN_PASS" >/dev/null \
+        || error "Apple refused the notarization login for $APPLE_ID"
+
+    # One attempt: a PIV key locks after a few wrong PINs.
+    log "  Security key (touch it if it blinks)"
+    EV_SIGN_PIN="$EV_SIGN_PIN" jsign \
+        --storetype PIV \
+        --storepass env:EV_SIGN_PIN \
+        --alias "$JSIGN_ALIAS" \
+        --tsaurl "$TSA_URL" \
+        --tsmode RFC3161 \
+        "$dir/check.ps1" \
+        || error "Could not sign with the security key. Check that it is plugged in, and the PIN before trying again."
+
+    rm -rf "${dir:?}"
+    log "Everything needed to sign works."
+}
+
+# Starts the build: tags this commit and pushes the tag, unless that is done.
+ensure_tag() {
+    local tag="$1" remote
+    remote=$(git -C "$REPO_ROOT" ls-remote origin "refs/tags/$tag") || error "Could not read the tags on GitHub"
+
+    if [[ -n "$remote" ]]; then
+        git -C "$REPO_ROOT" fetch --quiet origin "refs/tags/$tag:refs/tags/$tag" \
+            || error "Local tag $tag differs from GitHub's. Delete the local one: git tag -d $tag"
+    elif ! git -C "$REPO_ROOT" rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
+        git -C "$REPO_ROOT" tag --no-sign "$tag"
+    fi
+
+    [[ "$(resolve_tag_sha "$tag")" == "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]] \
+        || error "Tag $tag is at another commit than this checkout"
+
+    if [[ -z "$remote" ]]; then
+        log "Pushing tag $tag, which starts the build..."
+        git -C "$REPO_ROOT" push origin "refs/tags/$tag"
+    fi
+}
+
 # Copies downloaded artifacts to $SIGN_DIR for mutation.
 # Call this before any signing step to get a fresh working copy.
 prepare_sign_dir() {
@@ -982,7 +1059,7 @@ usage() {
 Usage: $(basename "$0") COMMAND [OPTIONS]
 
 Commands:
-    all VERSION         Full pipeline: wait for CI, download, sign, release
+    all VERSION         Full pipeline: check keys, tag, wait for CI, sign, release
     resume VERSION      Resume: download completed CI artifacts, sign, release
     sign-mac            Re-sign macOS app bundles
     notarize            Re-notarize macOS apps
@@ -994,7 +1071,7 @@ Environment Variables:
     APPLE_SIGN_PASS     Apple ID password (or app-specific password)
     EV_SIGN_PIN         PIV PIN for Windows code signing
     TAURI_SIGNING_PRIVATE_KEY           Tauri update signing key
-    TAURI_SIGNING_PRIVATE_KEY_PASSWORD  Tauri update key password (optional)
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD  Its password (empty if it has none)
 
 Examples:
     $(basename "$0") all 0.1.0       # Full pipeline
@@ -1028,7 +1105,9 @@ main() {
             check_command node "Install Node.js before releasing"
             node "$SCRIPT_DIR/release-check.mjs" tag "v$version" || error "This checkout can't be released as v$version"
             require_unpublished_release "$version"
+            preflight
             ensure_version "$version"
+            ensure_tag "v$version"
             download_artifacts "$version"
             prepare_sign_dir
             sign_macos

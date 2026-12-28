@@ -97,7 +97,8 @@ pub struct Storage {
     pub(crate) directory: RwLock<Directory>,
     /// Each pane's script in the webview the pane has now.
     scripts: Mutex<[Arc<DocumentScript>; Pane::COUNT]>,
-    /// Held while a pane's webview is replaced: one pane at a time.
+    /// Held while a pane's webview is replaced, one pane at a time, and while
+    /// scripts are installed, so none lands in a webview it wasn't made for.
     pub switching: Mutex<()>,
     /// Store work runs on one thread, in the order the calls arrived; on the
     /// calling thread if that one could not start.
@@ -568,7 +569,10 @@ fn pane_url<R: Runtime>(handle: &AppHandle<R>, pane: Pane) -> Option<String> {
 fn apply<R: Runtime>(handle: &AppHandle<R>, storage: &Storage, stale: impl Fn(Pane, &str) -> bool) -> Result<(), String> {
     let reload: Vec<Pane> = Pane::ALL.into_iter().filter(|pane| pane_url(handle, *pane).is_some_and(|url| stale(*pane, &url))).collect();
     storage.reload(None).map_err(|e| e.to_string())?;
+    // Not while a pane's webview is being replaced, which resets its script slot.
+    let one_at_a_time = lock(&storage.switching);
     storage.install_scripts(handle);
+    drop(one_at_a_time);
     for pane in reload {
         if let Some(webview) = handle.get_webview(pane.label()) {
             let _ = webview.eval("location.reload()");

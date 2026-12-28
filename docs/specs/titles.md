@@ -23,7 +23,7 @@ A **title** is one thing inside an app that a parent allows by itself, such as o
 - **Never show a page anything about another profile's play time, or about titles it did not name.**
 - **Must allow every title, with no limit, in `sdk/bounce.js`**, where no parent can be asked.
 - **Never apply a limit, or count play time, while saving is off** (`docs/specs/app-storage.md` -> "Local store"): the limits and today's time are in the store that would not open (`docs/specs/startup.rationale.md`). No page has `bounce` then, so a page on `sdk/bounce.js` plays every title, and every change to a title, a category or a limit is refused. The parent's notice says limits are off.
-- **Must keep pages playing when the play-time counter can't start or stops**, with limits off for the rest of the run and the toolbar saying so (`docs/specs/startup.md` -> "Degraded start").
+- **Must keep pages playing when the play-time counter can't start or stops**, with limits off for the rest of the run and the toolbar saying so (`docs/specs/startup.md` -> "Degraded start"). A pane told to stop still reloads after the counter stops; if it never started, none reloads.
 
 Source of truth: `Titles` in `app/src-tauri/src/titles.rs`; `titleOf` in `app/src-tauri/shim/bounce.js`; `titles` in `sdk/bounce.js`.
 

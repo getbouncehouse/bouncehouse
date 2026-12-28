@@ -20,15 +20,14 @@ Source of truth: `RELEASE_FNAMES` in `scripts/sign-and-deploy.sh`.
 
 ## Release checklist
 
-1. **Branch** from `main`, in a clean clone or worktree on the signing Mac, and run `pnpm install`.
+1. **Branch** from `main`.
 2. **Bump** with `./scripts/bump-version.sh X.Y.Z`, and move what is under `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`: that section becomes the release's notes.
-3. **Commit and tag**: `git commit -am "Release vX.Y.Z"`, then `git tag vX.Y.Z`.
-4. **Push** the branch, then the tag, which starts the build: `git push -u origin HEAD && git push origin vX.Y.Z`.
-5. **Sign and publish**: plug in the PIV key and run `./scripts/sign-and-deploy.sh all X.Y.Z`. It waits for the build.
-6. **Try the download** on each OS: no warning.
-7. **Commit `desktop-latest.json`**, now in `server/public/`, and **merge with a merge commit, never a squash**, so the tag stays in `main`'s history.
-8. **Offer the update**: deploy the server (`docs/specs/accounts.md` -> "Deploying"). Installed apps see nothing before.
-9. **Update** the previous version on each OS.
+3. **Merge** that to `main`, and check it out on the signing Mac, clean, with `pnpm install` run.
+4. **Release**: plug in the PIV key and run `./scripts/sign-and-deploy.sh all X.Y.Z`. It tries every key and secret, tags the commit, waits for the build, then signs and publishes.
+5. **Try the download** on each OS: no warning.
+6. **Merge `desktop-latest.json`**, now in `server/public/`, to `main`.
+7. **Offer the update**: deploy the server (`docs/specs/accounts.md` -> "Deploying"). Installed apps see nothing before.
+8. **Update** the previous version on each OS.
 
 Rerun a failed stage by its subcommand (`./scripts/sign-and-deploy.sh --help`), or everything after the build by `resume`.
 
@@ -38,7 +37,7 @@ Rerun a failed stage by its subcommand (`./scripts/sign-and-deploy.sh --help`), 
 - **The updater key**: `pnpm -C app exec tauri signer generate -w ~/.tauri/bouncehouse.key`, with the `.pub` file's text as `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`. **Must back up the key and its password**: without them no installed app can be updated again.
 - **The repository**: a ruleset that lets only admins create or update tags, immutable releases, and a `release-attest` environment that admits only `v*` tags, with no secrets and no reviewer.
 
-The script asks for each secret, or takes it from the environment: `APPLE_SIGN_PASS`, `EV_SIGN_PIN`, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, the last from the environment alone.
+The script asks for each secret, or takes it from the environment: `APPLE_SIGN_PASS`, `EV_SIGN_PIN`, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
 ## Two stages
 
@@ -47,6 +46,7 @@ GitHub Actions builds, unsigned; a Mac verifies, signs and publishes.
 - **Never give CI a signing key**, the updater's included.
 - **Never restore a cache in the release workflow**: another ref's run could have written it.
 - **Must refuse to build or sign a tag unless the versions, `Cargo.lock`, the changelog and the updater key agree with it.**
+- **Must use every key once before pushing a tag**, so a wrong one fails before anything is public.
 - **Must attest the manifest of hashes, and check before every signing step** that this workflow attested it for this tag and commit, that it lists every file and no other, and that every hash matches.
 - **Never change a downloaded artifact**: signing works on copies.
 - **Must rebuild the Windows installer from the signed executable**, by the build's own NSIS script, so the installed program is signed as well as its installer.

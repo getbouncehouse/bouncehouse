@@ -143,6 +143,8 @@ check_command() { :; }
 check_git_clean() { :; }
 node() { :; }
 check_gh_attestation_support() { :; }
+preflight() { :; }
+ensure_tag() { :; }
 resolve_tag_sha() { echo abc; }
 verify_downloaded_artifacts() { :; }
 all_artifacts_downloaded() { return 0; }
@@ -188,6 +190,7 @@ for (const command of ['all', 'resume']) {
 check_command() { :; }
 check_git_clean() { :; }
 node() { :; }
+preflight() { error 'must refuse before asking for secrets'; }
 download_artifacts() { error 'must refuse before downloading'; }
 resume_download() { error 'must refuse before downloading'; }
 prepare_sign_dir() { error 'must refuse before signing'; }
@@ -387,4 +390,62 @@ sign_updates 1.2.3`));
       .map(([platform, file]) => [platform, `https://github.com/getbouncehouse/bouncehouse/releases/download/v1.2.3/${file}`, `sig of ${file}`]),
   );
   assert.deepEqual(readdirSync(join(root, 'release-signed/release-assets')).sort(), [...ASSETS].sort());
+});
+
+const git = (cwd, ...args) => {
+  const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+test('the tag is made and pushed once, and never taken from another commit', t => {
+  const root = fixture(t);
+  const [origin, clone] = [join(root, 'origin'), join(root, 'clone')];
+  git(root, 'init', '--quiet', '--bare', origin);
+  git(root, 'clone', '--quiet', origin, clone);
+  git(clone, 'commit', '--quiet', '--allow-empty', '-m', 'one');
+  const ensure = () => shell(clone, 'ensure_tag v1.2.3');
+  succeeds(ensure());
+  const released = git(clone, 'rev-parse', 'HEAD');
+  assert.equal(git(origin, 'rev-parse', 'v1.2.3'), released);
+  // Again, as after a failed build, from a clone that lacks the tag.
+  git(clone, 'tag', '-d', 'v1.2.3');
+  succeeds(ensure());
+  git(clone, 'commit', '--quiet', '--allow-empty', '-m', 'two');
+  const moved = ensure();
+  assert.notEqual(moved.status, 0);
+  assert.match(moved.stderr, /at another commit/);
+  assert.equal(git(origin, 'rev-parse', 'v1.2.3'), released);
+});
+
+const PREFLIGHT = `
+check_command() { :; }
+gh() { :; }
+security() { echo "$MACOS_IDENTITY"; }
+export APPLE_SIGN_PASS=apple EV_SIGN_PIN=123456 TAURI_SIGNING_PRIVATE_KEY=key TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
+pnpm() { [[ "$*" != *'--private'* ]]; }
+node() { :; }
+xcrun() { [[ "$*" == "notarytool history "* ]]; }
+jsign() { [[ "$EV_SIGN_PIN" == 123456 && "$*" != *123456* && "$*" == *"--storetype PIV"* ]]; }
+`;
+test('preflight uses each key, and stops the release when one is refused', t => {
+  const root = fixture(t);
+  succeeds(shell(root, `${PREFLIGHT}preflight`));
+  for (const [broken, message] of [
+    ['pnpm() { [[ "$*" != *signer* ]]; }', /key or its password is wrong/],
+    ['node() { return 1; }', /not the key in tauri.conf.json/],
+    ['xcrun() { return 1; }', /Apple refused/],
+    ['jsign() { return 1; }', /security key/],
+    ['security() { :; }', /identity not found/],
+  ]) {
+    const result = shell(root, `${PREFLIGHT}${broken}
+check_git_clean() { :; }
+require_unpublished_release() { :; }
+eval "real_$(declare -f node)"
+node() { [[ "$*" == *" tag "* ]] || real_node "$@"; }
+ensure_tag() { touch "$REPO_ROOT/tagged"; }
+main all 1.2.3`);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, message);
+    assert.equal(existsSync(join(root, 'tagged')), false);
+  }
 });
