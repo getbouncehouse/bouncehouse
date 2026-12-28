@@ -80,6 +80,20 @@ export const PickingAPlayer: Story = {
   },
 };
 
+/** Every color picked while the player panel is open is saved, not just the first. */
+export const PickingColorsInARow: Story = {
+  parameters: backend({ state: household() }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: /left pane player/ }));
+    for (const color of ['#00aa00', '#0000ff']) {
+      const picker = canvas.getByLabelText<HTMLInputElement>('Color');
+      picker.value = color;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+      await waitFor(() => expect(canvas.getByRole('button', { name: 'left pane player: Player 1' })).toHaveStyle({ color }));
+    }
+  },
+};
+
 export const LongAddresses: Story = {
   parameters: backend({
     state: household({
