@@ -1,6 +1,6 @@
 # Family data
 
-> - Owns what a family's computers and server store about its profiles, devices, history and limits, and how that syncs. None of it is built: all of this spec is under "Future". What the app stores today is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
+> - Owns what a family's computers and server store about its profiles, devices, history and limits, and how that syncs. None of it is built. What the app stores today is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How a parent signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
 ## Future
@@ -25,6 +25,7 @@ A **family** is what the app now calls a household. A button in the title bar st
 - **Must take a parent's approval to open an adult's profile** on a joined computer.
 - **Never let a kid log a computer out of the family.** That takes a parent, on their phone.
 - **Must let the parent choose whether a kid clicks their name or shows a card.** A card is a QR code, printed at trading-card size or shown on the parent's phone. It is not a secret: it works only on a joined computer, and a new one revokes the old.
+- **May let a parent copy a site's saves from an adult's profile to a kid's**, for a kid who played before setup. Browsing data never moves between profiles.
 - **Never use a PIN.** Kids guess them and parents forget them. A parent approves on a phone that is signed in.
 
 ### Profiles and devices
@@ -93,12 +94,7 @@ CREATE TABLE pane (
 );
 ```
 
-| In the store today | Becomes |
-|---|---|
-| `household.id`, `device` | `this_device`, with the same IDs |
-| `profile` | `profile`, with the same IDs and its kid safe setting; the role `parent` becomes `adult` |
-| `device_profile`, `pane_profile` | `browsing`, `pane` |
-| Everything else | Unchanged until its own step |
+**Never write a migration from today's tables.** The app has no users yet, so each step starts empty.
 
 **Joining a computer.** It shows a QR code and a short code. The parent scans, signs in, sees the computer's name and the same short code, and approves. The server adds the computer and its profiles to the family, making one if the parent has none. The computer, asking with its secret, then gets the family's ID and a token, once.
 
@@ -140,6 +136,11 @@ activity.stop();
 
 What kids do is recorded as **events**, which the family's Durable Object numbers. A device asks for everything after the last number it has.
 
+| Written by | Events |
+|---|---|
+| A kid's device | `visit.recorded`, `together.recorded` (two kids playing at once), `visit.asked` |
+| A parent | `site.allowed`, `site.disallowed`, `limit.set`, `limit.removed`, `category.set`, `visit.answered`, `pass.given`, `pass.ended` (more time, one visit or a supervised session), `family.changed` (time zone) |
+
 - **Must give each event a random ID, and accept the same one twice as one.**
 - **Must name the profile in each event**, so that removing a kid deletes their events and everything built from them, everywhere.
 - **Must refuse an event its writer may not write.** A kid's device reports time and asks; only a parent makes a rule.
@@ -152,14 +153,14 @@ What is playing right now is sent live, to share one allowance between devices, 
 
 ### History
 
-A **visit** is a kid on one page.
+A **visit** is a kid on one page. Its event is written when the page or activity changes, the pane closes, the day ends or ten minutes pass; the events of one visit share its ID.
 
 - **Must keep the full URL and title**, so that a parent can see patterns inside a site and give a kid room to explore.
 - **Must start a new visit when a page changes its address without loading.**
 - **Must remove secrets from a URL before storing it**: everything after `#`, sign-in parameters and tracking tags. Searches and video IDs stay. Of a sign-in page, only the site is kept.
 - **Must count time while a page is on screen, and pause after 1 minute with no input and no sound.** A stick resting off center is not input.
 - **Must delete visits and daily totals after 13 months**, on devices and the server.
-- **Must show a kid their own history**, the same pages and times a parent sees, and tell them there that a parent can see it. They cannot delete it.
+- **Must show a kid their own history**, the same pages and times a parent sees, and tell them there that a parent can see it. They cannot delete it, and looking at it uses none of their time.
 - **Must warn a parent who picks clicking a name** that a sibling can then see that kid's history.
 
 ```sql
@@ -179,17 +180,19 @@ CREATE TABLE category_day (profile_id TEXT, day TEXT, category TEXT, device_id T
   PRIMARY KEY (profile_id, day, category, device_id)) WITHOUT ROWID;
 CREATE TABLE together_day (profile_id TEXT, other_id TEXT, day TEXT, site TEXT, device_id TEXT, ms INTEGER,
   PRIMARY KEY (profile_id, other_id, day, site, device_id)) WITHOUT ROWID;
+CREATE TABLE year_summary (profile_id TEXT, year INTEGER, result TEXT, PRIMARY KEY (profile_id, year));
 ```
 
-- **Never delete time because a site is no longer allowed.** The time was spent.
+- **Never delete time or saves because a site is no longer allowed.** The time was spent, and the saves return if it is allowed again.
 
 ### Who can read it
 
-Parents look mostly from a phone's browser, where a key is easily lost: Safari [deletes a site's stored data](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days of use without a visit to it. So at first **we hold the key**: one for each family, kept in Postgres apart from the history and locked with a secret of the Worker's. The server seals URLs, titles and activity names with it. The goal is that the family's devices hold it and we cannot read them, likely through a passkey.
+Parents look mostly from a phone's browser, where a key is easily lost: Safari [deletes a site's data](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days of use without a visit. So at first **we hold the key**: one for each family, kept in Postgres apart from the history and locked with a secret of the Worker's. The server seals URLs, titles and activity names with it. The goal is that the family's devices hold it and we cannot read them, likely through a passkey.
 
 - **Must mark every sealed value with its key**, so that old and new can exist during the move.
 - **Never build a server feature that needs a sealed value**, other than showing it to a signed-in parent. It would stop working the day we give up the key.
 - **Must make a page's ID from its URL and the family's key**, and an activity's from the family, the site and the site's own ID, so neither can be guessed and checked.
+- **Must destroy the key when a family deletes its account.**
 - **Never say that we cannot read a kid's history** until that is so.
 
 ### Limits
@@ -207,11 +210,14 @@ CREATE TABLE pass (id TEXT PRIMARY KEY, profile_id TEXT, kind TEXT, detail TEXT,
 
 - **Must share one daily limit across a kid's devices**, and apply the strictest of the day's, the category's, the site's and the activity's.
 - **Must keep applying the last synced rules offline**, and add the time when the device reconnects.
-- **Must count a site nobody has labeled as the family's default category**, which starts as candy.
+- **Must count a site nobody has labeled as the family's default category**, candy at first.
 - **Must take the day from the family's time zone, and the time from the server when online**, so that changing a computer's clock starts no new day.
 
 ### Undecided
 
-- **Whether rules go in the event log**, or sync whole, as profiles do. A family has few, and only a parent writes them.
+- **Whether rules go in the event log**, or sync whole, as profiles do.
 - **How rules for every kid and for one kid combine.** Proposed: allowed sites add up, and a kid's own limit replaces the shared one.
+- **A computer with no camera**, for a kid with a card. Proposed: the parent's phone scans the computer's screen, and the parent taps who is playing.
+- **How parent settings open offline**, when no parent is signed in on a kid's computer.
+- **What removing a computer does to an adult's profile there**, which may be signed in to email or shopping.
 - **A video watched with its sound off**, which has no input and no sound. Proposed: a playing video counts as sound.

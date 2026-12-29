@@ -123,7 +123,7 @@ Source of truth: `call` in `app/src-tauri/src/storage.rs`; `DocumentScript` in `
 
 1. **Run it on macOS.** Nothing in "Bridge" has run on WKWebView; check it there with `app/storagetest.html` before a release.
 2. **A parent gate**: a parent's approval on their phone, which the toolbar waits for before it allows or stops an app. It needs a joined computer, the first step of **family-data**.
-3. **Parent settings** in place of the toolbar's profile bar: an app's title and scope, a profile's role, an avatar picker.
+3. **Parent settings** in place of the toolbar's profile bar: an app's title and scope, a profile's role, an avatar picker whose emoji Windows 10 and macOS 14 both draw.
 4. **Prior versions for a parent**: restore and export.
 5. **Sync** between the devices of a household ("Syncing entries"), with the third step of **family-data**.
 6. **A window a page opens** is a top-level document of its own: decide whether it has `bounce` once `docs/specs/panes.md` settles where it opens.
