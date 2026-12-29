@@ -16,6 +16,10 @@ This repository and its run logs are public, and children use what it builds. **
 
 Run `pnpm test:checks`, `pnpm -C app test`, `pnpm -C retro test` and those crates, and read the PR's CI for the rest. Never skip or weaken a test because the sandbox can't run it.
 
+## CI checks
+
+Pass `--skip 'selfie'` everywhere `/tend-ci-runner:monitor-ci` and the review's approval check take `--skip`. That name is the commit status Selfie posts, not CI: it stays `pending` until a person approves the changed images at app.selfie.dev, which no review waits for. Don't skip `storybook`, the job in the Selfie workflow, which fails when a story does.
+
 ## Dependency updates
 
 Both follow `.claude/skills/dependency-update/SKILL.md`; load it. Leave every PR for a maintainer to merge.

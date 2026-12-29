@@ -1,5 +1,5 @@
 import type { Problem, SplitName, ToolbarState } from './api';
-import { thePane } from './split';
+import { thePane, upper } from './split';
 
 /** Where a parent searches for a problem's code, as the report writes it. */
 export const ISSUES = 'github.com/getbouncehouse/bouncehouse/issues';
@@ -13,8 +13,7 @@ export function padsHint(state: ToolbarState): string | null {
 /** A problem's few words, which the app starts with "The left pane", naming its pane by where it is now. */
 export function problemTitle(problem: Problem, split: SplitName): string {
   if (!problem.pane) return problem.title;
-  const name = thePane(split, problem.pane);
-  return problem.title.replace(`The ${problem.pane} pane`, name[0].toUpperCase() + name.slice(1));
+  return problem.title.replace(`The ${problem.pane} pane`, upper(thePane(split, problem.pane)));
 }
 
 /** What the toolbar's notice says when pointed at: every problem's few words. */

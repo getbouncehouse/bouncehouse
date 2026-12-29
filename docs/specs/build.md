@@ -25,6 +25,12 @@
 - **Must build with `--locked`**: `Cargo.lock` and `pnpm-lock.yaml` are committed and CI never resolves anew.
 - **CI's installers are unsigned**: macOS Gatekeeper and Windows SmartScreen warn on first open.
 
+## Story renders
+
+`.github/workflows/selfie.yml` renders every Storybook story on every push to any branch and sends the renders to `app.selfie.dev`, which sets the commit's `selfie` status: red if a story failed, yellow until a person approves what changed, green when everything matches what is approved. A pull request from a fork gets no status.
+
+- **Must merge pull requests with merge commits**: an approval counts for the commits that reach the one it was made on, which a squash or a rebase drops.
+
 ## Identifiers
 
 - **Never change the bundle identifier `com.bouncehousebrowser.desktop`**: it names the app's data directory on both platforms, so a new one starts every user with empty profiles.
@@ -32,7 +38,7 @@
 
 ## Future
 
-**Scope: release** — in order:
+**Scope: build-next** — in order:
 
 1. **Windows on ARM**: `aarch64-pc-windows-msvc` as a fourth build row, tested on a `windows-11-arm` runner.
-2. **Run the Intel build**, on an Intel runner or a physical Mac, before the first public release.
+2. **Run the Intel build**, on an Intel runner or a physical Mac.
