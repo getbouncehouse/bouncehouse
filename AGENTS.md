@@ -76,9 +76,9 @@ When code covered by a spec changes, change the spec.
 
 A design that is not built yet goes under `## Future` in the spec that will own it, never in a separate design folder. That covers deferred fixes, the next steps, and the whole long-term data model. Some longer-range product design is kept outside this repository until it is near.
 
-- **The fold.** Everything above `## Future` describes the code as it is — present tense, anchored to the code by its pointers or map. `## Future` is always the last section; a spec with nothing planned has none.
+- **The fold.** Everything above `## Future` describes the code as it is — present tense, anchored to the code by its pointers or map. Every unbuilt design in this repository lives under `## Future`, always the last section; a spec with none has none.
 - **Designs below the fold.** Each is a `###` heading under `## Future`, as detailed as it needs to be: schemas, rules in the house form, and an "Undecided" list for what is still open. Say which parts are ready to build and which are only a direction.
-- **A feature with no code yet** still gets its own spec: front matter saying that nothing is built, then only `## Future`. `docs/specs/family-data.md` is one.
+- **Design-stage specs.** A spec for a feature that does not exist yet keeps its whole design under `## Future`, opens with `> - Status: design — nothing here is implemented yet.`, and is indexed above like any other.
 - **Named scopes.** `## Future` opens with a named scope (`**Scope: routing-next**`) listing what remains, in staged order where it has one. A scope is defined in exactly one spec; other specs link it by name and never restate it.
 - **Reservations.** Unbuilt design that constrains present code — a reserved wire field, an additive-evolution guarantee — is stated in the body, marked `Reserved:`, naming the `## Future` scope it serves. Test: if deleting the sentence would let someone break future compatibility today, it belongs in the body.
 - **Promotion is part of done.** A staged item is finished only when its text moves above the fold — "will" rewritten to "is", its pointer added — and the built portion is deleted from `## Future`. Never leave completed plan text below the fold; git keeps the record.

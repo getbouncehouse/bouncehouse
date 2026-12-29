@@ -1,6 +1,7 @@
 # Family data
 
-> - Owns what a family's computers and server store about its profiles, devices, history and limits, and how that syncs. None of it is built. What the app stores today is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
+> - Status: design — nothing here is implemented yet.
+> - Owns what a family's computers and server store about its profiles, devices, history and limits, and how that syncs. What the app stores today is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How a parent signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
 ## Future
