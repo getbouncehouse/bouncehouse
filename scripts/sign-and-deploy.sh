@@ -78,6 +78,15 @@ prompt_secret() {
     fi
 }
 
+# The updater key and its password, for preflight and for sign-updates, which
+# resume and sign-updates reach without preflight.
+prompt_updater_key() {
+    prompt_secret_multiline TAURI_SIGNING_PRIVATE_KEY "Enter Tauri signing private key"
+    # Set but empty is a key with no password.
+    [[ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+set}" ]] \
+        || prompt_secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD "Enter Tauri signing private key password"
+}
+
 prompt_secret_multiline() {
     local varname="$1"
     local prompt="$2"
@@ -336,10 +345,7 @@ preflight() {
 
     prompt_secret APPLE_SIGN_PASS "Enter Apple ID password (or app-specific password)"
     prompt_secret EV_SIGN_PIN "Enter PIV PIN for Windows signing"
-    prompt_secret_multiline TAURI_SIGNING_PRIVATE_KEY "Enter Tauri signing private key"
-    # Set but empty is a key with no password.
-    [[ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+set}" ]] \
-        || prompt_secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD "Enter Tauri signing private key password"
+    prompt_updater_key
 
     local dir
     dir=$(mktemp -d)
@@ -864,7 +870,7 @@ sign_updates() {
     pnpm --dir "$REPO_ROOT/app" exec tauri --version &>/dev/null \
         || error "Tauri CLI not found in workspace dependencies. Run 'pnpm install --frozen-lockfile' before signing updates."
 
-    prompt_secret_multiline TAURI_SIGNING_PRIVATE_KEY "Enter Tauri signing private key"
+    prompt_updater_key
 
     local release_dir="$WORK_DIR/release-assets"
     rm -rf "$release_dir"
@@ -891,7 +897,7 @@ sign_updates() {
         # --app-version binds the signature to this version, which
         # requireSignedVersion in tauri.conf.json checks.
         TAURI_SIGNING_PRIVATE_KEY="$TAURI_SIGNING_PRIVATE_KEY" \
-        TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" \
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" \
             pnpm --dir "$REPO_ROOT/app" exec tauri signer sign \
                 --app-version "$version" \
                 "$release_dir/$fname"
