@@ -4,6 +4,8 @@
 
 The first draft made every profile on a joining computer an adult's, since an adult may have signed in to something in any of them. Children then lost their saves, and each computer left another "Player 1" in the family. Matching asks the one person who knows. Copying saves alone to a child, and leaving the sign-ins behind, was drafted and dropped: a game that saves inside its website would seem to lose its progress.
 
+Opening an adult's profile takes no digits, and joining a computer does. A request to open comes from a computer already in the family, so a stranger can't make one; a request to join comes from any computer in the world, and approving a stranger's would give it the family.
+
 ## Keys
 
 The first draft keyed everything by text: random IDs for families, profiles and devices, and a domain or a URL's hash for sites and pages. Every row of history repeated several of them, and an empty string stood for "all" in the keys of totals and limits, where no foreign key could check it.

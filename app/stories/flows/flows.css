@@ -85,7 +85,7 @@ body { margin: 0; background: var(--page); color: var(--page-fg); font: 15px/1.4
 .computer-screen .digits input { width: 56px; height: 68px; padding: 0; border: 2px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); font: 700 38px/1 system-ui, sans-serif; text-align: center; }
 
 /* Matching the profiles on a computer to the family. */
-.computer-screen.large { width: 720px; height: 600px !important; }
+.computer-screen.large { width: 720px; height: 660px !important; }
 .computer-screen .match { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 20px 24px; overflow: auto; font-size: 14px; }
 .computer-screen .match h3 { margin: 0; font-size: 20px; }
 .computer-screen .match > p { margin: 0; color: var(--muted); }
@@ -98,7 +98,7 @@ body { margin: 0; background: var(--page); color: var(--page-fg); font: 15px/1.4
 .computer-screen .slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 4px; border: 1px dashed var(--line); border-radius: 10px; }
 .computer-screen .slot.open { border-color: var(--accent); }
 .computer-screen .empty { padding: 0 8px; color: var(--muted); }
-.computer-screen .profile-card { height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-weight: 600; cursor: grab; }
+.computer-screen .profile-card { min-height: 34px; padding: 6px 12px; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-weight: 600; cursor: grab; }
 .computer-screen .profile-card[aria-pressed='true'] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .computer-screen .put { height: 34px; padding: 0 10px; border: 0; background: transparent; color: var(--fg); text-decoration: underline; }
 .computer-screen .add-child { display: flex; gap: 6px; }
@@ -114,3 +114,16 @@ body { margin: 0; background: var(--page); color: var(--page-fg); font: 15px/1.4
 /* Adults and children, apart. */
 .phone-screen .group { margin-top: 16px; padding: 10px 14px 4px; border-radius: 14px; background: var(--hover); }
 .phone-screen .group h2 { margin: 0; }
+
+/* What tells whose a profile was. */
+.computer-screen .profile-card small span { display: block; }
+.computer-screen .profile-card[aria-pressed='true'] small { color: inherit; }
+
+/* Another adult: asking on a computer, and being asked on a phone. */
+.computer-screen .ask-invite { padding: 4px; border: 0; background: transparent; color: var(--muted); font-size: 12px; text-decoration: underline; }
+.computer-screen .ask-form { display: grid; gap: 8px; width: 260px; }
+.computer-screen .ask-form input { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--fg); font: inherit; }
+.computer-screen .ask-form span { display: flex; justify-content: flex-end; gap: 8px; }
+.phone-screen .asked { margin-top: 16px; padding: 14px; border: 2px solid var(--action); border-radius: 14px; }
+.phone-screen .asked p { overflow-wrap: anywhere; }
+.phone-screen .asked .actions { margin-top: 12px; }

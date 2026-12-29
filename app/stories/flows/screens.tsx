@@ -5,6 +5,13 @@ import { ProviderIcon } from '../../../server/src/ProviderIcon';
 import { Titlebar } from '../../src/Titlebar';
 import { household } from '../fixtures';
 
+/** The saves, or with none the three sites it spent longest on. */
+export interface Hint {
+  played: string;
+  saves: number;
+  sites?: [domain: string, time: string][];
+}
+
 export interface Person {
   name: string;
   avatar: string;
@@ -12,6 +19,9 @@ export interface Person {
   adult?: boolean;
   /** Opens with a card, not by clicking the name. */
   card?: boolean;
+  admin?: boolean;
+  /** What tells an adult whose a profile was, on a computer that has not joined. */
+  hint?: Hint;
 }
 
 /** A drawing of a QR code, the same for the same text. It does not scan. */
@@ -84,7 +94,8 @@ export const Playing = ({ person }: { person: Person }) => (
   </div>
 );
 
-export const WhosPlaying = ({ people, half = false }: { people: Person[]; half?: boolean }) => (
+/** `invites`: whether it offers an adult who is not in the family a way to ask. */
+export const WhosPlaying = ({ people, half = false, invites = true }: { people: Person[]; half?: boolean; invites?: boolean }) => (
   <div className={half ? 'center split-two' : 'center'}>
     <h3>Who’s playing?</h3>
     <div className="people">
@@ -96,6 +107,23 @@ export const WhosPlaying = ({ people, half = false }: { people: Person[]; half?:
         </button>
       ))}
     </div>
+    {invites && <button type="button" className="ask-invite">I’m an adult in this family</button>}
+  </div>
+);
+
+/** An adult at a family's computer asks its admins for an invitation. */
+export const AskToJoin = ({ name = '', email = '' }: { name?: string; email?: string }) => (
+  <div className="center">
+    <h3>Ask to join this family</h3>
+    <p>We’ll ask Dana to invite you.</p>
+    <form className="ask-form">
+      <input readOnly aria-label="Your name" placeholder="Your name" value={name} />
+      <input readOnly aria-label="Your email" placeholder="Your email" value={email} />
+      <span>
+        <button type="button" className="plain">Cancel</button>
+        <button type="button" className="plain strong">Ask</button>
+      </span>
+    </form>
   </div>
 );
 
@@ -189,6 +217,36 @@ export const ShowDigits = ({ digits, computer }: { digits: string; computer: str
   </>
 );
 
+export const Invite = ({ name, email }: { name: string; email: string }) => (
+  <>
+    <h1>Invite an adult</h1>
+    <p>We’ll email them a link. It works once, for 7 days.</p>
+    <form>
+      <label>Name</label>
+      <input readOnly aria-label="Name" value={name} />
+      <label>Email</label>
+      <input readOnly aria-label="Email" value={email} />
+      <label className="choice">
+        <input type="checkbox" readOnly checked={false} />
+        Admin
+        <small>Can invite other adults.</small>
+      </label>
+      <button type="button" className="primary">Send invitation</button>
+    </form>
+  </>
+);
+
+/** What an invitation's link opens, before signing in. */
+export const Invited = ({ by, email }: { by: string; email: string }) => (
+  <>
+    <h1>Join {by}’s family</h1>
+    <p>{by} invited {email}. You’ll see the family’s children and computers, and set their limits.</p>
+    <div className="actions">
+      <button type="button" className="primary">Sign in and join</button>
+    </div>
+  </>
+);
+
 export const FinishThere = ({ computer }: { computer: string }) => (
   <>
     <h1>That’s the number</h1>
@@ -232,12 +290,33 @@ const People = ({ people, says }: { people: Person[]; says: (person: Person) => 
   </ul>
 );
 
-export const Family = ({ people, computers, you }: { people: Person[]; computers: [name: string, seen: string][]; you: string }) => (
+interface FamilyProps {
+  people: Person[];
+  computers: [name: string, seen: string][];
+  you: string;
+  /** Who asked to be invited, and where. Only an admin sees it. */
+  asked?: { name: string; email: string; on: string };
+}
+
+export const Family = ({ people, computers, you, asked }: FamilyProps) => (
   <>
     <h1>Your family</h1>
+    {asked && (
+      <section className="asked" aria-label={`${asked.name} asks to join`}>
+        <strong>{asked.name} asks to join as an adult</strong>
+        <p>
+          {asked.email}, on {asked.on}
+        </p>
+        <div className="actions">
+          <button type="button" className="primary">Send invitation</button>
+          <button type="button" className="secondary">No</button>
+        </div>
+      </section>
+    )}
     <section className="group" aria-label="Adults">
       <h2>Adults</h2>
-      <People people={people.filter((p) => p.adult)} says={(p) => (p.name === you ? 'You. Opens with your phone' : 'Opens with a phone')} />
+      <People people={people.filter((p) => p.adult)} says={(p) => [p.name === you && 'You', p.admin && 'Admin', 'Opens with their phone'].filter(Boolean).join(' · ')} />
+      {people.some((p) => p.name === you && p.admin) && <button type="button" className="link">Invite an adult</button>}
     </section>
     <section className="group" aria-label="Children">
       <h2>Children</h2>

@@ -3,9 +3,18 @@
 // dragging, or by pressing a profile and then a slot. A profile given to a
 // person keeps its saves and sign-ins; the rest are deleted.
 import { useState } from 'react';
-import type { Person } from './screens';
+import type { Hint, Person } from './screens';
 
 const DELETE = 'delete';
+
+function HintText({ hint }: { hint: Hint }) {
+  return (
+    <small>
+      {hint.played} · {hint.saves === 0 ? 'no saves' : hint.saves === 1 ? '1 save' : `${hint.saves} saves`}
+      {hint.saves === 0 && hint.sites?.map(([domain, time]) => <span key={domain}>{domain}, {time}</span>)}
+    </small>
+  );
+}
 
 export interface MatchProps {
   people: Person[];
@@ -67,6 +76,7 @@ export function MatchProfiles({ people: known, profiles, start = {}, newFamily =
           }}
         >
           <span aria-hidden="true">{profile.avatar}</span> {profile.name}
+          {profile.hint && <HintText hint={profile.hint} />}
         </button>
       ))}
       {held && (whose[held] ?? DELETE) !== person && (person === DELETE || at(person).length === 0) && (

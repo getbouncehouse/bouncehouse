@@ -24,9 +24,12 @@ A **family** is what the app now calls a household. A button in the title bar st
 - **Must start with the pilot profile matched to a new family's adult**, and every other profile to be deleted.
 - **Never change or delete anything before the adult finishes**, with a button that says how many profiles it deletes.
 - **Must warn that a child given a profile gets its sign-ins.**
+- **Must say of each profile when it was last played and how many saves it has**, or with none, the three sites it spent longest on and for how long.
 - **Must create a child's profile only for an adult**: on their phone, or on a computer while it joins.
 - **Must send every pane to "Who's playing?" when setup completes.**
-- **Must take an adult's approval to open an adult's profile** on a joined computer.
+- **Must take an adult's own phone to open their profile** on a joined computer: they scan a QR code and approve, without digits. The request goes through the family's Durable Object, lasts 10 minutes and is never stored.
+- **Must let only an admin invite an adult.** The adult who starts a family is its admin, and may make others admins. An invitation is an emailed link that works once, for 7 days, with any sign-in; it is refused for someone who is in a family.
+- **Must let anyone at a joined computer ask the admins for an invitation**, with a name and an address. An admin sees both before anything is sent to that address, and is emailed once for it.
 - **Never let a child log a computer out of the family.** That takes an adult, on their phone.
 - **Must let the adult choose whether a child clicks their name or shows a card.** A card is a QR code, printed at trading-card size or shown on the adult's phone. It is not a secret: it works only on a joined computer, and a new one revokes the old.
 - **Never use a PIN.** Children guess them and adults forget them. An adult approves on a phone that is signed in.
@@ -52,7 +55,19 @@ CREATE TABLE family (
 CREATE TABLE adult (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   family_id INTEGER NOT NULL REFERENCES family (id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL UNIQUE REFERENCES "user" (id) ON DELETE CASCADE
+  user_id TEXT NOT NULL UNIQUE REFERENCES "user" (id) ON DELETE CASCADE,
+  is_admin BOOLEAN NOT NULL          -- may invite adults
+);
+CREATE TABLE invitation (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES family (id) ON DELETE CASCADE,
+  name TEXT NOT NULL, email TEXT NOT NULL,
+  makes_admin BOOLEAN NOT NULL DEFAULT false,
+  invited_by INTEGER REFERENCES adult (id) ON DELETE CASCADE,  -- NULL: asked for, not sent
+  code_hash BYTEA UNIQUE,            -- of the code in the emailed link
+  expires_at TIMESTAMPTZ NOT NULL,
+  UNIQUE (family_id, email),
+  CHECK ((invited_by IS NULL) = (code_hash IS NULL))
 );
 -- A computer joining a family. Gone after 10 minutes, or one wrong number.
 CREATE TABLE pairing (
@@ -114,6 +129,20 @@ CREATE TABLE pane (
   profile_id INTEGER REFERENCES profile (id) ON DELETE SET NULL ON UPDATE CASCADE  -- NULL: "Who's playing?"
 );
 ```
+
+Until a computer joins, it also tallies time by site, to tell its profiles apart:
+
+```sql
+CREATE TABLE site_tally (
+  id INTEGER PRIMARY KEY,
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  domain TEXT NOT NULL, ms INTEGER NOT NULL,
+  last_ms INTEGER NOT NULL,
+  UNIQUE (profile_id, domain)
+);
+```
+
+- **Never send the tally anywhere, and must delete it when the computer joins.** It holds adults' browsing too.
 
 Today's app and title tables point at a profile, so they change in the same step. They stay on one computer until sites and activities replace them:
 
@@ -189,7 +218,7 @@ The flows below are drafted step by step in `app/stories/Family.stories.tsx`.
 - **Must let the later `last_changed_ms` win for the avatar and color**, which a child may change offline, and lower one ahead of the server's clock to the server's.
 - **Must take everything else from the server**, so an old computer never brings back what an adult changed.
 - **Must remove a profile the server no longer lists**, with its browsing data here. A computer that has joined never creates one.
-- **Must erase the family from a computer an adult removed**: its profiles and the children's browsing data.
+- **Must erase the family from a computer an adult removed**: every profile, adults' too, with its saves and browsing data. It starts again with a new pilot profile.
 - **Must keep a computer's token in the system's keychain**, and only a hash on the server.
 
 ### Sites and activities
@@ -383,11 +412,8 @@ CREATE TABLE pass (
 
 ### Undecided
 
-- **How a second adult joins a family.** One who approves a computer with a new sign-in starts a family of their own. Proposed: a signed-in adult shows them an invitation on their phone.
-- **How an adult approves opening a profile.** Proposed: as in joining, with a QR code and two digits, held by the Durable Object and never stored.
 - **Whether rules go in the event log**, or sync whole, as profiles do.
 - **How rules for every child and for one child combine.** Proposed: allowed sites add up, and a child's own limit replaces the shared one.
 - **A computer with no camera**, for a child with a card. Proposed: the adult's phone scans the computer's screen, and the adult taps who is playing.
 - **How adult settings open offline**, when no adult is signed in on a child's computer.
-- **What removing a computer does to an adult's profile there**, which may be signed in to email or shopping.
 - **A video watched with its sound off**, which has no input and no sound. Proposed: a playing video counts as sound.
