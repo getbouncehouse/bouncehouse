@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-kid-safe"
+description = "Enables the set_kid_safe command without any pre-configured scope."
+commands.allow = ["set_kid_safe"]
+
+[[permission]]
+identifier = "deny-set-kid-safe"
+description = "Denies the set_kid_safe command without any pre-configured scope."
+commands.deny = ["set_kid_safe"]

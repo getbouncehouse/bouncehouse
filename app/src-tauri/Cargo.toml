@@ -32,12 +32,19 @@ url = "2"
 # The local date play time is counted under: docs/specs/titles.md.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+bounce-kidsafe.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 # The versions Tauri itself builds against: PlatformWebview hands out their types.
 webview2-com = "0.39"
 windows-core = "0.62"
+tauri-plugin-single-instance = "2.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+# A proxy for each pane: docs/specs/kid-safe.md.
+tauri = { version = "~2.13", features = ["macos-proxy"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSCell", "NSControl", "NSCursor", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageCell", "NSImageView", "NSResponder", "NSScreen", "NSView", "NSWindow", "objc2-core-graphics"] }
 objc2-core-foundation = "0.3"

@@ -15,5 +15,7 @@ describe('the start page', () => {
   it('shows as an empty address bar', () => {
     expect(displayAddress('tauri://localhost/padtest.html')).toBe('');
     expect(displayAddress('https://poki.com/')).toBe('https://poki.com/');
+    expect(displayAddress('tauri://localhost/blocked.html?why=filter&to=https%3A%2F%2Fbad.example%2Fx')).toBe('https://bad.example/x');
+    expect(displayAddress('https://evil.example/blocked.html?to=https%3A%2F%2Fpoki.com%2F')).toBe('https://evil.example/blocked.html?to=https%3A%2F%2Fpoki.com%2F');
   });
 });

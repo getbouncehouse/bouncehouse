@@ -10,6 +10,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use bounce_input::PointerEvent;
+use tauri::webview::PlatformWebview;
 use tauri::{Runtime, Webview};
 
 /// One replaceable document-start script of one webview, run in every frame.
@@ -30,14 +31,19 @@ impl DocumentScript {
     pub fn set<R: Runtime>(self: &Arc<Self>, webview: &Webview<R>, js: String) -> Result<(), String> {
         debug_assert!(js.starts_with(SCRIPT_MARKER));
         let slot = self.clone();
-        let (done, wait) = mpsc::channel();
-        webview
-            .with_webview(move |platform| {
-                let _ = done.send(imp::replace(&platform, &slot, &js));
-            })
-            .map_err(|e| e.to_string())?;
-        wait.recv().map_err(|e| e.to_string())?
+        ask(webview, move |platform| imp::replace(platform, &slot, &js))?
     }
+}
+
+/// What `f` answers of a webview's native handle, on the thread it lives on.
+fn ask<R: Runtime, T: Send + 'static>(webview: &Webview<R>, f: impl FnOnce(&PlatformWebview) -> T + Send + 'static) -> Result<T, String> {
+    let (done, wait) = mpsc::channel();
+    webview
+        .with_webview(move |platform| {
+            let _ = done.send(f(&platform));
+        })
+        .map_err(|e| e.to_string())?;
+    wait.recv().map_err(|e| e.to_string())
 }
 
 /// Gives a webview mouse input at places in its own logical pixels, as though
@@ -73,11 +79,7 @@ pub fn draw_pointer<R: Runtime>(webview: &Webview<R>, arrow: Option<Arrow>) {
 /// Whether keys typed in a webview's window go to it. Yes once it is gone.
 #[cfg(target_os = "macos")]
 pub fn has_keyboard<R: Runtime>(webview: &Webview<R>) -> bool {
-    let (done, wait) = mpsc::channel();
-    let asked = webview.with_webview(move |platform| {
-        let _ = done.send(imp::has_keyboard(&platform));
-    });
-    asked.is_err() || wait.recv().unwrap_or(true)
+    ask(webview, imp::has_keyboard).unwrap_or(true)
 }
 
 /// Rounds a webview's corners where the webview can: on a Mac.
@@ -88,15 +90,16 @@ pub fn round_corners<R: Runtime>(webview: &Webview<R>, radius: f64) {
     let _ = (webview, radius);
 }
 
+/// Has a webview answer the proxy that asks under `realm` with `pass`, and
+/// leave every other request for a password as it was. Returns once it will.
+#[cfg(windows)]
+pub fn sign_in<R: Runtime>(webview: &Webview<R>, realm: String, pass: String) -> Result<(), String> {
+    ask(webview, move |platform| imp::sign_in(platform, realm, pass))?.map_err(|e| e.to_string())
+}
+
 /// The title of the document a webview shows, if it has one.
 pub fn document_title<R: Runtime>(webview: &Webview<R>) -> Option<String> {
-    let (done, wait) = mpsc::channel();
-    webview
-        .with_webview(move |platform| {
-            let _ = done.send(imp::title(&platform));
-        })
-        .ok()?;
-    wait.recv().ok()?.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+    ask(webview, imp::title).ok()?.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 /// The user agent a pane sends, or None where the webview's own already names
@@ -125,9 +128,10 @@ mod imp {
 
     use bounce_input::PointerEvent;
     use tauri::webview::PlatformWebview;
-    use webview2_com::AddScriptToExecuteOnDocumentCreatedCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_10;
     use webview2_com::take_pwstr;
-    use windows_core::{HSTRING, PWSTR};
+    use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, BasicAuthenticationRequestedEventHandler};
+    use windows_core::{HSTRING, Interface, PWSTR};
 
     use super::DocumentScript;
 
@@ -166,6 +170,27 @@ mod imp {
         // The webview has no input call of its own unless the app composes it.
         if let Ok(webview) = unsafe { platform.controller().CoreWebView2() } {
             let _ = unsafe { webview.CallDevToolsProtocolMethod(&HSTRING::from("Input.dispatchMouseEvent"), &params, None) };
+        }
+    }
+
+    pub fn sign_in(platform: &PlatformWebview, realm: String, pass: String) -> windows_core::Result<()> {
+        let (asked, pass) = (format!("realm=\"{realm}\""), HSTRING::from(pass));
+        let answer = BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            unsafe {
+                let mut challenge = PWSTR::null();
+                args.Challenge(&mut challenge)?;
+                if take_pwstr(challenge).contains(&asked) {
+                    let response = args.Response()?;
+                    response.SetUserName(&pass)?;
+                    response.SetPassword(&pass)?;
+                }
+            }
+            Ok(())
+        }));
+        unsafe {
+            let webview: ICoreWebView2_10 = platform.controller().CoreWebView2()?.cast()?;
+            webview.add_BasicAuthenticationRequested(&answer, &mut 0)
         }
     }
 

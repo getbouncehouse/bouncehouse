@@ -5,6 +5,8 @@
 
 mod alert;
 mod gamepad;
+#[cfg(any(windows, target_os = "macos"))]
+mod kidsafe;
 mod native;
 mod problems;
 mod storage;
@@ -68,6 +70,13 @@ pub struct Shared {
     report_open: AtomicBool,
     /// The pane whose bar has something open, and how tall that makes it.
     grown: Mutex<Option<(Pane, f64)>>,
+    /// The proxies the panes' connections go through.
+    #[cfg(any(windows, target_os = "macos"))]
+    proxies: kidsafe::Proxies,
+    /// The address each pane is opening, until a page there starts: WebView2
+    /// gives the last page's as its own till then.
+    #[cfg(windows)]
+    opening: Mutex<[Option<Url>; Pane::COUNT]>,
 }
 
 impl Shared {
@@ -88,6 +97,10 @@ impl Shared {
             temporary: Mutex::default(),
             report_open: AtomicBool::new(false),
             grown: Mutex::new(None),
+            #[cfg(any(windows, target_os = "macos"))]
+            proxies: Default::default(),
+            #[cfg(windows)]
+            opening: Mutex::default(),
         }
     }
 
@@ -283,6 +296,17 @@ async fn close_screens<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shar
     Ok(())
 }
 
+/// What every webview of the app is built from, on one of the app's own
+/// pages: on Windows all must have the one proxy (`kidsafe::Proxies::address`).
+fn webview_builder<R: Runtime>(shared: &Shared, label: &str, page: &str) -> WebviewBuilder<R> {
+    let builder = WebviewBuilder::new(label, WebviewUrl::App(page.into()));
+    #[cfg(windows)]
+    let builder = builder.proxy_url(shared.proxies.address());
+    #[cfg(not(windows))]
+    let _ = shared;
+    builder
+}
+
 /// Built anew each time: the webview added last is the one on top, and a pane
 /// that is replaced is added again.
 fn open_panel<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) -> Result<(), String> {
@@ -293,7 +317,7 @@ fn open_panel<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) -> Result<()
         Ok(tauri::Theme::Dark) => tauri::window::Color(0x2a, 0x28, 0x26, 0xff),
         _ => tauri::window::Color(0xff, 0xff, 0xff, 0xff),
     };
-    let builder = WebviewBuilder::new(SCREENS, WebviewUrl::App("screens.html".into())).background_color(background);
+    let builder = webview_builder(shared, SCREENS, "screens.html").background_color(background);
     let panel = window
         .add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width, rect.height))
         .map_err(|e| e.to_string())?;
@@ -353,7 +377,7 @@ fn change_split<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, split: Spl
     let mut closed = Ok(());
     for pane in Pane::ALL.into_iter().filter(|pane| was.shows(*pane) && !split.shows(*pane)) {
         if let Some(webview) = app.get_webview(pane.label()) {
-            let url = webview.url().ok();
+            let url = pane_site(app, &webview);
             if let Err(e) = webview.close() {
                 // It stays, with no room in the window, until its screen is back.
                 closed = Err(format!("the {pane} pane did not close: {e}"));
@@ -437,14 +461,41 @@ fn navigate<R: Runtime>(app: AppHandle<R>, pane: String, address: String) -> Res
 #[tauri::command]
 fn pane_history<R: Runtime>(app: AppHandle<R>, pane: String, action: String) -> Result<(), String> {
     let pane = parse_pane(&pane)?;
+    let webview = app.get_webview(pane.label()).ok_or("pane is not open")?;
     let script = match action.as_str() {
         "back" => "history.back()",
         "forward" => "history.forward()",
-        "reload" => "location.reload()",
+        "reload" => return reload(&app, &webview),
         _ => return Err(format!("no history action {action:?}")),
     };
-    let webview = app.get_webview(pane.label()).ok_or("pane is not open")?;
     webview.eval(script).map_err(|e| e.to_string())
+}
+
+/// Loads a pane's page again: for a blocked site's page, tries the site.
+fn reload<R: Runtime>(app: &AppHandle<R>, webview: &Webview<R>) -> Result<(), String> {
+    match webview.url().ok().and_then(|page| blocked_site(app, &page)) {
+        Some(site) => webview.navigate(site),
+        None => webview.eval("location.reload()"),
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// The address to open a pane's page at again: for a blocked site's page, the
+/// site, which may not be blocked where it opens next.
+fn pane_site<R: Runtime>(app: &AppHandle<R>, webview: &Webview<R>) -> Option<Url> {
+    let page = webview.url().ok()?;
+    Some(blocked_site(app, &page).unwrap_or(page))
+}
+
+/// The site that `page` says is blocked, if it is the app's page for that.
+#[cfg(any(windows, target_os = "macos"))]
+fn blocked_site<R: Runtime>(app: &AppHandle<R>, page: &Url) -> Option<Url> {
+    kidsafe::blocked_site(&own_pages(app)?, page)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn blocked_site<R: Runtime>(_: &AppHandle<R>, _: &Url) -> Option<Url> {
+    None
 }
 
 #[tauri::command]
@@ -563,6 +614,51 @@ async fn add_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared
     result
 }
 
+/// Where the app's own pages are.
+#[cfg(any(windows, target_os = "macos"))]
+fn own_pages<R: Runtime>(app: &AppHandle<R>) -> Option<Url> {
+    let built = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
+    if tauri::is_dev() { app.config().build.dev_url.clone() } else { built.parse().ok() }
+}
+
+/// Shows the page that says so in each pane on `profile` that is opening
+/// `host` itself. A part of a page that is blocked is only left out.
+#[cfg(any(windows, target_os = "macos"))]
+fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, profile: &str, host: &str, why: bounce_kidsafe::Why) {
+    let Some(home) = own_pages(app) else { return };
+    for pane in Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane) == profile) {
+        let Some(webview) = app.get_webview(pane.label()) else { continue };
+        // While a page is opening, its address is a WKWebView's already.
+        #[cfg(target_os = "macos")]
+        let Ok(site) = webview.url() else { continue };
+        #[cfg(windows)]
+        let Some(site) = lock(&shared.opening)[pane.index()].clone() else { continue };
+        if site.host_str().is_some_and(|h| h.trim_matches(['[', ']']) == host)
+            && let Some(page) = kidsafe::blocked_page(&home, &site, why)
+        {
+            let _ = webview.navigate(page);
+        }
+    }
+}
+
+/// Turns kid safe on or off for a profile, at once in every pane on it: its
+/// open connections end and its pages load again. Refused for a kid.
+#[tauri::command]
+async fn set_kid_safe<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, profile: String, on: bool) -> Result<(), String> {
+    shared.storage.set_kid_safe(&profile, on)?;
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        shared.proxies.set(&profile, shared.storage.kid_safe(&profile));
+        let on_it = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane) == profile);
+        for webview in on_it.filter_map(|pane| app.get_webview(pane.label())) {
+            reload(&app, &webview)?;
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = app;
+    Ok(())
+}
+
 /// Puts a pane on another profile. A webview's profile is fixed when it is
 /// built, so the pane's webview is closed and a new one opened in its place,
 /// under the same label, on the address the old one showed. The other panes
@@ -583,7 +679,7 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
         return Ok(());
     }
     let window = app.get_window(WINDOW).ok_or("the window is not open")?;
-    let url = open.and_then(|webview| webview.url().ok());
+    let url = open.and_then(|webview| pane_site(app, &webview));
     let close = || -> Result<(), String> {
         match app.get_webview(pane.label()) {
             Some(open) => open.close().map_err(|e| e.to_string()),
@@ -594,7 +690,7 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
     shared.page_gone(pane);
     let switched = forced(&format!("profile-{pane}"))
         .and_then(|()| forced(&format!("pane-{pane}")))
-        .and_then(|()| open_pane(&window, shared, pane, Some(browsing)).map(drop))
+        .and_then(|()| open_pane(&window, shared, pane, profile, Some(browsing)).map(drop))
         .and_then(|()| storage.assign(pane, profile));
     if switched.is_ok() {
         shared.pane_opened(pane, false);
@@ -618,19 +714,37 @@ fn layout<R: Runtime>(window: &tauri::Window<R>, shared: &Shared) -> tauri::Resu
     Ok(layout)
 }
 
-/// Opens a pane's webview on the browsing data `browsing` names, or on a
-/// temporary profile that keeps nothing, showing the start page.
-fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane, browsing: Option<[u8; 16]>) -> Result<Webview<R>, String> {
+/// Opens a pane's webview for `profile`, on the browsing data `browsing`
+/// names, or on a temporary profile that keeps nothing, showing the start page.
+fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane, profile: &str, browsing: Option<[u8; 16]>) -> Result<Webview<R>, String> {
     forced("webview")?;
     let rect = layout(window, shared).map_err(|e| e.to_string())?.pane(pane);
+    #[cfg(any(windows, target_os = "macos"))]
+    let (proxy, login) = {
+        let (app, on, owner) = (window.app_handle().clone(), shared.clone(), profile.to_string());
+        shared.proxies.for_pane(profile, shared.storage.kid_safe(profile), move |host, why| show_blocked(&app, &on, &owner, host, why))
+    };
+    #[cfg(any(windows, target_os = "macos"))]
+    if let Err(e) = &login {
+        shared.report(Problem::new(Code::KidSafe, None, e));
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = profile;
+    let builder = webview_builder(shared, pane.label(), START_PAGE);
+    #[cfg(windows)]
+    let opening = shared.clone();
     let shared = shared.clone();
-    let builder = WebviewBuilder::new(pane.label(), WebviewUrl::App(START_PAGE.into()))
+    let builder = builder
         .initialization_script_for_all_frames(GAMEPAD_SHIM)
         .on_page_load(move |webview, payload| {
             match payload.event() {
                 PageLoadEvent::Finished => lock(&shared.urls)[pane.index()] = payload.url().to_string(),
                 // Whatever the old document was playing stops counting.
-                PageLoadEvent::Started => shared.titles.page_left(&shared.storage, pane),
+                PageLoadEvent::Started => {
+                    #[cfg(windows)]
+                    lock(&shared.opening)[pane.index()].take();
+                    shared.titles.page_left(&shared.storage, pane);
+                }
             }
             let app = webview.app_handle();
             let changed = Changed::only(pane);
@@ -643,21 +757,41 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
         Some(agent) => builder.user_agent(&agent),
         None => builder,
     };
+    #[cfg(any(windows, target_os = "macos"))]
+    let builder = builder.proxy_url(proxy);
+    #[cfg(windows)]
+    let builder = builder.on_navigation(move |url| {
+        lock(&opening.opening)[pane.index()] = Some(url.clone());
+        true
+    });
     let builder = match browsing {
         Some(browsing) => builder.profile_identifier(browsing),
-        None => builder.incognito(true),
+        None => {
+            let builder = builder.incognito(true);
+            // InPrivate webviews with no name share one sign-in to the proxy,
+            // so one profile's pane would get another's setting.
+            #[cfg(windows)]
+            let builder = builder.profile_identifier(storage::Storage::temporary_browsing(profile)?);
+            builder
+        }
     };
-    window.add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width, rect.height)).map_err(|e| e.to_string())
+    let webview = window.add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width, rect.height)).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    if let Ok(login) = login {
+        native::sign_in(&webview, login.realm, login.pass)?;
+    }
+    Ok(webview)
 }
 
 /// Opens a pane on its profile's browsing data or, when that fails, on a
 /// temporary profile, never on another profile; records which, and the
 /// problem. The profile's data is not touched. False if neither opened.
 fn open_pane_or_temporary<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane, browsing: Result<[u8; 16], String>) -> bool {
+    let profile = shared.storage.pane_profile(pane);
     let own = browsing.and_then(|browsing| {
         forced(&format!("profile-{pane}"))?;
         forced(&format!("pane-{pane}"))?;
-        open_pane(window, shared, pane, Some(browsing))
+        open_pane(window, shared, pane, &profile, Some(browsing))
     });
     let error = match own {
         Ok(_) => {
@@ -669,7 +803,7 @@ fn open_pane_or_temporary<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Sh
     if let Some(half_open) = window.get_webview(pane.label()) {
         let _ = half_open.close();
     }
-    match forced(&format!("pane-{pane}")).and_then(|()| open_pane(window, shared, pane, None)) {
+    match forced(&format!("pane-{pane}")).and_then(|()| open_pane(window, shared, pane, &profile, None)) {
         Ok(_) => {
             shared.pane_opened(pane, true);
             shared.report(Problem::new(Code::ProfileOpen, Some(pane), &error));
@@ -725,7 +859,7 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
     let toolbar = forced("webview").and_then(|()| forced("toolbar")).and_then(|()| {
         let bar = layout(&window, shared).map_err(|e| e.to_string())?.toolbar;
         let (pos, size) = (LogicalPosition::new(bar.x, bar.y), LogicalSize::new(bar.width, bar.height));
-        window.add_child(WebviewBuilder::new(TOOLBAR, WebviewUrl::App("index.html".into())), pos, size).map(drop).map_err(|e| e.to_string())
+        window.add_child(webview_builder(shared, TOOLBAR, "index.html"), pos, size).map(drop).map_err(|e| e.to_string())
     });
 
     // Each pane on the profile it was last put on, or a temporary one.
@@ -826,6 +960,7 @@ pub fn run() {
         set_profile,
         switch_profile,
         add_profile,
+        set_kid_safe,
         allow_title,
         dismiss_title,
         set_title_limit,
@@ -844,7 +979,18 @@ pub fn run() {
         updates::approve_update,
         updates::restart_to_update
     ]);
-    let built = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // WebView2 opens no webview for a second copy, whose proxy is at another
+    // address: opening the app again shows the one that is open. First, so
+    // that a second copy starts nothing else.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if let Some(window) = app.get_window(WINDOW) {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    let built = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         // A pane's one call is taken here, not as a generated command: who is
         // calling must be read as the message arrives, before any thread hop.
