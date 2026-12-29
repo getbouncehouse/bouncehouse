@@ -99,31 +99,30 @@ export const WhosPlaying = ({ people, half = false }: { people: Person[]; half?:
   </div>
 );
 
-export const ScanToJoin = ({ code }: { code: string }) => (
+/** `opens`: whose profile the code opens. Without it, the code joins the computer to a family. */
+export const Scan = ({ opens }: { opens?: Person }) => (
   <div className="center">
     <div className="scan">
-      <Qr text={code} />
+      <Qr text={opens ? `open ${opens.name}` : 'join'} />
       <div>
-        <h3>Scan with your phone</h3>
-        <p>Your phone will show this code too:</p>
-        <span className="short-code">{code}</span>
+        <h3>{opens ? `Open ${opens.name}’s profile` : 'Scan with your phone'}</h3>
+        <p>{opens ? 'Scan with a phone that is signed in to this family.' : 'Your phone will ask you to sign in.'}</p>
         <button type="button" className="plain">Cancel</button>
       </div>
     </div>
   </div>
 );
 
-export const ScanToOpen = ({ person, code }: { person: Person; code: string }) => (
+/** Asks for the two digits on the phone, once it shows them. */
+export const TypeDigits = ({ typed = '' }: { typed?: string }) => (
   <div className="center">
-    <div className="scan">
-      <Qr text={person.name + code} />
-      <div>
-        <h3>Open {person.name}’s profile</h3>
-        <p>Scan with a phone that is signed in to this family. It will show:</p>
-        <span className="short-code">{code}</span>
-        <button type="button" className="plain">Back</button>
-      </div>
+    <h3>Type the number on your phone</h3>
+    <div className="digits" role="group" aria-label="The number on your phone">
+      {[0, 1].map((i) => (
+        <input key={i} readOnly inputMode="numeric" aria-label={i === 0 ? 'First digit' : 'Second digit'} value={typed[i] ?? ''} />
+      ))}
     </div>
+    <button type="button" className="plain">Cancel</button>
   </div>
 );
 
@@ -170,17 +169,23 @@ export const SignIn = ({ computer }: { computer: string }) => (
   </>
 );
 
-/** One question, its two answers, and the code that ties it to a screen. */
-export const Confirm = ({ title, children, code, yes, no }: { title: string; children: ReactNode; code: string; yes: string; no: string }) => (
+/** On a phone already signed in: nothing happens until its owner presses. */
+export const Ask = ({ title, children, yes }: { title: string; children: ReactNode; yes: string }) => (
   <>
     <h1>{title}</h1>
     <p>{children}</p>
-    <p className="short-code">{code}</p>
-    <p>Does the computer show this code?</p>
     <div className="actions">
       <button type="button" className="primary">{yes}</button>
-      <button type="button" className="secondary">{no}</button>
+      <button type="button" className="secondary">Cancel</button>
     </div>
+  </>
+);
+
+export const ShowDigits = ({ digits, computer }: { digits: string; computer: string }) => (
+  <>
+    <h1>Type this on {computer}</h1>
+    <p className="two-digits">{digits}</p>
+    <p>No computer in front of you asking for it? Someone else sent you here. Close this page.</p>
   </>
 );
 

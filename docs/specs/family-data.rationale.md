@@ -10,6 +10,8 @@ Random IDs earn their size when two computers create rows that later meet. Here 
 
 `player.id` used to need the family's ID, so a new family had to take the ID its first computer had made for itself, and a computer joining an existing family changed all its players' IDs and moved its `shared` entries. A random `player_key` on the profile and on the app gives the same promises to a page, and joining moves nothing.
 
-A QR code carries the token's hash and not the pairing's number, because approving a pairing adds that computer to the approver's family: anyone counting through numbers could take a stranger's computer. The hash is safe to photograph: only the computer has the token behind it, so no secret is ever sent back and a repeated request makes no second device. The short code depends on a secret of the server's, so nobody can search offline for a token whose code matches another screen's.
+A QR code carries the token's hash and not the pairing's number, because approving a pairing adds that computer to the approver's family: anyone counting through numbers could take a stranger's computer. The hash is safe to photograph: only the computer has the token behind it, so no secret is ever sent back and a repeated request makes no second device.
+
+The first draft showed one six-digit code on both screens and asked whether they matched, which a person can answer without looking. Typing two digits can't be skipped, and shows that whoever is at the computer can see the adult's phone. An adult sent a link to someone else's computer has nowhere to type them, and the sender has one guess in a hundred, each needing another press by the adult.
 
 A profile's `browsing` row outlives it so that browsing data still on disk, after a crash or while a pane has it open, is not forgotten.

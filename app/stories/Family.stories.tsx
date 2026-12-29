@@ -5,7 +5,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, within } from 'storybook/test';
 import { Sequence, sequenceCss } from './flows/Sequence';
 import {
-  AddChild, Card, Computer, Confirm, Family, Message, NameYourself, Note, Phone, Playing, Remove, ScanToJoin, ScanToOpen, SignIn, WhosPlaying,
+  AddChild, Ask, Card, Computer, Family, Message, NameYourself, Note, Phone, Playing, Remove, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
   type Person,
 } from './flows/screens';
 
@@ -30,9 +30,13 @@ const PC = 'Living room PC';
 const LAPTOP = 'Kitchen laptop';
 const DANAS = 'Dana’s phone';
 
-/** The step's phone and computer show one code. */
-const sameCode = (step: string, code: string): Story['play'] => async ({ canvas }) => {
-  await expect(within(canvas.getByRole('listitem', { name: step })).getAllByText(code)).toHaveLength(2);
+/** The computer asks only once the phone shows the digits, and those are what is typed. */
+const digitsTyped = (digits: string): Story['play'] => async ({ canvas }) => {
+  const step = (name: string) => within(canvas.getByRole('listitem', { name }));
+  await expect(step('The phone shows two digits').getByText(digits)).toBeVisible();
+  await expect(step('The phone shows two digits').getByLabelText('First digit')).toHaveValue('');
+  await expect(step('Type them in').getByLabelText('First digit')).toHaveValue(digits[0]);
+  await expect(step('Type them in').getByLabelText('Second digit')).toHaveValue(digits[1]);
 };
 
 // --- Sign-up ---------------------------------------------------------------
@@ -48,53 +52,59 @@ export const SetUpAFamily: Story = {
         screens: <Computer name={PC} button="Set up family"><Playing person={player1} /><Playing person={player2} /></Computer>,
       },
       {
-        title: 'Show a code',
+        title: 'Show a QR code',
         text: 'Dana presses it. The computer makes a random token, keeps it in its keychain, and puts the token’s hash in the QR code.',
-        screens: <Computer name={PC}><ScanToJoin code="482 913" /></Computer>,
+        screens: <Computer name={PC}><Scan /></Computer>,
         sent: [
           ['Computer', 'Server', 'the token’s hash and “Living room PC”'],
-          ['Server', 'Computer', 'the short code, 482 913'],
-          ['Computer', 'Server', 'the token, every 2 seconds: “approved yet?”'],
+          ['Computer', 'Server', 'the token, every 2 seconds: “scanned yet?”'],
         ],
         stored: [['Postgres', '+ pairing, for 10 minutes']],
       },
       {
-        title: 'Sign in',
-        text: 'Dana scans it with their phone’s camera, which opens bouncehou.se. A phone that is already signed in skips this.',
+        title: 'Sign in on the phone',
+        text: 'Dana scans it with their phone’s camera, which opens bouncehou.se.',
         screens: <Phone name={DANAS}><SignIn computer={PC} /></Phone>,
         stored: [['Postgres', '+ user and session, by pgstencil']],
       },
       {
-        title: 'Approve',
-        text: 'The same code on both screens says this is the computer in front of Dana, not one from a link someone sent.',
+        title: 'The phone shows two digits',
+        text: 'Only now does the computer ask for them. The pairing is Dana’s from here: nobody else who scans the code can use it.',
         screens: (
           <>
-            <Phone name={DANAS}>
-              <Confirm title="Start your family with this computer?" code="482 913" yes="Yes, add it" no="No, it’s different">{PC}</Confirm>
-            </Phone>
-            <Computer name={PC}><ScanToJoin code="482 913" /></Computer>
+            <Phone name={DANAS}><ShowDigits digits="47" computer={PC} /></Phone>
+            <Computer name={PC}><TypeDigits /></Computer>
           </>
         ),
-        sent: [['Phone', 'Server', 'approve, with Dana’s sign-in']],
-        stored: [['Postgres', '+ family 1, + adult 1 (Dana)\npairing.family_id = 1']],
+        sent: [
+          ['Server', 'Phone', '47, picked at random'],
+          ['Server', 'Computer', '“scanned: ask for the digits”, and not what they are'],
+        ],
+        stored: [['Postgres', 'pairing: user_id = Dana, digits = 47']],
       },
       {
-        title: 'The computer joins',
-        text: 'It sends its players, who all become adults’ profiles, since an adult may have signed in to something in any of them. The first becomes Dana’s. Every pane goes to “Who’s playing?”.',
+        title: 'Type them in',
+        text: 'This shows that whoever is at the computer can see Dana’s phone. The second digit sends them. There is one try: a wrong number ends the pairing.',
+        screens: <Computer name={PC}><TypeDigits typed="47" /></Computer>,
+        sent: [
+          ['Computer', 'Server', 'the token, 47, its two profiles, its OS and version'],
+          ['Server', 'Computer', 'family 1, device 1, profiles 1 and 2'],
+        ],
+        stored: [
+          ['Postgres', '+ family 1, + adult 1 (Dana)\npairing.family_id = 1'],
+          ['Family', '+ device 1, + profile 1 (adult_id 1), + profile 2'],
+        ],
+      },
+      {
+        title: 'The computer is in the family',
+        text: 'Its players all become adults’ profiles, since an adult may have signed in to something in any of them. The first becomes Dana’s. Every pane goes to “Who’s playing?”.',
         screens: (
           <>
             <Phone name={DANAS}><NameYourself computer={PC} value="Dana" others={[player2]} /></Phone>
             <Computer name={PC}><WhosPlaying people={[player1, player2]} half /><WhosPlaying people={[player1, player2]} half /></Computer>
           </>
         ),
-        sent: [
-          ['Computer', 'Server', 'the token, its two profiles, its OS and version'],
-          ['Server', 'Computer', 'family 1, device 1, profiles 1 and 2'],
-        ],
-        stored: [
-          ['Family', '+ device 1, + profile 1 (adult_id 1), + profile 2'],
-          ['Computer', 'this_device joined; profiles renumbered; panes cleared'],
-        ],
+        stored: [['Computer', 'this_device joined; profiles renumbered; panes cleared']],
       },
       {
         title: 'Add the children',
@@ -128,7 +138,7 @@ export const SetUpAFamily: Story = {
       },
     ],
   },
-  play: sameCode('Approve', '482 913'),
+  play: digitsTyped('47'),
 };
 
 export const JoinAnotherComputer: Story = {
@@ -137,40 +147,47 @@ export const JoinAnotherComputer: Story = {
     intro: 'Dana’s family has the living room PC. Now the kitchen laptop, where someone has already been playing.',
     steps: [
       {
-        title: 'Show a code',
+        title: 'Show a QR code',
         text: 'The same button and the same screen: the laptop cannot know yet whether a family exists.',
-        screens: <Computer name={LAPTOP} screens={1}><ScanToJoin code="155 207" /></Computer>,
+        screens: <Computer name={LAPTOP} screens={1}><Scan /></Computer>,
         sent: [['Laptop', 'Server', 'the token’s hash and “Kitchen laptop”']],
         stored: [['Postgres', '+ pairing']],
       },
       {
-        title: 'Approve',
-        text: 'Dana’s phone is still signed in, so scanning goes straight to the question. An adult is in one family, so there is none to choose.',
+        title: 'Press on the phone',
+        text: 'Dana’s phone is still signed in, so it asks first. Opening a link does nothing by itself. An adult is in one family, so there is none to choose.',
+        screens: <Phone name={DANAS}><Ask title="Add this computer to your family?" yes="Add it">{LAPTOP}</Ask></Phone>,
+      },
+      {
+        title: 'The phone shows two digits',
+        text: 'And the laptop asks for them.',
         screens: (
           <>
-            <Phone name={DANAS}><Confirm title="Add this computer to your family?" code="155 207" yes="Yes, add it" no="No, it’s different">{LAPTOP}</Confirm></Phone>
-            <Computer name={LAPTOP} screens={1}><ScanToJoin code="155 207" /></Computer>
+            <Phone name={DANAS}><ShowDigits digits="08" computer={LAPTOP} /></Phone>
+            <Computer name={LAPTOP} screens={1}><TypeDigits /></Computer>
           </>
         ),
-        sent: [['Phone', 'Server', 'approve']],
-        stored: [['Postgres', 'pairing.family_id = 1']],
+        stored: [['Postgres', 'pairing: user_id = Dana, digits = 8']],
+      },
+      {
+        title: 'Type them in',
+        text: 'One try, as before.',
+        screens: <Computer name={LAPTOP} screens={1}><TypeDigits typed="08" /></Computer>,
+        sent: [
+          ['Laptop', 'Server', 'the token, 08, its one profile, its OS and version'],
+          ['Server', 'Laptop', 'family 1, device 2, and every profile'],
+        ],
+        stored: [['Postgres', 'pairing.family_id = 1'], ['Family', '+ device 2, + profile 5 (Player 1)']],
       },
       {
         title: 'The laptop joins',
         text: 'It gets the whole family. Its own Player 1 joins too, as an adult’s profile that is nobody’s sign-in, so nothing on it is lost.',
         screens: <Computer name={LAPTOP} screens={1}><WhosPlaying people={[...family, player1]} /></Computer>,
-        sent: [
-          ['Laptop', 'Server', 'the token, its one profile, its OS and version'],
-          ['Server', 'Laptop', 'family 1, device 2, and every profile'],
-        ],
-        stored: [
-          ['Family', '+ device 2, + profile 5 (Player 1)'],
-          ['Laptop', 'its profile 1 becomes 5; + profiles 1, 3 and 4'],
-        ],
+        stored: [['Laptop', 'its profile 1 becomes 5; + profiles 1, 3 and 4']],
       },
     ],
   },
-  play: sameCode('Approve', '155 207'),
+  play: digitsTyped('08'),
 };
 
 export const WhenJoiningGoesWrong: Story = {
@@ -180,20 +197,36 @@ export const WhenJoiningGoesWrong: Story = {
     numbered: false,
     steps: [
       {
-        title: 'Nobody approves in 10 minutes',
+        title: 'Nobody finishes in 10 minutes',
         text: 'The pairing is gone. A new code needs a press, so a computer left on this screen stops asking the server.',
         screens: (
           <>
-            <Computer name={PC}><Message title="That code ran out" action="Show a new code">Codes work for 10 minutes.</Message></Computer>
-            <Phone name={DANAS}><Note title="That code ran out">Press “Show a new code” on the computer, then scan it.</Note></Phone>
+            <Computer name={PC}><Message title="That code ran out" action="Show a new QR code">Codes work for 10 minutes.</Message></Computer>
+            <Phone name={DANAS}><Note title="That code ran out">Press “Show a new QR code” on the computer, then scan it.</Note></Phone>
           </>
         ),
       },
       {
-        title: 'The codes are different',
-        text: 'Dana was sent a link to someone else’s computer. Saying so deletes the pairing.',
-        screens: <Phone name={DANAS}><Note title="Not added">That was a different computer. Scan the code on the screen in front of you.</Note></Phone>,
+        title: 'The number is wrong',
+        text: 'One wrong number ends the pairing, so a guess works 1 time in 100. Trying again takes a new QR code and a new press on the phone.',
+        screens: (
+          <>
+            <Computer name={PC}><Message title="That’s not the number" action="Show a new QR code">Scan again to get a new one.</Message></Computer>
+            <Phone name={DANAS}><Note title="Not added">The wrong number was typed. Scan the new QR code on the computer.</Note></Phone>
+          </>
+        ),
         stored: [['Postgres', '− pairing']],
+      },
+      {
+        title: 'Someone sent Dana a link',
+        text: 'It is for a computer somewhere else. Dana has nowhere to type the number, and whoever sent it can’t see it.',
+        screens: <Phone name={DANAS}><ShowDigits digits="63" computer="Gaming PC" /></Phone>,
+        stored: [['Postgres', 'nothing more: the pairing runs out']],
+      },
+      {
+        title: 'Someone else scanned it first',
+        text: 'The computer asks for the number on their phone. Dana cancels and starts again; the computer joins nobody.',
+        screens: <Phone name={DANAS}><Note title="That code is already in use">Press Cancel on the computer, then scan the new QR code.</Note></Phone>,
       },
       {
         title: 'The computer is offline',
@@ -202,8 +235,8 @@ export const WhenJoiningGoesWrong: Story = {
       },
       {
         title: 'The answer is lost',
-        text: 'The computer was approved but went offline before it heard. It asks again with the same token, and the same device and profiles come back: no second copy is made.',
-        screens: <Computer name={PC}><Message title="Almost there">Approved. Waiting for the internet to finish.</Message></Computer>,
+        text: 'The number was right, but the computer went offline before it heard. It asks again with the same token, and the same device and profiles come back: no second copy is made.',
+        screens: <Computer name={PC}><Message title="Almost there">The number was right. Waiting for the internet to finish.</Message></Computer>,
         stored: [['Family', 'nothing new: token_hash and player_key are unique']],
       },
     ],
@@ -221,20 +254,32 @@ export const OpenAnAdultsProfile: Story = {
         screens: <Computer name={PC} screens={1}><WhosPlaying people={family} /></Computer>,
       },
       {
-        title: 'Approve',
-        text: 'Dana scans, and the phone says which profile and which computer.',
+        title: 'Scan',
+        text: 'The phone says which profile and which computer, and Dana presses.',
         screens: (
           <>
-            <Phone name={DANAS}><Confirm title="Open Dana’s profile?" code="730 064" yes="Open it" no="No">On {PC}.</Confirm></Phone>
-            <Computer name={PC} screens={1}><ScanToOpen person={dana} code="730 064" /></Computer>
+            <Computer name={PC} screens={1}><Scan opens={dana} /></Computer>
+            <Phone name={DANAS}><Ask title="Open Dana’s profile?" yes="Open it">On {PC}.</Ask></Phone>
           </>
         ),
-        sent: [
-          ['Computer', 'Server', 'open profile 1'],
-          ['Phone', 'Server', 'approve'],
-          ['Server', 'Computer', 'open it, once'],
-        ],
+        sent: [['Computer', 'Server', 'open profile 1']],
         stored: [['Family', 'nothing: a request lasts 10 minutes and is not kept']],
+      },
+      {
+        title: 'The phone shows two digits',
+        text: 'The same as adding a computer.',
+        screens: (
+          <>
+            <Phone name={DANAS}><ShowDigits digits="92" computer={PC} /></Phone>
+            <Computer name={PC} screens={1}><TypeDigits /></Computer>
+          </>
+        ),
+      },
+      {
+        title: 'Type them in',
+        text: 'One try. A wrong number goes back to “Who’s playing?”.',
+        screens: <Computer name={PC} screens={1}><TypeDigits typed="92" /></Computer>,
+        sent: [['Computer', 'Server', '92'], ['Server', 'Computer', 'open it, once']],
       },
       {
         title: 'It opens in that pane',
@@ -243,7 +288,7 @@ export const OpenAnAdultsProfile: Story = {
       },
     ],
   },
-  play: sameCode('Approve', '730 064'),
+  play: digitsTyped('92'),
 };
 
 // --- Sync ------------------------------------------------------------------

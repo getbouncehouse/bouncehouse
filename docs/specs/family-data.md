@@ -31,7 +31,7 @@ A **family** is what the app now calls a household. A button in the title bar st
 
 ### Keys
 
-- **Must give every table an integer primary key.** Text is for what a person or a site wrote. The one exception is `adult.user_id`, which points at the sign-in tables pgstencil owns.
+- **Must give every table an integer primary key.** Text is for what a person or a site wrote. The one exception is `user_id`, which points at the sign-in tables pgstencil owns.
 - **Must let only the server number what a family shares**: families in Postgres; profiles, devices and events in the family's Durable Object. A number is never used twice, so a computer that was away cannot take a new child for a removed one.
 - **Never send any other table's number to another device.** Sites, activities, pages and visits are numbered separately in each copy; an event names a site by its domain and the rest by 16 random or hashed bytes.
 - **Never treat a number as a secret.** What must not be guessed is random bytes in a column of its own.
@@ -52,13 +52,17 @@ CREATE TABLE adult (
   family_id INTEGER NOT NULL REFERENCES family (id) ON DELETE CASCADE,
   user_id TEXT NOT NULL UNIQUE REFERENCES "user" (id) ON DELETE CASCADE
 );
--- A computer waiting for an adult's phone. Gone after 10 minutes.
+-- A computer joining a family. Gone after 10 minutes, or one wrong number.
 CREATE TABLE pairing (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   token_hash BYTEA NOT NULL UNIQUE,  -- in the QR code; becomes the device's
-  device_name TEXT NOT NULL,         -- shown to the adult
-  family_id INTEGER REFERENCES family (id) ON DELETE CASCADE,  -- set when an adult approves
-  expires_at TIMESTAMPTZ NOT NULL
+  device_name TEXT NOT NULL,         -- shown on the phone
+  user_id TEXT REFERENCES "user" (id) ON DELETE CASCADE,       -- whose phone shows the digits
+  digits SMALLINT CHECK (digits BETWEEN 0 AND 99),
+  family_id INTEGER REFERENCES family (id) ON DELETE CASCADE,  -- set once they are typed
+  expires_at TIMESTAMPTZ NOT NULL,
+  CHECK ((user_id IS NULL) = (digits IS NULL)),
+  CHECK (family_id IS NULL OR digits IS NOT NULL)
 );
 ```
 
@@ -168,7 +172,12 @@ CREATE TABLE category_limit (
 
 The flows below are drafted step by step in `app/stories/Family.stories.tsx`.
 
-**Joining a computer.** The computer makes a random 32-byte token and sends the server only its SHA-256 hash. It shows that hash in a QR code, with a short code the server derives from the hash and a secret of its own. The adult scans, signs in, sees the computer's name and the same short code, and approves, which makes a family if the adult has none. The computer, asking with its token, then sends its profiles, OS and version, and gets the family's number, its own and its profiles'. In a new family, its pilot profile gets the adult's `adult_id`.
+**Joining a computer.** The computer makes a random 32-byte token, sends the server only its SHA-256 hash, and shows that hash in a QR code. An adult scans it and signs in, and their phone shows two random digits. Only then does the computer ask for them. It sends them with its token, its profiles, OS and version; if they are right, the server makes a family for an adult who has none, and answers with the family's number, the computer's own and its profiles'. In a new family, the computer's pilot profile gets the adult's `adult_id`.
+
+- **Must end the pairing at the first wrong number.** Two digits are enough only because there is one try.
+- **Must take a press before a phone that is already signed in shows digits**, so that opening a link starts nothing.
+- **Must keep a pairing for the first adult whose phone shows its digits**, and refuse anyone else who scans it.
+- **Never tell the computer the digits**, only that a phone shows them.
 
 **A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends its OS, its version, and each avatar and color with its `last_changed_ms`. The server answers with every profile and the computer's name.
 
@@ -372,7 +381,7 @@ CREATE TABLE pass (
 ### Undecided
 
 - **How a second adult joins a family.** One who approves a computer with a new sign-in starts a family of their own. Proposed: a signed-in adult shows them an invitation on their phone.
-- **How an adult approves opening a profile.** Proposed: as in joining, a code the phone scans, held by the Durable Object and never stored.
+- **How an adult approves opening a profile.** Proposed: as in joining, with a QR code and two digits, held by the Durable Object and never stored.
 - **What a family does with two profiles that look alike**: every computer's pilot profile starts as the same Player 1.
 - **Whether rules go in the event log**, or sync whole, as profiles do.
 - **How rules for every child and for one child combine.** Proposed: allowed sites add up, and a child's own limit replaces the shared one.
