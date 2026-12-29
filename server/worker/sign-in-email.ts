@@ -69,7 +69,7 @@ const page = (t: Record<'app' | 'preview' | 'heading' | 'how' | 'otp' | 'unasked
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px">
 <tr><td align="center" style="padding:0 0 20px">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-<tr><td width="64" height="58" style="width:64px;height:58px;font-size:0;line-height:0;background:url(${CASTLE}) center/64px 58px no-repeat"><!--[if mso]><img src="${CASTLE}" width="64" height="58" alt=""><![endif]--></td></tr>
+<tr><td width="58" height="58" style="width:58px;height:58px;font-size:0;line-height:0;background:url(${CASTLE}) center/58px 58px no-repeat"><!--[if mso]><img src="${CASTLE}" width="58" height="58" alt=""><![endif]--></td></tr>
 </table>
 <p class="ink" style="margin:10px 0 0;${FONT};font-size:20px;line-height:26px;font-weight:800;letter-spacing:-0.01em;color:#101f4d">${t.app}</p>
 </td></tr>
