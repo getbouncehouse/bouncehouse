@@ -3,9 +3,7 @@
 // dragging, or by pressing a profile and then a slot. A profile given to a
 // person keeps its saves and sign-ins; the rest are deleted.
 import { useState } from 'react';
-import type { Hint, Person } from './screens';
-
-const DELETE = 'delete';
+import { Avatar, type Hint, type Person } from './screens';
 
 function HintText({ hint }: { hint: Hint }) {
   return (
@@ -20,37 +18,37 @@ export interface MatchProps {
   people: Person[];
   /** The profiles already on this computer. */
   profiles: Person[];
-  /** Whose each profile is, by name. One with no entry is to be deleted. */
+  /** Whose each profile is, by name. Nobody's is to be deleted. */
   start?: Record<string, string>;
-  /** A new family's people have no look yet, so each takes the look of the profile they get. */
-  newFamily?: boolean;
 }
 
-export function MatchProfiles({ people: known, profiles, start = {}, newFamily = false }: MatchProps) {
+export function MatchProfiles({ people: known, profiles, start = {} }: MatchProps) {
   const [people, setPeople] = useState(known);
-  const [whose, setWhose] = useState(start);
+  const [whose, setWhose] = useState<Record<string, string | null>>(start);
   const [held, setHeld] = useState<string | null>(null);
   const [adding, setAdding] = useState('');
 
-  const at = (person: string) => profiles.filter((p) => (whose[p.name] ?? DELETE) === person);
-  function drop(person: string) {
+  const ownerOf = (profile: string) => whose[profile] ?? null;
+  /** `null` is nobody, here and below. */
+  const at = (person: string | null) => profiles.filter((p) => ownerOf(p.name) === person);
+  function drop(person: string | null) {
     if (!held) return;
-    const from = whose[held] ?? DELETE;
+    const from = ownerOf(held);
     const next = { ...whose, [held]: person };
     // A person has one profile, so one already there trades places.
-    if (person !== DELETE) for (const other of at(person)) if (other.name !== held) next[other.name] = from;
+    if (person !== null) for (const other of at(person)) if (other.name !== held) next[other.name] = from;
     setWhose(next);
     setHeld(null);
   }
   function addChild() {
     const name = adding.trim();
     if (!name || people.some((p) => p.name === name)) return;
-    setPeople([...people, { name, avatar: '🦉', color: '#d18b00' }]);
+    setPeople([...people, { name, avatar: '🦉', color: '#d18b00', isNew: true }]);
     setAdding('');
   }
-  const doomed = at(DELETE).length;
+  const doomed = at(null).length;
 
-  const slot = (person: string, label: string) => (
+  const slot = (person: string | null, label: string) => (
     <div
       className={held ? 'slot open' : 'slot'}
       role="group"
@@ -79,10 +77,10 @@ export function MatchProfiles({ people: known, profiles, start = {}, newFamily =
           {profile.hint && <HintText hint={profile.hint} />}
         </button>
       ))}
-      {held && (whose[held] ?? DELETE) !== person && (person === DELETE || at(person).length === 0) && (
+      {held && ownerOf(held) !== person && (person === null || at(person).length === 0) && (
         <button type="button" className="put">Put {held} here</button>
       )}
-      {!held && at(person).length === 0 && <span className="empty">{person === DELETE ? 'None' : 'Starts fresh'}</span>}
+      {!held && at(person).length === 0 && <span className="empty">{person === null ? 'None' : 'Starts fresh'}</span>}
     </div>
   );
 
@@ -94,11 +92,12 @@ export function MatchProfiles({ people: known, profiles, start = {}, newFamily =
         <strong className="column">Your family</strong>
         <strong className="column">Profiles on this computer</strong>
         {people.map((person) => {
-          const look = (newFamily && at(person.name)[0]) || person;
+          // Someone new takes the look of the profile they are given.
+          const look = (person.isNew && at(person.name)[0]) || person;
           return (
             <div key={person.name} className="match-row">
               <span className="who">
-                <span className="avatar" style={{ borderColor: look.color }} aria-hidden="true">{look.avatar}</span>
+                <Avatar person={look} />
                 <span>
                   <b>{person.name}</b>
                   <small>{person.adult ? 'Adult' : 'Child'}</small>
@@ -126,7 +125,7 @@ export function MatchProfiles({ people: known, profiles, start = {}, newFamily =
               <small>With their saves and sign-ins</small>
             </span>
           </span>
-          {slot(DELETE, 'Profiles to delete')}
+          {slot(null, 'Profiles to delete')}
         </div>
       </div>
       <button type="button" className={doomed ? 'plain delete' : 'plain strong'}>

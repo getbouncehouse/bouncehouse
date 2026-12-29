@@ -6,7 +6,7 @@ import { expect, within } from 'storybook/test';
 import { Sequence, sequenceCss } from './flows/Sequence';
 import { MatchProfiles } from './flows/MatchProfiles';
 import {
-  AdultOrChild, Ask, Card, Computer, Family, FinishThere, HowToStart, Invite, Invited, Message, NewProfile, Note, Phone, Playing, Remove, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
+  AdultOrChild, Card, Computer, Family, HowToStart, Invite, Invited, Message, NewProfile, Page, Phone, Playing, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
   type Person,
 } from './flows/screens';
 
@@ -29,7 +29,9 @@ const mia: Person = { name: 'Mia', avatar: '🦄', color: '#9b51e0' };
 const sam: Person = { name: 'Sam', avatar: '🤖', color: '#2c9a4b', card: true };
 const family = [dana, mia, sam];
 /** As they are first added, before any has a profile's look. */
-const newFamily: Person[] = [dana, { ...mia, avatar: '🐢', color: '#0e8f8f' }, { ...sam, card: false }];
+const newFamily: Person[] = [{ ...dana, isNew: true }, { ...mia, avatar: '🐢', color: '#0e8f8f', isNew: true }, { ...sam, card: false, isNew: true }];
+/** Before Sam has a card. */
+const noCards = [dana, mia, { ...sam, card: false }];
 
 const PC = 'Living room PC';
 const LAPTOP = 'Kitchen laptop';
@@ -102,8 +104,8 @@ export const SetUpAFamily: Story = {
         text: 'Dana adds Mia and Sam. Player 1 starts as Dana’s; Dana drags Player 2 to Mia, and leaves Sam to start fresh. Nothing has changed until Dana presses Finish.',
         screens: (
           <>
-            <Computer name={PC} large><MatchProfiles newFamily people={newFamily} profiles={[player1, player2]} start={{ 'Player 1': 'Dana', 'Player 2': 'Mia' }} /></Computer>
-            <Phone name={DANAS}><FinishThere computer={PC} /></Phone>
+            <Computer name={PC} large><MatchProfiles people={newFamily} profiles={[player1, player2]} start={{ 'Player 1': 'Dana', 'Player 2': 'Mia' }} /></Computer>
+            <Phone name={DANAS}><Page title="That’s the number">Finish on {PC}.</Page></Phone>
           </>
         ),
         sent: [
@@ -120,8 +122,8 @@ export const SetUpAFamily: Story = {
         text: 'Every pane goes to “Who’s playing?”.',
         screens: (
           <>
-            <Phone name={DANAS}><Family people={[dana, mia, { ...sam, card: false }]} computers={[[PC, 'Synced just now']]} you="Dana" /></Phone>
-            <Computer name={PC}><WhosPlaying people={[dana, mia, { ...sam, card: false }]} half /><WhosPlaying people={[dana, mia, { ...sam, card: false }]} half /></Computer>
+            <Phone name={DANAS}><Family people={noCards} computers={[[PC, 'Synced just now']]} you="Dana" /></Phone>
+            <Computer name={PC}><WhosPlaying people={noCards} /><WhosPlaying people={noCards} /></Computer>
           </>
         ),
       },
@@ -130,7 +132,7 @@ export const SetUpAFamily: Story = {
         text: 'A child clicks their name unless Dana, on the phone, gives them a card.',
         screens: (
           <>
-            <Phone name={DANAS}><HowToStart name="Sam" how="card" /></Phone>
+            <Phone name={DANAS}><HowToStart name="Sam" /></Phone>
             <Phone name={DANAS}><Card person={sam} /></Phone>
           </>
         ),
@@ -167,7 +169,7 @@ export const MatchTheProfiles: Story = {
       {
         title: 'A new family',
         text: 'Player 1 starts as Dana’s, and the rest start under “Profiles to delete”. Each says when it was last played and how many saves it has, or with none, the three sites it spent longest on. Dana drags Player 2 to Mia. Player 3 goes.',
-        screens: <Computer name={PC} large><MatchProfiles newFamily people={newFamily} profiles={[player1, player2, frog]} start={{ 'Player 1': 'Dana' }} /></Computer>,
+        screens: <Computer name={PC} large><MatchProfiles people={newFamily} profiles={[player1, player2, frog]} start={{ 'Player 1': 'Dana' }} /></Computer>,
       },
       {
         title: 'A computer that joins later',
@@ -177,7 +179,7 @@ export const MatchTheProfiles: Story = {
       {
         title: 'Starting totally fresh',
         text: 'Dana moved Player 1 to “Profiles to delete” too.',
-        screens: <Computer name={PC} large><MatchProfiles newFamily people={newFamily} profiles={[player1, player2]} /></Computer>,
+        screens: <Computer name={PC} large><MatchProfiles people={newFamily} profiles={[player1, player2]} /></Computer>,
       },
     ],
   },
@@ -211,7 +213,7 @@ export const JoinAnotherComputer: Story = {
       {
         title: 'Press on the phone',
         text: 'Dana’s phone is still signed in, so it asks first. Opening a link does nothing by itself. An adult is in one family, so there is none to choose.',
-        screens: <Phone name={DANAS}><Ask title="Add this computer to your family?" yes="Add it">{LAPTOP}</Ask></Phone>,
+        screens: <Phone name={DANAS}><Page title="Add this computer to your family?" yes="Add it">{LAPTOP}</Page></Phone>,
       },
       {
         title: 'The phone shows two digits',
@@ -269,7 +271,7 @@ export const WhenJoiningGoesWrong: Story = {
         screens: (
           <>
             <Computer name={PC}><Message title="That code ran out" action="Show a new QR code">Codes work for 10 minutes.</Message></Computer>
-            <Phone name={DANAS}><Note title="That code ran out">Press “Show a new QR code” on the computer, then scan it.</Note></Phone>
+            <Phone name={DANAS}><Page title="That code ran out">Press “Show a new QR code” on the computer, then scan it.</Page></Phone>
           </>
         ),
       },
@@ -279,7 +281,7 @@ export const WhenJoiningGoesWrong: Story = {
         screens: (
           <>
             <Computer name={PC}><Message title="That’s not the number" action="Show a new QR code">Scan again to get a new one.</Message></Computer>
-            <Phone name={DANAS}><Note title="Not added">The wrong number was typed. Scan the new QR code on the computer.</Note></Phone>
+            <Phone name={DANAS}><Page title="Not added">The wrong number was typed. Scan the new QR code on the computer.</Page></Phone>
           </>
         ),
         stored: [['Postgres', '− pairing']],
@@ -293,7 +295,7 @@ export const WhenJoiningGoesWrong: Story = {
       {
         title: 'Someone else scanned it first',
         text: 'This is what the digits are for. The computer wants the number on the other phone, which Dana doesn’t have, so it can’t join the wrong family. Dana cancels and starts again.',
-        screens: <Phone name={DANAS}><Note title="That code is already in use">Press Cancel on the computer, then scan the new QR code.</Note></Phone>,
+        screens: <Phone name={DANAS}><Page title="That code is already in use">Press Cancel on the computer, then scan the new QR code.</Page></Phone>,
       },
       {
         title: 'The computer is offline',
@@ -326,7 +328,7 @@ export const OpenAnAdultsProfile: Story = {
         screens: (
           <>
             <Computer name={PC} screens={1}><Scan opens={dana} /></Computer>
-            <Phone name={DANAS}><Ask title="Open your profile?" yes="Open it">On {PC}.</Ask></Phone>
+            <Phone name={DANAS}><Page title="Open your profile?" yes="Open it">On {PC}.</Page></Phone>
           </>
         ),
         sent: [['Computer', 'Server', 'open profile 1'], ['Phone', 'Server', 'approve'], ['Server', 'Computer', 'open it, once']],
@@ -357,14 +359,14 @@ export const InviteAnAdult: Story = {
         text: 'Only an admin can invite. Dana can make Alex one too.',
         screens: <Phone name={DANAS}><Invite name="Alex" email="alex@example.com" /></Phone>,
         sent: [['Phone', 'Server', 'a name and an address'], ['Server', 'Phone', 'an email to Alex, with a link']],
-        stored: [['Postgres', '+ pending_profile, for 7 days']],
+        stored: [['Postgres', '+ invitation, for 7 days']],
       },
       {
         title: 'Accept it',
         text: 'Alex opens the link and signs in any way they like. If Alex is already in a family, the page says so and nothing changes.',
         screens: <Phone name={ALEXS}><Invited by="Dana" email="alex@example.com" /></Phone>,
         sent: [['Phone', 'Server', 'the link’s code, with Alex’s sign-in']],
-        stored: [['Postgres', '+ adult 2 (Alex), − pending_profile'], ['Family', '+ profile 4 (adult_id 2)']],
+        stored: [['Postgres', '+ adult 2 (Alex), − invitation'], ['Family', '+ profile 4 (adult_id 2)']],
       },
       {
         title: 'Alex is in the family',
@@ -408,7 +410,7 @@ export const AddANewProfile: Story = {
           </>
         ),
         sent: [['Computer', 'Server', 'a name, and an adult’s address'], ['Server', 'Phone', 'an email to each admin']],
-        stored: [['Postgres', '+ pending_profile, for 7 days']],
+        stored: [['Family', '+ profile_request, for 7 days']],
       },
       {
         title: 'Wait for an admin',
@@ -425,8 +427,8 @@ export const AddANewProfile: Story = {
         ),
         sent: [['Phone', 'Server', 'yes to Leo, yes to Alex'], ['Server', 'Phone', 'an email to Alex, with a link']],
         stored: [
-          ['Postgres', 'Leo: − pending_profile\nAlex: invited_by = Dana, + code_hash'],
-          ['Family', '+ profile 4 (Leo, a child)'],
+          ['Postgres', '+ invitation for Alex, for 7 days'],
+          ['Family', '− both profile_requests, + profile 4 (Leo, a child)'],
         ],
       },
       {
@@ -452,7 +454,6 @@ export const AddANewProfile: Story = {
 
 const dragon: Person = { ...mia, avatar: '🐲', color: '#2c9a4b' };
 const owl: Person = { ...mia, avatar: '🦉', color: '#d18b00' };
-const only = (person: Person) => <Playing person={person} />;
 
 export const SyncAnAvatar: Story = {
   args: {
@@ -462,7 +463,7 @@ export const SyncAnAvatar: Story = {
       {
         title: 'Mia picks a dragon',
         text: 'It changes on the laptop at once, and is sent right after.',
-        screens: <><Computer name={LAPTOP} screens={1}>{only(dragon)}</Computer><Computer name={PC} screens={1}>{only(mia)}</Computer></>,
+        screens: <><Computer name={LAPTOP} screens={1}><Playing person={dragon} /></Computer><Computer name={PC} screens={1}><Playing person={mia} /></Computer></>,
         sent: [
           ['Laptop', 'Server', 'each avatar and color, with its last_changed_ms'],
           ['Server', 'Laptop', 'every profile, and the laptop’s name'],
@@ -472,7 +473,7 @@ export const SyncAnAvatar: Story = {
       {
         title: 'The living room PC catches up',
         text: 'At its next sync, within a minute. A page that shows Mia’s avatar loads again.',
-        screens: <Computer name={PC} screens={1}>{only(dragon)}</Computer>,
+        screens: <Computer name={PC} screens={1}><Playing person={dragon} /></Computer>,
         sent: [['Computer', 'Server', 'its own, older avatar for Mia'], ['Server', 'Computer', 'every profile, with the dragon']],
         stored: [['Computer', 'profile 2: 🐲']],
       },
@@ -488,20 +489,20 @@ export const SyncAfterBeingOffline: Story = {
       {
         title: 'Two changes, no internet',
         text: 'A dragon on the laptop at 4:02, then an owl on the PC at 4:05. At 4:10, on their phone, Dana renames Mia to Mimi.',
-        screens: <><Computer name={`${LAPTOP}, 4:02`} screens={1}>{only(dragon)}</Computer><Computer name={`${PC}, 4:05`} screens={1}>{only(owl)}</Computer></>,
+        screens: <><Computer name={`${LAPTOP}, 4:02`} screens={1}><Playing person={dragon} /></Computer><Computer name={`${PC}, 4:05`} screens={1}><Playing person={owl} /></Computer></>,
         stored: [['Laptop', '🐲 at 4:02'], ['Computer', '🦉 at 4:05'], ['Family', '🦄 from before; nickname Mimi']],
       },
       {
         title: 'The PC is back first',
         text: 'The owl is later than the unicorn the server has, so it wins. The PC gets the new name.',
-        screens: <Computer name={PC} screens={1}>{only({ ...owl, name: 'Mimi' })}</Computer>,
+        screens: <Computer name={PC} screens={1}><Playing person={{ ...owl, name: 'Mimi' }} /></Computer>,
         sent: [['Computer', 'Server', '🦉 at 4:05'], ['Server', 'Computer', '🦉, Mimi']],
         stored: [['Family', '🦉 at 4:05']],
       },
       {
         title: 'Then the laptop',
         text: 'It arrives last, but its dragon is from 4:02, so the owl stays and replaces it.',
-        screens: <Computer name={LAPTOP} screens={1}>{only({ ...owl, name: 'Mimi' })}</Computer>,
+        screens: <Computer name={LAPTOP} screens={1}><Playing person={{ ...owl, name: 'Mimi' }} /></Computer>,
         sent: [['Laptop', 'Server', '🐲 at 4:02'], ['Server', 'Laptop', '🦉, Mimi']],
         stored: [['Laptop', '🦉 at 4:05']],
       },
@@ -526,7 +527,7 @@ export const RemoveAChild: Story = {
         text: 'The phone says what goes, and that it can’t be undone.',
         screens: (
           <>
-            <Phone name={DANAS}><Remove title="Remove Sam?" yes="Remove Sam">Sam’s profile, saves and sign-ins are deleted from every computer. This can’t be undone.</Remove></Phone>
+            <Phone name={DANAS}><Page danger title="Remove Sam?" yes="Remove Sam">Sam’s profile, saves and sign-ins are deleted from every computer. This can’t be undone.</Page></Phone>
             <Computer name={PC}><Playing person={mia} /><Playing person={sam} /></Computer>
           </>
         ),
@@ -536,7 +537,7 @@ export const RemoveAChild: Story = {
       {
         title: 'At the PC’s next sync',
         text: 'Sam’s pane goes back to “Who’s playing?”. Mia’s is not touched. An offline computer does this when it is back.',
-        screens: <Computer name={PC}><Playing person={mia} /><WhosPlaying people={[dana, mia]} half /></Computer>,
+        screens: <Computer name={PC}><Playing person={mia} /><WhosPlaying people={[dana, mia]} /></Computer>,
         sent: [['Server', 'Computer', 'every profile: 3 is not there']],
         stored: [['Computer', '− profile 3 and its entries; its browsing data is erased, then its row']],
       },
@@ -556,7 +557,7 @@ export const RemoveAComputer: Story = {
       {
         title: 'Confirm',
         text: 'The laptop may be off. Its token stops working now.',
-        screens: <Phone name={DANAS}><Remove title={`Remove ${LAPTOP}?`} yes="Remove it">Everyone’s profiles, saves and sign-ins are erased from it the next time it is online.</Remove></Phone>,
+        screens: <Phone name={DANAS}><Page danger title={`Remove ${LAPTOP}?`} yes="Remove it">Everyone’s profiles, saves and sign-ins are erased from it the next time it is online.</Page></Phone>,
         sent: [['Phone', 'Server', 'remove device 2']],
         stored: [['Family', '− device 2, and its token_hash']],
       },

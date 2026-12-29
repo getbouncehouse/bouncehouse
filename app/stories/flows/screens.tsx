@@ -1,6 +1,7 @@
 // The screens a family is set up and synced from, as drafts: a computer's
 // window and the pages of bouncehou.se on a phone.
 import type { ReactNode } from 'react';
+import { providerNames } from '../../../server/src/api';
 import { ProviderIcon } from '../../../server/src/ProviderIcon';
 import { Titlebar } from '../../src/Titlebar';
 import { household } from '../fixtures';
@@ -20,6 +21,8 @@ export interface Person {
   /** Opens with a card, not by clicking the name. */
   card?: boolean;
   admin?: boolean;
+  /** Being added to the family, so with no look of their own yet. */
+  isNew?: boolean;
   /** What tells an adult whose a profile was, on a computer that has not joined. */
   hint?: Hint;
 }
@@ -48,8 +51,8 @@ export function Qr({ text, size = 132 }: { text: string; size?: number }) {
   );
 }
 
-const Avatar = ({ person }: { person: Person }) => (
-  <span className="avatar" style={{ borderColor: person.color }} aria-hidden="true">
+export const Avatar = ({ person }: { person: Person }) => (
+  <span className="face" style={{ borderColor: person.color }} aria-hidden="true">
     {person.avatar}
   </span>
 );
@@ -65,7 +68,7 @@ export function Computer({ name, button, screens = 2, large = false, children }:
         <div className="app">
           <Titlebar state={household({ split: screens === 1 ? 'one' : 'cols2' })} platform="windows">
             {button && (
-              <button type="button" className="family-button">
+              <button type="button" className="update">
                 {button}
               </button>
             )}
@@ -83,10 +86,8 @@ export const Playing = ({ person }: { person: Person }) => (
     <div className="bar" style={{ borderColor: person.color }}>
       <div className="bar-row">
         <span className="profile">
-          <Avatar person={person} />
-          <span className="nickname" style={{ display: 'inline' }}>
-            {person.name}
-          </span>
+          <span className="avatar" style={{ borderColor: person.color }} aria-hidden="true">{person.avatar}</span>
+          <span className="nickname">{person.name}</span>
         </span>
       </div>
     </div>
@@ -94,8 +95,8 @@ export const Playing = ({ person }: { person: Person }) => (
   </div>
 );
 
-export const WhosPlaying = ({ people, half = false }: { people: Person[]; half?: boolean }) => (
-  <div className={half ? 'center split-two' : 'center'}>
+export const WhosPlaying = ({ people }: { people: Person[] }) => (
+  <div className="center">
     <h3>Who’s playing?</h3>
     <div className="people">
       {people.map((person) => (
@@ -194,7 +195,7 @@ export const Phone = ({ name, children }: { name: string; children: ReactNode })
   </figure>
 );
 
-/** The sign-in page as it is today, with a reason to be there. */
+/** The sign-in page (server/src/App.tsx) with a reason to be there. Its email field is left out. */
 export const SignIn = ({ computer }: { computer: string }) => (
   <>
     <h1>Parent sign-in</h1>
@@ -203,7 +204,7 @@ export const SignIn = ({ computer }: { computer: string }) => (
       {(['google', 'apple', 'microsoft'] as const).map((id) => (
         <button key={id} type="button" className="secondary">
           <ProviderIcon provider={id} />
-          Continue with {{ google: 'Google', apple: 'Apple', microsoft: 'Microsoft' }[id]}
+          Continue with {providerNames[id]}
         </button>
       ))}
     </div>
@@ -214,15 +215,17 @@ export const SignIn = ({ computer }: { computer: string }) => (
   </>
 );
 
-/** On a phone already signed in: nothing happens until its owner presses. */
-export const Ask = ({ title, children, yes }: { title: string; children: ReactNode; yes: string }) => (
+/** A page that says one thing. With `yes` it asks: on a phone already signed in, nothing happens until its owner presses. */
+export const Page = ({ title, children, yes, danger = false }: { title: string; children: ReactNode; yes?: string; danger?: boolean }) => (
   <>
     <h1>{title}</h1>
     <p>{children}</p>
-    <div className="actions">
-      <button type="button" className="primary">{yes}</button>
-      <button type="button" className="secondary">Cancel</button>
-    </div>
+    {yes && (
+      <div className="actions">
+        <button type="button" className={danger ? 'secondary danger' : 'primary'}>{yes}</button>
+        <button type="button" className="secondary">Cancel</button>
+      </div>
+    )}
   </>
 );
 
@@ -264,31 +267,24 @@ export const Invited = ({ by, email }: { by: string; email: string }) => (
   </>
 );
 
-export const FinishThere = ({ computer }: { computer: string }) => (
-  <>
-    <h1>That’s the number</h1>
-    <p>Finish on {computer}.</p>
-  </>
-);
-
-export const HowToStart = ({ name, how }: { name: string; how: 'click' | 'card' }) => (
+export const HowToStart = ({ name }: { name: string }) => (
   <>
     <h1>{name}</h1>
     <form>
       <fieldset>
         <legend>How does {name} start playing?</legend>
         <label className="choice">
-          <input type="radio" readOnly checked={how === 'click'} />
+          <input type="radio" readOnly checked={false} />
           Clicks their name
           <small>Brothers and sisters can click it too, and see what {name} has been doing.</small>
         </label>
         <label className="choice">
-          <input type="radio" readOnly checked={how === 'card'} />
+          <input type="radio" readOnly checked />
           Shows a card
           <small>You print it, or show it on your phone.</small>
         </label>
       </fieldset>
-      <button type="button" className="primary">{how === 'card' ? 'Make the card' : 'Save'}</button>
+      <button type="button" className="primary">Make the card</button>
     </form>
   </>
 );
@@ -368,23 +364,5 @@ export const Card = ({ person }: { person: Person }) => (
     <div className="actions">
       <button type="button" className="primary">Print</button>
     </div>
-  </>
-);
-
-export const Remove = ({ title, children, yes }: { title: string; children: ReactNode; yes: string }) => (
-  <>
-    <h1>{title}</h1>
-    <p>{children}</p>
-    <div className="actions">
-      <button type="button" className="secondary danger">{yes}</button>
-      <button type="button" className="secondary">Cancel</button>
-    </div>
-  </>
-);
-
-export const Note = ({ title, children }: { title: string; children: ReactNode }) => (
-  <>
-    <h1>{title}</h1>
-    <p>{children}</p>
   </>
 );

@@ -11,10 +11,14 @@ import flowsCss from './flows.css?inline';
  * several: what it says of the page, it says of the screen. A build minifies
  * the sheet, so no spacing can be relied on.
  */
-const only = (selector: string, css: string) =>
-  `${selector} {\n${css.replace(/(^|[{};/\s])(?:html\s*,\s*body\s*,\s*#root|:root|body)\s*\{/g, '$1& {')}\n}\n`;
+function onScreen(selector: string, css: string) {
+  const nested = css.replace(/(^|[{};/\s])(?:html\s*,\s*body\s*,\s*#root|:root|body)\s*\{/g, '$1& {');
+  const missed = nested.match(/(?:^|[{};,/\s])(?::root|html|body)(?![\w-])[^{};]*\{/);
+  if (missed) throw new Error(`A rule for the page that ${selector} would lose: ${missed[0]}`);
+  return `${selector} {\n${nested}\n}\n`;
+}
 
-export const sequenceCss = only('.computer-screen', toolbarCss + screensCss) + only('.phone-screen', signInCss) + flowsCss;
+export const sequenceCss = onScreen('.computer-screen', toolbarCss + screensCss) + onScreen('.phone-screen', signInCss) + flowsCss;
 
 export type Party = 'Computer' | 'Laptop' | 'Phone' | 'Server';
 

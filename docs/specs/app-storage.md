@@ -30,7 +30,7 @@ A document of an app (see "Apps") has `window.bounce`:
 - **Must reject every call with an `Error` once the document's URL is outside its app's scope**, as after `history.pushState`.
 - **Must keep `sdk/bounce.js` to this table**: outside Bounce House it defines the same object over `localStorage` with one placeholder player, and where `bounce` already exists it does nothing. `sdk/README.md` describes the API to a page's author.
 
-Reserved: `player.id` is derived from the household's ID, the profile's household-wide ID and the app's ID and from nothing kept per device, so that every device of a household gives an app the same player (**storage-next**).
+`player.id` is a hash of the household's, the profile's and the app's IDs, and of nothing kept per device. **family-data** changes what it is made of.
 
 Source of truth: `install` in `app/src-tauri/shim/bounce.js`; `player_id` in `crates/bounce-store/src/lib.rs`; `area` in `sdk/bounce.js`. `app/storagetest.html` exercises every member in a pane.
 
@@ -97,7 +97,7 @@ One SQLite database the app owns, `store/household.sqlite3` in its local data di
 - **Must run on a store in memory when the household store won't open, and leave the file as it was** (rationale): every pane on the pilot profile and no apps, so no page has `bounce` and `sdk/bounce.js` keeps its entries in `localStorage`; no page is offered, and adding an app or a profile or changing one is refused with an error that says saving is off. Nothing outlives the run. The toolbar says so (`docs/specs/startup.md` -> "Degraded start").
 - **Must accept as a nickname 1 to 40 characters, trimmed.** The toolbar's profile bar edits a profile's nickname, color and avatar.
 
-Reserved: the household's, the profiles' and the apps' IDs are random UUIDs made once and never derived from this device, so that they can be the same on every device of a household (**storage-next**).
+The household's, the profiles' and the apps' IDs are random UUIDs, never derived from this device. **family-data** replaces them.
 
 Source of truth: `Store` in `crates/bounce-store/src/lib.rs`; `Storage` in `app/src-tauri/src/storage.rs`.
 

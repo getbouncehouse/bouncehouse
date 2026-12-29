@@ -20,26 +20,24 @@
 
 A **family** is what the app now calls a household. A button in the title bar starts one; until then the app is an ordinary browser with no account.
 
-- **Must have the adult match the profiles already on a joining computer to the family's people**, at most one to a person, on that computer. A matched profile keeps its saves and browsing data, a child's too. Every other one is under "Profiles to delete".
-- **Must start with the pilot profile matched to a new family's adult**, and every other profile to be deleted.
-- **Never change or delete anything before the adult finishes**, with a button that says how many profiles it deletes.
-- **Must warn that a child given a profile gets its sign-ins.**
-- **Must say of each profile when it was last played and how many saves it has**, or with none, the three sites it spent longest on and for how long.
-- **Must create a child's profile only for an adult**: on their phone, or on a computer while it joins.
 - **Must send every pane to "Who's playing?" when setup completes.**
-- **Must take an adult's own phone to open their profile** on a joined computer: they scan a QR code and approve, without digits. The request goes through the family's Durable Object, lasts 10 minutes and is never stored.
-- **Must let only an admin invite an adult.** The adult who starts a family is its admin, and may make others admins. An invitation is an emailed link that works once, for 7 days, with any sign-in; it is refused for someone who is in a family.
-- **Must let anyone at a joined computer ask for a new profile**, a child's with a name or an adult's with a name and an email address. The admins are emailed, and nothing is added or sent to that address before one says yes: then a child's profile is made, and an adult is sent an invitation.
-- **Must bound the requests waiting in a family**, so that a child asking again and again cannot fill an admin's inbox.
+- **Must create a child's profile only for an adult**: on their phone, or on a computer while it joins.
 - **Never let a child log a computer out of the family.** That takes an adult, on their phone.
-- **Must let the adult choose whether a child clicks their name or shows a card.** A card is a QR code, printed at trading-card size or shown on the adult's phone. It is not a secret: it works only on a joined computer, and a new one revokes the old.
+- **Must let the adult choose whether a child clicks their name or shows a card.** A card is a QR code, printed or shown on the adult's phone. It is not a secret: it works only on a joined computer, and a new one revokes the old.
 - **Never use a PIN.** Children guess them and adults forget them. An adult approves on a phone that is signed in.
+
+### Adults and new profiles
+
+- **Must take an adult's own phone to open their profile** on a joined computer: they scan a QR code and approve, without digits (rationale). The request goes through the family's Durable Object, lasts 10 minutes and is never stored.
+- **Must let only an admin invite an adult.** The adult who starts a family is its admin, and may make others admins. An invitation is an emailed link that works once, for 7 days, with any sign-in; it is refused for someone who is in a family.
+- **Must let anyone at a joined computer ask for a new profile**, a child's with a name or an adult's with a name and an email address. The admins are emailed, and nothing is added or sent to that address before one says yes: then a child's profile is made, and an adult is sent an invitation. A request ends after 7 days.
+- **Must bound the requests waiting in a family**, so that a child asking again and again cannot fill an admin's inbox.
 
 ### Keys
 
-- **Must give every table an integer primary key.** Text is for what a person or a site wrote. The one exception is `user_id`, which points at the sign-in tables pgstencil owns.
-- **Must let only the server number what a family shares**: families in Postgres; profiles, devices and events in the family's Durable Object. A number is never used twice, so a computer that was away cannot take a new child for a removed one.
-- **Never send any other table's number to another device.** Sites, activities, pages and visits are numbered separately in each copy; an event names a site by its domain and the rest by 16 random or hashed bytes.
+- **Must key and reference rows by integers, never text.** Text is for what a person or a site wrote. The one exception is `user_id`, which points at the sign-in tables pgstencil owns.
+- **Must let only the server number what a family shares**: families in Postgres; profiles, devices, requests and events in the family's Durable Object. A number is never used twice, so a computer that was away cannot take a new child for a removed one.
+- **Never send any other number to another device.** A computer keeps a profile's own number beside the family's, `family_profile_id`, and sends only that one (rationale). Sites, activities, pages and visits are numbered separately in each copy; an event names a site by its domain and the rest by 16 random or hashed bytes.
 - **Never treat a number as a secret.** What must not be guessed is random bytes in a column of its own.
 
 In these tables a category is 1 for candy and 2 for veggies, a `day` is days since 1970-01-01 in the family's time zone, and a color is `0xRRGGBB`.
@@ -59,21 +57,18 @@ CREATE TABLE adult (
   user_id TEXT NOT NULL UNIQUE REFERENCES "user" (id) ON DELETE CASCADE,
   is_admin BOOLEAN NOT NULL          -- may invite adults
 );
--- A profile asked for or offered, gone after 7 days or a no.
-CREATE TABLE pending_profile (
+CREATE INDEX adult_family ON adult (family_id);
+-- An adult an admin invited. Gone after 7 days.
+CREATE TABLE invitation (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   family_id INTEGER NOT NULL REFERENCES family (id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  email TEXT,                        -- an adult's; NULL: a child
-  makes_admin BOOLEAN NOT NULL DEFAULT false,
-  invited_by INTEGER REFERENCES adult (id) ON DELETE CASCADE,  -- NULL: waiting for an admin
-  code_hash BYTEA UNIQUE,            -- of the code in the emailed link
+  invited_by INTEGER NOT NULL REFERENCES adult (id) ON DELETE CASCADE,
+  name TEXT NOT NULL, email TEXT NOT NULL,
+  makes_admin BOOLEAN NOT NULL,
+  code_hash BYTEA NOT NULL UNIQUE,   -- of the code in the emailed link
   expires_at TIMESTAMPTZ NOT NULL,
-  CHECK ((invited_by IS NULL) = (code_hash IS NULL)),
-  CHECK (email IS NOT NULL OR (invited_by IS NULL AND NOT makes_admin))
+  UNIQUE (family_id, email)
 );
-CREATE UNIQUE INDEX pending_profile_once
-  ON pending_profile (family_id, coalesce(email, ''), (CASE WHEN email IS NULL THEN name ELSE '' END));
 -- A computer joining a family. Gone after 10 minutes, or one wrong number.
 CREATE TABLE pairing (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -110,11 +105,20 @@ CREATE TABLE device (
   token_hash BLOB NOT NULL UNIQUE,                    -- SHA-256 of the token the computer keeps
   name TEXT NOT NULL,
   os TEXT NOT NULL, app_version TEXT NOT NULL,        -- as it last reported
-  seen_ms INTEGER
+  seen_ms INTEGER                                     -- to the hour
 );
+-- A profile asked for at a computer, until an admin answers.
+CREATE TABLE profile_request (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  email TEXT,                                         -- an adult's; NULL: a child
+  asked_ms INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX profile_request_once ON profile_request (ifnull(email, name));
 ```
 
-A computer has the same `profile` table, and:
+A computer has the same `profile` table with one more column, `family_profile_id INTEGER UNIQUE`: the family's number for it, NULL until the computer joins. It also has:
 
 ```sql
 CREATE TABLE this_device (
@@ -126,12 +130,12 @@ CREATE TABLE this_device (
 );
 CREATE TABLE browsing (                   -- cookies and sign-ins on this computer
   id INTEGER PRIMARY KEY,
-  profile_id INTEGER UNIQUE REFERENCES profile (id) ON DELETE SET NULL ON UPDATE CASCADE,  -- NULL: to erase
+  profile_id INTEGER UNIQUE REFERENCES profile (id) ON DELETE SET NULL,  -- NULL: to erase
   webview_id BLOB NOT NULL UNIQUE         -- the 16 bytes the webview knows it by
 );
 CREATE TABLE pane (
   id INTEGER PRIMARY KEY CHECK (id BETWEEN 1 AND 4),
-  profile_id INTEGER REFERENCES profile (id) ON DELETE SET NULL ON UPDATE CASCADE  -- NULL: "Who's playing?"
+  profile_id INTEGER REFERENCES profile (id) ON DELETE SET NULL  -- NULL: "Who's playing?"
 );
 ```
 
@@ -162,7 +166,7 @@ CREATE TABLE app (
 CREATE TABLE entry (
   id INTEGER PRIMARY KEY,
   app_id INTEGER NOT NULL REFERENCES app (id) ON DELETE CASCADE,
-  profile_id INTEGER REFERENCES profile (id) ON DELETE CASCADE ON UPDATE CASCADE,  -- NULL: shared
+  profile_id INTEGER REFERENCES profile (id) ON DELETE CASCADE,  -- NULL: shared
   key TEXT NOT NULL,
   kind INTEGER, value BLOB,               -- both NULL: deleted
   modified_ms INTEGER NOT NULL,
@@ -170,6 +174,7 @@ CREATE TABLE entry (
   CHECK ((kind IS NULL) = (value IS NULL))
 );
 CREATE UNIQUE INDEX entry_key ON entry (app_id, ifnull(profile_id, 0), key);
+CREATE INDEX entry_profile ON entry (profile_id);  -- for removing a profile
 CREATE TABLE prior (
   id INTEGER PRIMARY KEY,
   entry_id INTEGER NOT NULL REFERENCES entry (id) ON DELETE CASCADE,
@@ -187,13 +192,14 @@ CREATE TABLE title (
   UNIQUE (app_id, app_title_id)
 );
 CREATE TABLE title_day (
-  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
   title_id INTEGER NOT NULL REFERENCES title (id) ON DELETE CASCADE,
   day INTEGER NOT NULL, ms INTEGER NOT NULL,
   PRIMARY KEY (profile_id, title_id, day)
 ) WITHOUT ROWID;
+CREATE INDEX title_day_title ON title_day (title_id);  -- for removing a title
 CREATE TABLE category_day (
-  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
   category INTEGER NOT NULL CHECK (category IN (1, 2)),
   day INTEGER NOT NULL, ms INTEGER NOT NULL,
   PRIMARY KEY (profile_id, category, day)
@@ -208,19 +214,36 @@ CREATE TABLE category_limit (
 
 The flows below are drafted step by step in `app/stories/Family.stories.tsx`.
 
-**Joining a computer.** The computer makes a random 32-byte token, sends the server only its SHA-256 hash, and shows that hash in a QR code. An adult scans it and signs in, and their phone shows two random digits. Only then does the computer ask for them. It sends them with its token; if they are right, the server makes a family for an adult who has none, and answers with who is in it. The adult matches the profiles, and the computer sends the result with its OS and version. The server adds the computer and whoever is new, and answers with the family's number, the computer's own and every profile.
+### Joining a computer
 
-- **Must end the pairing at the first wrong number.** Two digits are enough only because there is one try.
+| Step | What is sent | What is stored |
+|---|---|---|
+| The computer shows a QR code | It makes a random 32-byte token, and sends the server the token's SHA-256 hash, which is also in the QR code | `pairing` |
+| An adult scans it and signs in | Two random digits, to the phone | The digits, and whose phone it is |
+| The computer asks for the digits | The digits, with the token | A family, for an adult who has none |
+| The adult matches the profiles, on the computer | Who is new, and who keeps which profile, with the OS and version; back come the family's number, the computer's and every profile | The computer and the new profiles |
+
+- **Must end the pairing at the first wrong number.** Two digits are enough only because there is one try (rationale).
 - **Must take a press before a phone that is already signed in shows digits**, so that opening a link starts nothing.
 - **Must keep a pairing for the first adult whose phone shows its digits**, and refuse anyone else who scans it.
 - **Never tell the computer the digits**, only that a phone shows them.
 - **Must start again from a new QR code when the pairing ends before the adult finishes.** Its 10 minutes begin again when the digits are right.
 
-**A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends its OS, its version, and each avatar and color with its `last_changed_ms`. The server answers with every profile and the computer's name.
+**Matching** says whose each profile already on the computer was, and deletes the rest (rationale).
 
-- **Must make `player.id` from the profile's and the app's `player_key` alone.** A person new to the family takes the `player_key`, avatar and color of the profile they are given; one who has a profile keeps their own, and the saves join it as in a sync. `shared` entries name no family and stay where they are. This replaces what `docs/specs/app-storage.md` reserves about the household's ID.
-- **Must renumber, add and delete a joining computer's profiles in one transaction**, once the server has answered. A second try after a lost answer adds nothing twice.
-- **Must let the later `last_changed_ms` win for the avatar and color**, which a child may change offline, and lower one ahead of the server's clock to the server's.
+- **Must give a person at most one of them**, with its saves and browsing data, a child's too. A new family's adult starts with the pilot profile; every other one starts as to be deleted.
+- **Never change or delete anything before the adult finishes**, and say then what is deleted. All of it is one transaction, once the server has answered, and a second try after a lost answer adds nothing twice.
+- **Must warn that a child given a profile gets its sign-ins.**
+- **Must let the adult tell the profiles apart** by when each was last played and its saves, or with none, where its time went.
+- **Must give a person new to the family the `player_key`, avatar and color of the profile they are given.** One who has a profile keeps their own, and the saves join it as in "Syncing entries" (`docs/specs/app-storage.md`).
+
+### Syncing profiles
+
+**A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends the family's number and its token, so that the family's Durable Object answers without Postgres, its OS, its version, and each avatar and color with its `last_changed_ms`. The server answers with every profile and the computer's name.
+
+- **Must make `player.id` from the profile's and the app's `player_key` alone** (rationale). `shared` entries name no family.
+- **Must merge the avatar and color, which a child may change offline, by `last_changed_ms`**, under the rule for entries (`docs/specs/app-storage.md` -> "Syncing entries").
+- **Must write only what differs**, on the computer and in the Durable Object, so that a sync with no news costs no write.
 - **Must take everything else from the server**, so an old computer never brings back what an adult changed.
 - **Must remove a profile the server no longer lists**, with its browsing data here. A computer that has joined never creates one.
 - **Must erase the family from a computer an adult removed**: every profile, adults' too, with its saves and browsing data. It starts again with a new pilot profile.
@@ -417,7 +440,7 @@ CREATE TABLE pass (
 
 ### Undecided
 
-- **Whether rules go in the event log**, or sync whole, as profiles do.
+- **Whether rules go in the event log**, as the table there assumes, or sync whole, as profiles do.
 - **How rules for every child and for one child combine.** Proposed: allowed sites add up, and a child's own limit replaces the shared one.
 - **A computer with no camera**, for a child with a card. Proposed: the adult's phone scans the computer's screen, and the adult taps who is playing.
 - **How adult settings open offline**, when no adult is signed in on a child's computer.
