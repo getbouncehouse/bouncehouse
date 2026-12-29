@@ -2,37 +2,37 @@
 
 > - Status: design — nothing here is implemented yet.
 > - Owns what a family's computers and server store about its profiles, devices, history and limits, and how that syncs. What the app stores today is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
-> - How a parent signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
+> - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
 ## Future
 
 **Scope: family-data** — in order. "Profiles and devices" is ready to build; the steps after it are the direction, and change as each is designed.
 
-1. **Profiles and devices**, synced: family setup, parent sign-in by phone, locked kid profiles, joining a computer.
-2. **History**: the event log, sites, visits, time on every site, a kid's view of their own history, and a parent's on their phone.
+1. **Profiles and devices**, synced: family setup, adult sign-in by phone, locked child profiles, joining a computer.
+2. **History**: the event log, sites, visits, time on every site, a child's view of their own history, and an adult's on their phone.
 3. **Activities**, with the retro player as their first user, and saves kept by site.
 4. **Limits**: allowed sites, daily limits, candy and veggies, and asking to visit.
-5. **Supervised sessions**, started from a parent's phone.
-6. **A yearly summary** of what each kid played.
-7. **The key to a kid's history held by the family**, and not by us.
+5. **Supervised sessions**, started from an adult's phone.
+6. **A yearly summary** of what each child played.
+7. **The key to a child's history held by the family**, and not by us.
 
 ### Family setup
 
 A **family** is what the app now calls a household. A button in the title bar starts one; until then the app is an ordinary browser with no account.
 
-- **Must turn every profile that exists before setup into an adult's.** An adult may have signed in to something in any of them. The pilot profile becomes the founding parent's.
-- **Must create every kid's profile new**, and only for a signed-in parent.
+- **Must turn every profile that exists before setup into an adult's.** An adult may have signed in to something in any of them. The pilot profile becomes the founding adult's.
+- **Must create every child's profile new**, and only for a signed-in adult.
 - **Must send every pane to "Who's playing?" when setup completes.**
-- **Must take a parent's approval to open an adult's profile** on a joined computer.
-- **Never let a kid log a computer out of the family.** That takes a parent, on their phone.
-- **Must let the parent choose whether a kid clicks their name or shows a card.** A card is a QR code, printed at trading-card size or shown on the parent's phone. It is not a secret: it works only on a joined computer, and a new one revokes the old.
-- **May let a parent copy a site's saves from an adult's profile to a kid's**, for a kid who played before setup. Browsing data never moves between profiles.
-- **Never use a PIN.** Kids guess them and parents forget them. A parent approves on a phone that is signed in.
+- **Must take an adult's approval to open an adult's profile** on a joined computer.
+- **Never let a child log a computer out of the family.** That takes an adult, on their phone.
+- **Must let the adult choose whether a child clicks their name or shows a card.** A card is a QR code, printed at trading-card size or shown on the adult's phone. It is not a secret: it works only on a joined computer, and a new one revokes the old.
+- **May let an adult copy a site's saves from an adult's profile to a child's**, for a child who played before setup. Browsing data never moves between profiles.
+- **Never use a PIN.** Children guess them and adults forget them. An adult approves on a phone that is signed in.
 
 ### Keys
 
 - **Must give every table an integer primary key.** Text is for what a person or a site wrote. The one exception is `adult.user_id`, which points at the sign-in tables pgstencil owns.
-- **Must let only the server number what a family shares**: families in Postgres; profiles, devices and events in the family's Durable Object. A number is never used twice, so a computer that was away cannot take a new kid for a removed one.
+- **Must let only the server number what a family shares**: families in Postgres; profiles, devices and events in the family's Durable Object. A number is never used twice, so a computer that was away cannot take a new child for a removed one.
 - **Never send any other table's number to another device.** Sites, activities, pages and visits are numbered separately in each copy; an event names a site by its domain and the rest by 16 random or hashed bytes.
 - **Never treat a number as a secret.** What must not be guessed is random bytes in a column of its own.
 
@@ -52,12 +52,12 @@ CREATE TABLE adult (
   family_id INTEGER NOT NULL REFERENCES family (id) ON DELETE CASCADE,
   user_id TEXT NOT NULL UNIQUE REFERENCES "user" (id) ON DELETE CASCADE
 );
--- A computer waiting for a parent's phone. Gone after 10 minutes.
+-- A computer waiting for an adult's phone. Gone after 10 minutes.
 CREATE TABLE pairing (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   token_hash BYTEA NOT NULL UNIQUE,  -- in the QR code; becomes the device's
-  device_name TEXT NOT NULL,         -- shown to the parent
-  family_id INTEGER REFERENCES family (id) ON DELETE CASCADE,  -- set when a parent approves
+  device_name TEXT NOT NULL,         -- shown to the adult
+  family_id INTEGER REFERENCES family (id) ON DELETE CASCADE,  -- set when an adult approves
   expires_at TIMESTAMPTZ NOT NULL
 );
 ```
@@ -68,16 +68,16 @@ Each family has a Durable Object of its own, found by `family.id`:
 CREATE TABLE profile (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   player_key BLOB NOT NULL UNIQUE,                    -- 16 random bytes, for player.id
-  is_kid INTEGER NOT NULL CHECK (is_kid IN (0, 1)),
+  is_child INTEGER NOT NULL CHECK (is_child IN (0, 1)),
   adult_id INTEGER UNIQUE,                            -- whose sign-in this is, in Postgres; NULL: nobody's
   kid_safe INTEGER NOT NULL DEFAULT 1 CHECK (kid_safe IN (0, 1)),
   nickname TEXT NOT NULL,
-  card_code BLOB UNIQUE,                              -- 16 random bytes, in the QR code on a kid's card; NULL: they click their name
+  card_code BLOB UNIQUE,                              -- 16 random bytes, in the QR code on a child's card; NULL: they click their name
   avatar TEXT NOT NULL, color INTEGER NOT NULL,
-  look_changed_ms INTEGER NOT NULL,                   -- when the avatar or color last changed
-  CHECK (is_kid = 0 OR kid_safe = 1),
-  CHECK (is_kid = 1 OR card_code IS NULL),
-  CHECK (is_kid = 0 OR adult_id IS NULL)
+  last_changed_ms INTEGER NOT NULL,                   -- when the avatar or color last changed
+  CHECK (is_child = 0 OR kid_safe = 1),
+  CHECK (is_child = 1 OR card_code IS NULL),
+  CHECK (is_child = 0 OR adult_id IS NULL)
 );
 CREATE TABLE device (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,7 +93,7 @@ A computer has the same `profile` table, and:
 ```sql
 CREATE TABLE this_device (
   id INTEGER PRIMARY KEY CHECK (id = 1),  -- one row
-  family_id INTEGER, device_id INTEGER,   -- the server's; NULL until a parent joins it
+  family_id INTEGER, device_id INTEGER,   -- the server's; NULL until an adult joins it
   name TEXT NOT NULL, split TEXT,
   default_category INTEGER NOT NULL DEFAULT 1 CHECK (default_category IN (1, 2)),
   CHECK ((family_id IS NULL) = (device_id IS NULL))
@@ -166,21 +166,21 @@ CREATE TABLE category_limit (
 
 **Never write a migration from today's tables.** The app has no users yet, so each step starts empty.
 
-**Joining a computer.** The computer makes a random 32-byte token and sends the server only its SHA-256 hash. It shows that hash in a QR code, with a short code the server derives from the hash and a secret of its own. The parent scans, signs in, sees the computer's name and the same short code, and approves, which makes a family if the parent has none. The computer, asking with its token, then sends its profiles, OS and version, and gets the family's number, its own and its profiles'. In a new family, its pilot profile gets the parent's `adult_id`.
+**Joining a computer.** The computer makes a random 32-byte token and sends the server only its SHA-256 hash. It shows that hash in a QR code, with a short code the server derives from the hash and a secret of its own. The adult scans, signs in, sees the computer's name and the same short code, and approves, which makes a family if the adult has none. The computer, asking with its token, then sends its profiles, OS and version, and gets the family's number, its own and its profiles'. In a new family, its pilot profile gets the adult's `adult_id`.
 
-**A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends its OS, its version, and each avatar and color with its `look_changed_ms`. The server answers with every profile and the computer's name.
+**A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends its OS, its version, and each avatar and color with its `last_changed_ms`. The server answers with every profile and the computer's name.
 
 - **Must make `player.id` from the profile's and the app's `player_key` alone.** Joining a family then changes no player, and `shared` entries, which name no family, stay where they are. This replaces what `docs/specs/app-storage.md` reserves about the household's ID.
 - **Must renumber a joining computer's profiles to the server's numbers in one transaction**, matching them by `player_key`. A second try after a lost answer adds nothing twice.
-- **Must let the later `look_changed_ms` win for the avatar and color**, which a kid may change offline, and lower one ahead of the server's clock to the server's.
-- **Must take everything else from the server**, so an old computer never brings back what a parent changed.
+- **Must let the later `last_changed_ms` win for the avatar and color**, which a child may change offline, and lower one ahead of the server's clock to the server's.
+- **Must take everything else from the server**, so an old computer never brings back what an adult changed.
 - **Must remove a profile the server no longer lists**, with its browsing data here. A joined computer never creates one.
-- **Must erase the family from a computer a parent removed**: its profiles and the kids' browsing data.
+- **Must erase the family from a computer an adult removed**: its profiles and the children' browsing data.
 - **Must keep a computer's token in the system's keychain**, and only a hash on the server.
 
 ### Sites and activities
 
-A **site** is what a parent allows, limits and sees time on. Its ID is its domain, so every device names it the same way.
+A **site** is what an adult allows, limits and sees time on. Every device names it by its domain.
 
 - **Must group subdomains under one site by the [Public Suffix List](https://publicsuffix.org/)**, private section included: on `github.io`, each person's subdomain is its own site.
 - **May allow one path of a site**, for hosts that put everyone under one address. Its time still counts toward the site.
@@ -190,30 +190,30 @@ An **activity** is one thing inside a site, such as a game or a lesson, that the
 
 ```js
 const activity = await bounce.activity.start({ id: "tetris", name: "Tetris" });
-activity.allowed;       // whether a parent allows it
+activity.allowed;       // whether an adult allows it
 activity.remainingMs;   // what is left of today, or null for no limit
 activity.onChange(listener);
 activity.stop();
 ```
 
 - **Must count a site's time whether or not it declares an activity**, so declaring falsely mislabels only the site's own time.
-- **Must give the API only to a site a parent has allowed to use it.** Any other page could learn from it that a kid may be there.
+- **Must give the API only to a site an adult has allowed to use it.** Any other page could learn from it that a child may be there.
 - **Never tell a site more than whether an activity is allowed and how long is left.**
 - **Must show an activity's name as the site's own words.**
 - **Must allow everything, with no limit, in `sdk/bounce.js`.**
 
 ### The event log
 
-What kids do is recorded as **events**, which the family's Durable Object numbers. A device asks for everything after the last number it has.
+What children do is recorded as **events**, which the family's Durable Object numbers. A device asks for everything after the last number it has.
 
 | Written by | Events |
 |---|---|
-| A kid's device | `visit.recorded`, `together.recorded` (two kids playing at once), `visit.asked` |
-| A parent | `site.allowed`, `site.disallowed`, `limit.set`, `limit.removed`, `category.set`, `visit.answered`, `pass.given`, `pass.ended` (more time, one visit or a supervised session), `family.changed` (time zone) |
+| A child's device | `visit.recorded`, `together.recorded` (two children playing at once), `visit.asked` |
+| An adult | `site.allowed`, `site.disallowed`, `limit.set`, `limit.removed`, `category.set`, `visit.answered`, `pass.given`, `pass.ended` (more time, one visit or a supervised session), `family.changed` (time zone) |
 
 - **Must give each event a random ID, and accept the same one twice as one.**
-- **Must name the profile in each event**, so that removing a kid deletes their events and everything built from them, everywhere.
-- **Must refuse an event its writer may not write.** A kid's device reports time and asks; only a parent makes a rule.
+- **Must name the profile in each event**, so that removing a child deletes their events and everything built from them, everywhere.
+- **Must refuse an event its writer may not write.** A child's device reports time and asks; only an adult makes a rule.
 - **Must build the tables below with one Rust implementation**, in the app and, as WebAssembly, in the Worker. Two would drift, and time left would differ between devices.
 - **Must keep an event of a type this version does not know**, and apply it once updated.
 - **Must start a new device from a snapshot**, not from the first event.
@@ -223,15 +223,15 @@ What is playing right now is sent live, to share one allowance between devices, 
 
 ### History
 
-A **visit** is a kid on one page. Its event is written when the page or activity changes, the pane closes, the day ends or ten minutes pass; the events of one visit share its ID.
+A **visit** is a child on one page. Its event is written when the page or activity changes, the pane closes, the day ends or ten minutes pass; the events of one visit share its ID.
 
-- **Must keep the full URL and title**, so that a parent can see patterns inside a site and give a kid room to explore.
+- **Must keep the full URL and title**, so that an adult can see patterns inside a site and give a child room to explore.
 - **Must start a new visit when a page changes its address without loading.**
 - **Must remove secrets from a URL before storing it**: everything after `#`, sign-in parameters and tracking tags. Searches and video IDs stay. Of a sign-in page, only the site is kept.
 - **Must count time while a page is on screen, and pause after 1 minute with no input and no sound.** A stick resting off center is not input.
 - **Must delete visits and daily totals after 13 months**, on devices and the server.
-- **Must show a kid their own history**, the same pages and times a parent sees, and tell them there that a parent can see it. They cannot delete it, and looking at it uses none of their time.
-- **Must warn a parent who picks clicking a name** that a sibling can then see that kid's history.
+- **Must show a child their own history**, the same pages and times an adult sees, and tell them there that an adult can see it. They cannot delete it, and looking at it uses none of their time.
+- **Must warn an adult who picks clicking a name** that a sibling can then see that child's history.
 
 ```sql
 CREATE TABLE site (
@@ -266,7 +266,7 @@ CREATE TABLE visit (
 CREATE INDEX visit_time ON visit (profile_id, started_ms);
 CREATE INDEX visit_site ON visit (profile_id, site_id, started_ms);
 
--- Totals, one row per device. A kid in two panes counts once in each table's
+-- Totals, one row per device. A child in two panes counts once in each table's
 -- row, so the sites of a day can add up to more than the day.
 CREATE TABLE day_time (
   profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
@@ -308,18 +308,18 @@ CREATE TABLE year_summary (
 
 ### Who can read it
 
-Parents look mostly from a phone's browser, where a key is easily lost: Safari [deletes a site's data](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days of use without a visit. So at first **we hold the key**: one for each family, kept in Postgres apart from the history and locked with a secret of the Worker's. The server seals URLs, titles and activity names with it. The goal is that the family's devices hold it and we cannot read them, likely through a passkey.
+Adults look mostly from a phone's browser, where a key is easily lost: Safari [deletes a site's data](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days of use without a visit. So at first **we hold the key**: one for each family, kept in Postgres apart from the history and locked with a secret of the Worker's. The server seals URLs, titles and activity names with it. The goal is that the family's devices hold it and we cannot read them, likely through a passkey.
 
 - **Must mark every sealed value with its key**, so that old and new can exist during the move.
-- **Never build a server feature that needs a sealed value**, other than showing it to a signed-in parent. It would stop working the day we give up the key.
+- **Never build a server feature that needs a sealed value**, other than showing it to a signed-in adult. It would stop working the day we give up the key.
 - **Must make a page's `digest` from its URL and the family's key**, and an activity's from the key, the family, the site and the site's own ID, so neither can be guessed and checked.
 - **Must destroy the key when a family deletes its account.**
-- **Never say that we cannot read a kid's history** until that is so.
+- **Never say that we cannot read a child's history** until that is so.
 
 ### Limits
 
 ```sql
--- In both, a NULL profile is every kid.
+-- In both, a NULL profile is every child.
 CREATE TABLE allowed (
   id INTEGER PRIMARY KEY,
   profile_id INTEGER REFERENCES profile (id) ON DELETE CASCADE,
@@ -362,7 +362,7 @@ CREATE TABLE pass (
 );
 ```
 
-- **Must share one daily limit across a kid's devices**, and apply the strictest of the day's, the category's, the site's and the activity's.
+- **Must share one daily limit across a child's devices**, and apply the strictest of the day's, the category's, the site's and the activity's.
 - **Must keep applying the last synced rules offline**, and add the time when the device reconnects.
 - **Must count a site nobody has labeled as the family's default category**, candy at first.
 - **Must take the day from the family's time zone, and the time from the server when online**, so that changing a computer's clock starts no new day.
@@ -370,8 +370,8 @@ CREATE TABLE pass (
 ### Undecided
 
 - **Whether rules go in the event log**, or sync whole, as profiles do.
-- **How rules for every kid and for one kid combine.** Proposed: allowed sites add up, and a kid's own limit replaces the shared one.
-- **A computer with no camera**, for a kid with a card. Proposed: the parent's phone scans the computer's screen, and the parent taps who is playing.
-- **How parent settings open offline**, when no parent is signed in on a kid's computer.
+- **How rules for every child and for one child combine.** Proposed: allowed sites add up, and a child's own limit replaces the shared one.
+- **A computer with no camera**, for a child with a card. Proposed: the adult's phone scans the computer's screen, and the adult taps who is playing.
+- **How adult settings open offline**, when no adult is signed in on a child's computer.
 - **What removing a computer does to an adult's profile there**, which may be signed in to email or shopping.
 - **A video watched with its sound off**, which has no input and no sound. Proposed: a playing video counts as sound.
