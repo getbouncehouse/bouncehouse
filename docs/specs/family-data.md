@@ -29,49 +29,65 @@ A **family** is what the app now calls a household. A button in the title bar st
 - **May let a parent copy a site's saves from an adult's profile to a kid's**, for a kid who played before setup. Browsing data never moves between profiles.
 - **Never use a PIN.** Kids guess them and parents forget them. A parent approves on a phone that is signed in.
 
+### Keys
+
+- **Must give every table an integer primary key.** Text is for what a person or a site wrote. The one exception is `parent.user_id`, which points at the sign-in tables pgstencil owns.
+- **Must let only the server number what a family shares**: families in Postgres; profiles, devices and events in the family's Durable Object. A number is never used twice, so a computer that was away cannot take a new kid for a removed one.
+- **Never send any other table's number to another device.** Sites, activities, pages and visits are numbered separately in each copy; an event names a site by its domain and the rest by 16 random or hashed bytes.
+- **Never treat a number as a secret.** What must not be guessed is random bytes in a column of its own.
+
+In these tables a category is 1 for candy and 2 for veggies, a `day` is days since 1970-01-01 in the family's time zone, and a color is `0xRRGGBB`.
+
 ### Profiles and devices
 
 Postgres finds the family:
 
 ```sql
-CREATE TABLE family (id TEXT PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL);
-CREATE TABLE family_member (
-  family_id TEXT NOT NULL REFERENCES family (id),
-  user_id TEXT NOT NULL,        -- the parent's sign-in
-  profile_id TEXT NOT NULL,     -- who they are in the family
-  PRIMARY KEY (family_id, user_id)
+CREATE TABLE family (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE parent (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES family (id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL UNIQUE REFERENCES "user" (id) ON DELETE CASCADE,
+  profile_id INTEGER NOT NULL,  -- who they are, in the family's Durable Object
+  UNIQUE (family_id, profile_id)
 );
 -- A computer waiting for a parent's phone. Gone after 10 minutes.
 CREATE TABLE pairing (
-  id TEXT PRIMARY KEY,          -- in the QR code
-  secret_hash TEXT NOT NULL,    -- of a secret that is never in the QR code
-  short_code TEXT NOT NULL,     -- shown on both screens
-  device_id TEXT NOT NULL, device_name TEXT NOT NULL,
-  os TEXT NOT NULL, app_version TEXT NOT NULL,
-  own_family_id TEXT NOT NULL,  -- the ID the computer made for itself
-  profiles TEXT NOT NULL,       -- JSON: the ones on it, which become adults'
-  family_id TEXT,               -- set when a parent approves
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  code BYTEA NOT NULL UNIQUE,   -- 16 random bytes, in the QR code
+  secret_hash BYTEA NOT NULL,   -- of a secret that is never in the QR code
+  short_code INTEGER NOT NULL,  -- shown on both screens
+  device_name TEXT NOT NULL, os TEXT NOT NULL, app_version TEXT NOT NULL,
+  profiles JSONB NOT NULL,      -- the ones on it, which become adults'
+  family_id INTEGER REFERENCES family (id) ON DELETE CASCADE,  -- set when a parent approves
   expires_at TIMESTAMPTZ NOT NULL
 );
 ```
 
-Each family has a Durable Object of its own:
+Each family has a Durable Object of its own, found by `family.id`:
 
 ```sql
 CREATE TABLE profile (
-  id TEXT PRIMARY KEY,
-  role TEXT NOT NULL CHECK (role IN ('adult', 'kid')),
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  player_key BLOB NOT NULL UNIQUE,                    -- 16 random bytes, for player.id
+  is_kid INTEGER NOT NULL CHECK (is_kid IN (0, 1)),
+  kid_safe INTEGER NOT NULL DEFAULT 1 CHECK (kid_safe IN (0, 1)),
   nickname TEXT NOT NULL,
-  sign_in TEXT CHECK (sign_in IN ('click', 'card')),  -- a kid's
-  card TEXT UNIQUE,                                   -- the code on their card
-  avatar TEXT NOT NULL, color TEXT NOT NULL,
-  updated_ms INTEGER NOT NULL                         -- of the avatar and color
+  card BLOB UNIQUE,                                   -- 16 random bytes; NULL: a kid clicks their name
+  avatar TEXT NOT NULL, color INTEGER NOT NULL,
+  look_ms INTEGER NOT NULL,                           -- when the avatar or color last changed
+  CHECK (is_kid = 0 OR kid_safe = 1),
+  CHECK (is_kid = 1 OR card IS NULL)
 );
 CREATE TABLE device (
-  id TEXT PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash BLOB NOT NULL UNIQUE,
   name TEXT NOT NULL,
   os TEXT NOT NULL, app_version TEXT NOT NULL,        -- as it last reported
-  token_hash TEXT NOT NULL UNIQUE, seen_ms INTEGER    -- the server's own
+  seen_ms INTEGER
 );
 ```
 
@@ -79,31 +95,87 @@ A computer has the same `profile` table, and:
 
 ```sql
 CREATE TABLE this_device (
-  one INTEGER PRIMARY KEY CHECK (one = 1),
-  family_id TEXT NOT NULL,            -- made at first launch, replaced on joining another family
-  device_id TEXT NOT NULL,            -- made at first launch
-  joined INTEGER NOT NULL DEFAULT 0,  -- whether a parent has joined it
-  name TEXT NOT NULL, split TEXT
+  id INTEGER PRIMARY KEY CHECK (id = 1),  -- one row
+  family_id INTEGER, device_id INTEGER,   -- the server's; NULL until a parent joins it
+  name TEXT NOT NULL, split TEXT,
+  default_category INTEGER NOT NULL DEFAULT 1 CHECK (default_category IN (1, 2)),
+  CHECK ((family_id IS NULL) = (device_id IS NULL))
 );
-CREATE TABLE browsing (               -- each profile's cookies and sign-ins here
-  profile_id TEXT PRIMARY KEY REFERENCES profile (id) ON DELETE CASCADE,
-  browsing_id TEXT NOT NULL UNIQUE
+CREATE TABLE browsing (                   -- cookies and sign-ins on this computer
+  id INTEGER PRIMARY KEY,
+  profile_id INTEGER UNIQUE REFERENCES profile (id) ON DELETE SET NULL ON UPDATE CASCADE,  -- NULL: to erase
+  webview_id BLOB NOT NULL UNIQUE         -- the 16 bytes the webview knows it by
 );
 CREATE TABLE pane (
-  pane TEXT PRIMARY KEY,
-  profile_id TEXT REFERENCES profile (id) ON DELETE SET NULL  -- NULL: "Who's playing?"
+  id INTEGER PRIMARY KEY CHECK (id BETWEEN 1 AND 4),
+  profile_id INTEGER REFERENCES profile (id) ON DELETE SET NULL ON UPDATE CASCADE  -- NULL: "Who's playing?"
+);
+```
+
+Today's app and title tables point at a profile, so they change in the same step. They stay on one computer until sites and activities replace them:
+
+```sql
+CREATE TABLE app (
+  id INTEGER PRIMARY KEY,
+  player_key BLOB NOT NULL UNIQUE,        -- 16 random bytes, for player.id
+  title TEXT NOT NULL, origin TEXT NOT NULL, path TEXT NOT NULL,
+  category INTEGER CHECK (category IN (1, 2)),  -- NULL: the default
+  UNIQUE (origin, path)
+);
+CREATE TABLE entry (
+  id INTEGER PRIMARY KEY,
+  app_id INTEGER NOT NULL REFERENCES app (id) ON DELETE CASCADE,
+  profile_id INTEGER REFERENCES profile (id) ON DELETE CASCADE ON UPDATE CASCADE,  -- NULL: shared
+  key TEXT NOT NULL,
+  kind INTEGER, value BLOB,               -- both NULL: deleted
+  modified_ms INTEGER NOT NULL,
+  device_id INTEGER,                      -- NULL: this computer, before it joined
+  CHECK ((kind IS NULL) = (value IS NULL))
+);
+CREATE UNIQUE INDEX entry_key ON entry (app_id, ifnull(profile_id, 0), key);
+CREATE TABLE prior (
+  id INTEGER PRIMARY KEY,
+  entry_id INTEGER NOT NULL REFERENCES entry (id) ON DELETE CASCADE,
+  kind INTEGER NOT NULL, value BLOB NOT NULL,
+  modified_ms INTEGER NOT NULL, device_id INTEGER
+);
+CREATE INDEX prior_entry ON prior (entry_id, id);
+CREATE TABLE title (
+  id INTEGER PRIMARY KEY,
+  app_id INTEGER NOT NULL REFERENCES app (id) ON DELETE CASCADE,
+  app_title_id TEXT NOT NULL,             -- the app's own ID for it
+  name TEXT NOT NULL,
+  category INTEGER CHECK (category IN (1, 2)),  -- NULL: the app's
+  daily_limit_ms INTEGER,
+  UNIQUE (app_id, app_title_id)
+);
+CREATE TABLE title_day (
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  title_id INTEGER NOT NULL REFERENCES title (id) ON DELETE CASCADE,
+  day INTEGER NOT NULL, ms INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, title_id, day)
+) WITHOUT ROWID;
+CREATE TABLE category_day (
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  category INTEGER NOT NULL CHECK (category IN (1, 2)),
+  day INTEGER NOT NULL, ms INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, category, day)
+) WITHOUT ROWID;
+CREATE TABLE category_limit (
+  category INTEGER PRIMARY KEY CHECK (category IN (1, 2)),
+  daily_limit_ms INTEGER NOT NULL
 );
 ```
 
 **Never write a migration from today's tables.** The app has no users yet, so each step starts empty.
 
-**Joining a computer.** It shows a QR code and a short code. The parent scans, signs in, sees the computer's name and the same short code, and approves. The server adds the computer and its profiles to the family, making one if the parent has none. The computer, asking with its secret, then gets the family's ID and a token, once.
+**Joining a computer.** It shows a QR code and a short code. The parent scans, signs in, sees the computer's name and the same short code, and approves. The server adds the computer and its profiles to the family, making one if the parent has none. The computer, asking with its secret, then gets the family's number, its own, its profiles' and a token, once.
 
-**A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends its OS, its version, and each avatar and color with its `updated_ms`. The server answers with every profile and the computer's name.
+**A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends its OS, its version, and each avatar and color with its `look_ms`. The server answers with every profile and the computer's name.
 
-- **Must make a new family with the ID its first computer already has.** `player.id` and `shared` entries both depend on it, so another ID would cut players off from their saves. An ID that is taken is refused.
-- **Must move a computer's `shared` entries to the new ID when it joins a family that exists.** Its players' IDs do change then.
-- **Must let the later `updated_ms` win for the avatar and color**, which a kid may change offline, and lower one ahead of the server's clock to the server's.
+- **Must make `player.id` from the profile's and the app's `player_key` alone.** Joining a family then changes no player, and `shared` entries, which name no family, stay where they are. This replaces what `docs/specs/app-storage.md` reserves about the household's ID.
+- **Must renumber a joining computer's profiles to the server's numbers in one transaction**, matching them by `player_key`. A second try after a lost answer adds nothing twice.
+- **Must let the later `look_ms` win for the avatar and color**, which a kid may change offline, and lower one ahead of the server's clock to the server's.
 - **Must take everything else from the server**, so an old computer never brings back what a parent changed.
 - **Must remove a profile the server no longer lists**, with its browsing data here. A joined computer never creates one.
 - **Must erase the family from a computer a parent removed**: its profiles and the kids' browsing data.
@@ -165,23 +237,74 @@ A **visit** is a kid on one page. Its event is written when the page or activity
 - **Must warn a parent who picks clicking a name** that a sibling can then see that kid's history.
 
 ```sql
-CREATE TABLE page (id TEXT PRIMARY KEY, site TEXT, url BLOB, title BLOB, key_id INTEGER);
-CREATE TABLE activity (site TEXT, id TEXT, name BLOB, key_id INTEGER, PRIMARY KEY (site, id));
-CREATE TABLE visit (id TEXT PRIMARY KEY, profile_id TEXT, site TEXT, activity TEXT, page_id TEXT,
-  device_id TEXT, day TEXT, category TEXT, started_ms INTEGER, active_ms INTEGER);
+CREATE TABLE site (
+  id INTEGER PRIMARY KEY,
+  domain TEXT NOT NULL UNIQUE,
+  category INTEGER CHECK (category IN (1, 2))    -- NULL: the family's default
+);
+CREATE TABLE activity (
+  id INTEGER PRIMARY KEY,
+  site_id INTEGER NOT NULL REFERENCES site (id),
+  digest BLOB NOT NULL UNIQUE,
+  name BLOB NOT NULL, key_id INTEGER NOT NULL,   -- sealed, and the key that did it
+  category INTEGER CHECK (category IN (1, 2))    -- NULL: the site's
+);
+CREATE TABLE page (
+  id INTEGER PRIMARY KEY,
+  site_id INTEGER NOT NULL REFERENCES site (id),
+  digest BLOB NOT NULL UNIQUE,
+  url BLOB NOT NULL, title BLOB, key_id INTEGER NOT NULL
+);
+CREATE TABLE visit (
+  id INTEGER PRIMARY KEY,
+  uid BLOB NOT NULL UNIQUE,                      -- 16 random bytes, in each of its events
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  device_id INTEGER NOT NULL,                    -- which may since have been removed
+  site_id INTEGER NOT NULL REFERENCES site (id),
+  page_id INTEGER REFERENCES page (id),          -- NULL: a sign-in page
+  activity_id INTEGER REFERENCES activity (id),
+  category INTEGER NOT NULL CHECK (category IN (1, 2)),  -- as it was then
+  day INTEGER NOT NULL, started_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL
+);
 CREATE INDEX visit_time ON visit (profile_id, started_ms);
-CREATE INDEX visit_site ON visit (profile_id, site, started_ms);
+CREATE INDEX visit_site ON visit (profile_id, site_id, started_ms);
 
--- Totals. An empty activity is the site's, and an empty site the day's: a kid
--- in two panes counts once toward each, so the rows below can add up to more.
-CREATE TABLE usage_day (profile_id TEXT, day TEXT, site TEXT, activity TEXT, device_id TEXT,
-  ms INTEGER, opens INTEGER,
-  PRIMARY KEY (profile_id, day, site, activity, device_id)) WITHOUT ROWID;
-CREATE TABLE category_day (profile_id TEXT, day TEXT, category TEXT, device_id TEXT, ms INTEGER,
-  PRIMARY KEY (profile_id, day, category, device_id)) WITHOUT ROWID;
-CREATE TABLE together_day (profile_id TEXT, other_id TEXT, day TEXT, site TEXT, device_id TEXT, ms INTEGER,
-  PRIMARY KEY (profile_id, other_id, day, site, device_id)) WITHOUT ROWID;
-CREATE TABLE year_summary (profile_id TEXT, year INTEGER, result TEXT, PRIMARY KEY (profile_id, year));
+-- Totals, one row per device. A kid in two panes counts once in each table's
+-- row, so the sites of a day can add up to more than the day.
+CREATE TABLE day_time (
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  day INTEGER NOT NULL, device_id INTEGER NOT NULL, ms INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, day, device_id)
+) WITHOUT ROWID;
+CREATE TABLE category_time (
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  day INTEGER NOT NULL, category INTEGER NOT NULL, device_id INTEGER NOT NULL, ms INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, day, category, device_id)
+) WITHOUT ROWID;
+CREATE TABLE site_time (
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  day INTEGER NOT NULL, site_id INTEGER NOT NULL REFERENCES site (id),
+  device_id INTEGER NOT NULL, ms INTEGER NOT NULL, opens INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, day, site_id, device_id)
+) WITHOUT ROWID;
+CREATE TABLE activity_time (
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  day INTEGER NOT NULL, activity_id INTEGER NOT NULL REFERENCES activity (id),
+  device_id INTEGER NOT NULL, ms INTEGER NOT NULL, opens INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, day, activity_id, device_id)
+) WITHOUT ROWID;
+CREATE TABLE together_time (
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  other_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  day INTEGER NOT NULL, site_id INTEGER NOT NULL REFERENCES site (id),
+  device_id INTEGER NOT NULL, ms INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, other_id, day, site_id, device_id)
+) WITHOUT ROWID;
+CREATE TABLE year_summary (
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  year INTEGER NOT NULL, result TEXT NOT NULL,   -- JSON
+  PRIMARY KEY (profile_id, year)
+) WITHOUT ROWID;
 ```
 
 - **Never delete time or saves because a site is no longer allowed.** The time was spent, and the saves return if it is allowed again.
@@ -192,21 +315,54 @@ Parents look mostly from a phone's browser, where a key is easily lost: Safari [
 
 - **Must mark every sealed value with its key**, so that old and new can exist during the move.
 - **Never build a server feature that needs a sealed value**, other than showing it to a signed-in parent. It would stop working the day we give up the key.
-- **Must make a page's ID from its URL and the family's key**, and an activity's from the family, the site and the site's own ID, so neither can be guessed and checked.
+- **Must make a page's `digest` from its URL and the family's key**, and an activity's from the key, the family, the site and the site's own ID, so neither can be guessed and checked.
 - **Must destroy the key when a family deletes its account.**
 - **Never say that we cannot read a kid's history** until that is so.
 
 ### Limits
 
 ```sql
--- who: a profile's ID, or 'kids' for every kid. '' is everything at that level.
-CREATE TABLE allowed (who TEXT, site TEXT, path TEXT, activity TEXT,
-  PRIMARY KEY (who, site, path, activity)) WITHOUT ROWID;
-CREATE TABLE day_limit (who TEXT, category TEXT, site TEXT, activity TEXT, ms INTEGER,
-  PRIMARY KEY (who, category, site, activity)) WITHOUT ROWID;
-CREATE TABLE category (site TEXT, activity TEXT, category TEXT, PRIMARY KEY (site, activity)) WITHOUT ROWID;
-CREATE TABLE request (id TEXT PRIMARY KEY, profile_id TEXT, device_id TEXT, url TEXT, state TEXT, asked_ms INTEGER);
-CREATE TABLE pass (id TEXT PRIMARY KEY, profile_id TEXT, kind TEXT, detail TEXT, until_ms INTEGER);
+-- In both, a NULL profile is every kid.
+CREATE TABLE allowed (
+  id INTEGER PRIMARY KEY,
+  profile_id INTEGER REFERENCES profile (id) ON DELETE CASCADE,
+  site_id INTEGER NOT NULL REFERENCES site (id),
+  path TEXT,                                     -- NULL: the whole site
+  activity_id INTEGER REFERENCES activity (id)   -- NULL: every activity
+);
+CREATE UNIQUE INDEX allowed_once
+  ON allowed (site_id, ifnull(profile_id, 0), ifnull(path, ''), ifnull(activity_id, 0));
+CREATE TABLE day_limit (
+  id INTEGER PRIMARY KEY,
+  profile_id INTEGER REFERENCES profile (id) ON DELETE CASCADE,
+  -- What it limits: one of these, or the whole day when all are NULL.
+  category INTEGER CHECK (category IN (1, 2)),
+  site_id INTEGER REFERENCES site (id),
+  activity_id INTEGER REFERENCES activity (id),
+  ms INTEGER NOT NULL,
+  CHECK ((category IS NOT NULL) + (site_id IS NOT NULL) + (activity_id IS NOT NULL) <= 1)
+);
+CREATE UNIQUE INDEX day_limit_once
+  ON day_limit (ifnull(profile_id, 0), ifnull(category, 0), ifnull(site_id, 0), ifnull(activity_id, 0));
+CREATE TABLE request (
+  id INTEGER PRIMARY KEY,
+  uid BLOB NOT NULL UNIQUE,                      -- 16 random bytes, in its events
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  device_id INTEGER NOT NULL,
+  page_id INTEGER NOT NULL REFERENCES page (id),
+  asked_ms INTEGER NOT NULL,
+  granted INTEGER CHECK (granted IN (0, 1))      -- NULL: not answered
+);
+CREATE TABLE pass (
+  id INTEGER PRIMARY KEY,
+  uid BLOB NOT NULL UNIQUE,
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  until_ms INTEGER NOT NULL,
+  -- One of these, or a supervised session when both are NULL.
+  extra_ms INTEGER,                              -- more time
+  page_id INTEGER REFERENCES page (id),          -- one visit
+  CHECK (extra_ms IS NULL OR page_id IS NULL)
+);
 ```
 
 - **Must share one daily limit across a kid's devices**, and apply the strictest of the day's, the category's, the site's and the activity's.
