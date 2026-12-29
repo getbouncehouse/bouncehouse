@@ -31,7 +31,7 @@ A **family** is what the app now calls a household. A button in the title bar st
 
 ### Keys
 
-- **Must give every table an integer primary key.** Text is for what a person or a site wrote. The one exception is `parent.user_id`, which points at the sign-in tables pgstencil owns.
+- **Must give every table an integer primary key.** Text is for what a person or a site wrote. The one exception is `adult.user_id`, which points at the sign-in tables pgstencil owns.
 - **Must let only the server number what a family shares**: families in Postgres; profiles, devices and events in the family's Durable Object. A number is never used twice, so a computer that was away cannot take a new kid for a removed one.
 - **Never send any other table's number to another device.** Sites, activities, pages and visits are numbered separately in each copy; an event names a site by its domain and the rest by 16 random or hashed bytes.
 - **Never treat a number as a secret.** What must not be guessed is random bytes in a column of its own.
@@ -47,21 +47,16 @@ CREATE TABLE family (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE TABLE parent (
+CREATE TABLE adult (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   family_id INTEGER NOT NULL REFERENCES family (id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL UNIQUE REFERENCES "user" (id) ON DELETE CASCADE,
-  profile_id INTEGER NOT NULL,  -- who they are, in the family's Durable Object
-  UNIQUE (family_id, profile_id)
+  user_id TEXT NOT NULL UNIQUE REFERENCES "user" (id) ON DELETE CASCADE
 );
 -- A computer waiting for a parent's phone. Gone after 10 minutes.
 CREATE TABLE pairing (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  code BYTEA NOT NULL UNIQUE,   -- 16 random bytes, in the QR code
-  secret_hash BYTEA NOT NULL,   -- of a secret that is never in the QR code
-  short_code INTEGER NOT NULL,  -- shown on both screens
-  device_name TEXT NOT NULL, os TEXT NOT NULL, app_version TEXT NOT NULL,
-  profiles JSONB NOT NULL,      -- the ones on it, which become adults'
+  token_hash BYTEA NOT NULL UNIQUE,  -- in the QR code; becomes the device's
+  device_name TEXT NOT NULL,         -- shown to the parent
   family_id INTEGER REFERENCES family (id) ON DELETE CASCADE,  -- set when a parent approves
   expires_at TIMESTAMPTZ NOT NULL
 );
@@ -74,17 +69,19 @@ CREATE TABLE profile (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   player_key BLOB NOT NULL UNIQUE,                    -- 16 random bytes, for player.id
   is_kid INTEGER NOT NULL CHECK (is_kid IN (0, 1)),
+  adult_id INTEGER UNIQUE,                            -- whose sign-in this is, in Postgres; NULL: nobody's
   kid_safe INTEGER NOT NULL DEFAULT 1 CHECK (kid_safe IN (0, 1)),
   nickname TEXT NOT NULL,
-  card BLOB UNIQUE,                                   -- 16 random bytes; NULL: a kid clicks their name
+  card_code BLOB UNIQUE,                              -- 16 random bytes, in the QR code on a kid's card; NULL: they click their name
   avatar TEXT NOT NULL, color INTEGER NOT NULL,
-  look_ms INTEGER NOT NULL,                           -- when the avatar or color last changed
+  look_changed_ms INTEGER NOT NULL,                   -- when the avatar or color last changed
   CHECK (is_kid = 0 OR kid_safe = 1),
-  CHECK (is_kid = 1 OR card IS NULL)
+  CHECK (is_kid = 1 OR card_code IS NULL),
+  CHECK (is_kid = 0 OR adult_id IS NULL)
 );
 CREATE TABLE device (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  token_hash BLOB NOT NULL UNIQUE,
+  token_hash BLOB NOT NULL UNIQUE,                    -- SHA-256 of the token the computer keeps
   name TEXT NOT NULL,
   os TEXT NOT NULL, app_version TEXT NOT NULL,        -- as it last reported
   seen_ms INTEGER
@@ -169,13 +166,13 @@ CREATE TABLE category_limit (
 
 **Never write a migration from today's tables.** The app has no users yet, so each step starts empty.
 
-**Joining a computer.** It shows a QR code and a short code. The parent scans, signs in, sees the computer's name and the same short code, and approves. The server adds the computer and its profiles to the family, making one if the parent has none. The computer, asking with its secret, then gets the family's number, its own, its profiles' and a token, once.
+**Joining a computer.** The computer makes a random 32-byte token and sends the server only its SHA-256 hash. It shows that hash in a QR code, with a short code the server derives from the hash and a secret of its own. The parent scans, signs in, sees the computer's name and the same short code, and approves, which makes a family if the parent has none. The computer, asking with its token, then sends its profiles, OS and version, and gets the family's number, its own and its profiles'. In a new family, its pilot profile gets the parent's `adult_id`.
 
-**A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends its OS, its version, and each avatar and color with its `look_ms`. The server answers with every profile and the computer's name.
+**A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends its OS, its version, and each avatar and color with its `look_changed_ms`. The server answers with every profile and the computer's name.
 
 - **Must make `player.id` from the profile's and the app's `player_key` alone.** Joining a family then changes no player, and `shared` entries, which name no family, stay where they are. This replaces what `docs/specs/app-storage.md` reserves about the household's ID.
 - **Must renumber a joining computer's profiles to the server's numbers in one transaction**, matching them by `player_key`. A second try after a lost answer adds nothing twice.
-- **Must let the later `look_ms` win for the avatar and color**, which a kid may change offline, and lower one ahead of the server's clock to the server's.
+- **Must let the later `look_changed_ms` win for the avatar and color**, which a kid may change offline, and lower one ahead of the server's clock to the server's.
 - **Must take everything else from the server**, so an old computer never brings back what a parent changed.
 - **Must remove a profile the server no longer lists**, with its browsing data here. A joined computer never creates one.
 - **Must erase the family from a computer a parent removed**: its profiles and the kids' browsing data.
