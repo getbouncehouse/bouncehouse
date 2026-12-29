@@ -3,13 +3,19 @@ import {
   type BetterAuthWorkerBindings,
 } from '@pgstencil/auth/better-auth-workers';
 import { postmarkEmail } from '@pgstencil/auth/postmark';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { remoteFamily, type FamilyNamespace } from './family-object.ts';
+import { sessionUser } from './session.ts';
+import { FAMILY_PATHS, familyRoutes } from './family-routes.ts';
 import { authPolicy } from './policy.ts';
 
 export interface Env extends BetterAuthWorkerBindings {
   ASSETS: { fetch(request: Request): Promise<Response> };
   EMAIL_FROM: string;
   POSTMARK_SERVER_TOKEN: string;
+  FAMILIES: FamilyNamespace;
+  /** Counts the pairings an address starts. */
+  PAIRINGS: { limit(of: { key: string }): Promise<{ success: boolean }> };
 }
 
 const auth = createBetterAuthWorker<Env>({
@@ -19,6 +25,16 @@ const auth = createBetterAuthWorker<Env>({
   // Fixed reason codes only, never an address or token. Seen with `wrangler tail`; nothing is stored.
   diagnostics: {},
 });
+
+const families = familyRoutes((c: Context<{ Bindings: Env }>) => ({
+  origin: c.env.APP_ORIGIN,
+  databaseUrl: c.env.HYPERDRIVE.connectionString,
+  email: postmarkEmail(c.env.POSTMARK_SERVER_TOKEN, c.env.EMAIL_FROM),
+  emailFrom: c.env.EMAIL_FROM,
+  family: (id) => remoteFamily(c.env.FAMILIES, id),
+  user: () => sessionUser(c.req.raw, (request) => auth.fetch(request, c.env, c.executionCtx)),
+  mayPair: async () => (await c.env.PAIRINGS.limit({ key: c.req.header('cf-connecting-ip') ?? '' })).success,
+}));
 
 const PAGE_POLICY = [
   "default-src 'none'",
@@ -55,6 +71,7 @@ app.use('*', async (c, next) => {
 });
 app.all('/api/auth/*', (c) => auth.fetch(c.req.raw, c.env, c.executionCtx));
 app.get('/api/providers', (c) => auth.fetch(c.req.raw, c.env, c.executionCtx));
+for (const path of FAMILY_PATHS) app.all(path, (c) => families.fetch(c.req.raw, c.env, c.executionCtx));
 app.get('/api/health', (c) => c.json({ ok: true }));
 app.all('/api/*', (c) => c.json({ message: 'Not found.' }, 404));
 // What installed apps ask for updates. An address with no file gets the page, which is no manifest.

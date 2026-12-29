@@ -18,7 +18,8 @@
     "kysely": "^0.29.5",
     "pgstencil": "^0.5.4",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "uqr": "^0.1.3"
   },
   "devDependencies": {
     "@hono/node-server": "^2.1.6",
