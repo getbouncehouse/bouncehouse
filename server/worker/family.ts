@@ -115,7 +115,7 @@ export interface Join {
   /** The adult's own profile, for one new to the family. */
   you: NewPerson | null;
   children: NewPerson[];
-  /** The profiles the adult was shown, and matched against. */
+  /** Every profile the adult was shown, and matched against. */
   known: number[];
 }
 export interface Sync {
@@ -175,8 +175,10 @@ export class Family {
       if (known?.removed) return { state: 'removed' };
       let deviceId = known?.id;
       if (deviceId === undefined) {
-        const here = new Set(this.profiles().map((profile) => profile.id));
-        if (join.known.some((id) => !here.has(id))) return { state: 'changed' };
+        // Someone gone has no profile to keep, and someone new may be a child this would add twice.
+        const here = this.profiles().map((profile) => profile.id);
+        const known = new Set(join.known);
+        if (known.size !== here.length || here.some((id) => !known.has(id))) return { state: 'changed' };
         this.addAdult(join.adult, join.you);
         for (const child of join.children) this.addProfile(child, null);
         deviceId = this.rows(

@@ -174,11 +174,28 @@ test('another computer joins the same family, unless the family changed while it
   expect((await phone(dana, 'GET', '/api/family')).body.computers).toHaveLength(2);
 });
 
+test('two computers set up side by side do not add the children twice', async () => {
+  const server = await start();
+  const dana = await signedIn(server, 'dana@example.test');
+  const first = await verified(server, dana, 'Living room PC');
+  const second = await verified(server, dana, 'Kitchen laptop');
+  // Both were shown no family.
+  const finish = () => ({ you: someone('Dana'), children: [someone('Mia')] });
+  const answers = await Promise.all([first.pc.finish(finish()), second.pc.finish(finish())]);
+  expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+  const late = answers[0]!.status === 409 ? first.pc : second.pc;
+  // The late one matches again, against the family there now is.
+  const shown = (await late.send('POST', 'pairing/digits', { digits: '00' })).body;
+  expect(shown.profiles).toMatchObject([{ id: shown.you, name: 'Dana' }, { name: 'Mia' }]);
+  expect((await late.finish({ known: shown.profiles.map((p: Profile) => p.id) })).status).toBe(200);
+  expect((await phone(dana, 'GET', '/api/family')).body).toMatchObject({ adults: [{ name: 'Dana' }], children: [{ name: 'Mia' }], computers: [{}, {}] });
+});
+
 test('the later avatar wins, and everything else comes from the server', async () => {
   const server = await start();
-  const { dana, pc, familyId, miaId } = await family(server);
+  const { dana, pc, familyId, danaId, miaId } = await family(server);
   const { pc: laptop } = await verified(server, dana, 'Kitchen laptop');
-  await laptop.finish({});
+  expect((await laptop.finish({ known: [danaId, miaId] })).status).toBe(200);
   const later = Date.now() + 1;
   const change = (avatar: string, lastChangedMs: number) => [{ id: miaId, avatar, color: 1, lastChangedMs, name: 'Hacked' }];
   const mia = (answer: { body: any }) => (answer.body.profiles as Profile[]).find((p) => p.id === miaId)!;

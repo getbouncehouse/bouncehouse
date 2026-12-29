@@ -33,7 +33,7 @@ Source of truth: `server/migrations/001_family.sql`; `Family` in `server/worker/
 - **Must end a pairing after 10 minutes**, which begin again once, when the digits are right.
 - **Never make a family before the adult finishes**, so that giving up leaves an adult free to join another.
 - **Must answer a computer that finishes twice as the first time**, adding nothing, for 30 days: the answer it lost has the family's number.
-- **Must refuse to finish when a person the adult was shown is gone**, so that they match again.
+- **Must refuse to finish unless the family is exactly the one the adult was shown**, so that they match again. Two computers set up side by side would otherwise add each child twice.
 - **Must give a person new to the family the `player_key`, avatar and color sent for them.** One who has a profile keeps their own.
 - **Must limit how many pairings one address starts**, since that needs no sign-in.
 
