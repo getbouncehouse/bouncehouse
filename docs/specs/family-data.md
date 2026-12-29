@@ -380,6 +380,7 @@ CREATE TABLE pass (
 
 ### Undecided
 
+- **Whether an adult matches a computer's players to the family as it joins**, children included, in place of making them all adults'. Drafted as `MatchThePlayers` in `app/stories/Family.stories.tsx`.
 - **How a second adult joins a family.** One who approves a computer with a new sign-in starts a family of their own. Proposed: a signed-in adult shows them an invitation on their phone.
 - **How an adult approves opening a profile.** Proposed: as in joining, with a QR code and two digits, held by the Durable Object and never stored.
 - **What a family does with two profiles that look alike**: every computer's pilot profile starts as the same Player 1.

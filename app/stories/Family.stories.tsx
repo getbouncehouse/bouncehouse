@@ -4,6 +4,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, within } from 'storybook/test';
 import { Sequence, sequenceCss } from './flows/Sequence';
+import { MatchPlayers } from './flows/MatchPlayers';
 import {
   AddChild, Ask, Card, Computer, Family, Message, NameYourself, Note, Phone, Playing, Remove, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
   type Person,
@@ -139,6 +140,44 @@ export const SetUpAFamily: Story = {
     ],
   },
   play: digitsTyped('47'),
+};
+
+const turtle: Person = { name: 'Player 3', avatar: '🐢', color: '#0e8f8f', adult: true };
+
+/** A proposal, in place of making every player an adult's. The screen works: drag a player, or press it and then a slot. */
+export const MatchThePlayers: Story = {
+  args: {
+    title: 'Match the players (proposal)',
+    intro: 'Right after the two digits, on the computer. Until Dana presses Done, nothing has changed.',
+    numbered: false,
+    steps: [
+      {
+        title: 'The first computer',
+        text: 'Player 1 starts as Dana’s, and nothing else is assumed. Dana adds Mia and Sam, then drags Player 2 to Mia.',
+        screens: <Computer name={PC} large><MatchPlayers people={[dana, mia, { ...sam, card: false }]} players={[player1, player2, turtle]} start={{ 'Player 1': 'Dana' }} /></Computer>,
+      },
+      {
+        title: 'A computer that joins later',
+        text: 'The family is already there. Mia has a profile from the living room PC, so Mia keeps that avatar, and this player’s saves join it: the later of two saves wins.',
+        screens: <Computer name={LAPTOP} screens={1} large><MatchPlayers people={family} players={[player1]} /></Computer>,
+      },
+    ],
+  },
+  play: async ({ canvas, userEvent }) => {
+    const step = within(canvas.getByRole('listitem', { name: 'The first computer' }));
+    const slot = (name: string) => within(step.getByRole('group', { name }));
+    await userEvent.click(slot('Not matched').getByRole('button', { name: /Player 2/ }));
+    await userEvent.click(slot('Mia’s player').getByRole('button', { name: 'Put Player 2 here' }));
+    await expect(slot('Mia’s player').getByRole('button', { name: /Player 2/ })).toBeVisible();
+    await expect(step.getByRole('checkbox')).not.toBeChecked();
+    // Dropping on a slot that is taken trades the two.
+    await userEvent.click(slot('Not matched').getByRole('button', { name: /Player 3/ }));
+    await userEvent.click(slot('Mia’s player').getByRole('button', { name: /Player 2/ }));
+    await expect(slot('Not matched').getByRole('button', { name: /Player 2/ })).toBeVisible();
+    await userEvent.click(slot('Not matched').getByRole('button', { name: /Player 2/ }));
+    await userEvent.click(slot('Mia’s player').getByRole('button', { name: /Player 3/ }));
+    await expect(slot('Mia’s player').getByRole('button', { name: /Player 2/ })).toBeVisible();
+  },
 };
 
 export const JoinAnotherComputer: Story = {

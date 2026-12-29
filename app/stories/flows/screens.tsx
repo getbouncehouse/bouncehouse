@@ -47,11 +47,11 @@ const Avatar = ({ person }: { person: Person }) => (
 // --- A computer ------------------------------------------------------------
 
 /** The app's window. `button`: what the title bar offers. */
-export function Computer({ name, button, screens = 2, children }: { name: string; button?: string; screens?: 1 | 2; children: ReactNode }) {
+export function Computer({ name, button, screens = 2, large = false, children }: { name: string; button?: string; screens?: 1 | 2; large?: boolean; children: ReactNode }) {
   return (
     <figure className="screen" aria-label={name}>
       <figcaption>{name}</figcaption>
-      <div className="computer-screen">
+      <div className={large ? 'computer-screen large' : 'computer-screen'}>
         <div className="app">
           <Titlebar state={household({ split: screens === 1 ? 'one' : 'cols2' })} platform="windows">
             {button && (
@@ -248,8 +248,14 @@ const People = ({ people, says }: { people: Person[]; says: (person: Person) => 
 export const Family = ({ people, computers, you }: { people: Person[]; computers: [name: string, seen: string][]; you: string }) => (
   <>
     <h1>Your family</h1>
-    <h2>People</h2>
-    <People people={people} says={(p) => (p.name === you ? 'You' : p.adult ? 'Adult' : p.card ? 'Shows a card' : 'Clicks their name')} />
+    <section className="group" aria-label="Adults">
+      <h2>Adults</h2>
+      <People people={people.filter((p) => p.adult)} says={(p) => (p.name === you ? 'You. Opens with your phone' : 'Opens with a phone')} />
+    </section>
+    <section className="group" aria-label="Children">
+      <h2>Children</h2>
+      <People people={people.filter((p) => !p.adult)} says={(p) => (p.card ? 'Shows a card' : 'Clicks their name')} />
+    </section>
     <h2>Computers</h2>
     <ul className="rows">
       {computers.map(([name, seen]) => (
