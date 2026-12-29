@@ -168,7 +168,7 @@ CREATE TABLE category_limit (
 );
 ```
 
-**Never write a migration from today's tables.** The app has no users yet, so each step starts empty.
+Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
 
 **Finishing the match** says whose each profile already on the computer was, and deletes the rest (rationale).
 

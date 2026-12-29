@@ -36,6 +36,10 @@ pnpm build       # build an installer for this machine
 - **`sdk/`** — What a page's author takes: `bounce.js`, which defines `bounce` outside Bounce House, its types, and the API in half a page.
 - **`scripts/`** — The spec and markdown lints, the markdown merge driver, and what makes a release: `sign-and-deploy.sh` and its helpers.
 
+## Compatibility
+
+**Never spend effort on migrating existing users' data until 1.0 is released.** There are no existing users. Change a local store, a database or a protocol to what it should be, with no conversion, fallback or compatibility rule for what came before, and let old installations start empty. Delete such code when you meet it in what you are changing.
+
 ## Specs
 
 A spec is the accurate reference for the current code: it states the invariants and edge cases the code alone does not show, and its paired `<foo>.rationale.md` holds the evidence. To modify a feature, read its spec plus the rationale sections for the headings you touch.

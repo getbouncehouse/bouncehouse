@@ -36,8 +36,6 @@ When the store won't open, a store in memory was chosen over refusing every call
 
 The built-in avatars are single code points from Unicode 9 or older, with no variation selector or joiner, because those are what the emoji fonts of both Windows 10 and macOS 14 hold; a newer emoji draws as an empty box on Windows 10. Read from the Unicode version of each, not drawn on either system: the check ran on Windows 11 only.
 
-The pilot profile's browsing-data identifier is the one the left pane had when each pane had a fixed profile, so the left pane's profile in such a store is the pilot profile without a rename, and a new install's first profile is the same one a migrated install has. The measurements of a migrated store are in `docs/specs/panes.rationale.md`.
-
 ## Bridge
 
 A call the page made before its pane changed profile is stamped with the profile the pane was on when the message arrived, and its answer goes to a webview that no longer exists. Measured: 400 writes sent without waiting, and the pane changed 150 ms later; every one that was stored was the old profile's, the new profile's document saw none, and the app carried on.
