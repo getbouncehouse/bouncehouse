@@ -166,6 +166,8 @@ CREATE TABLE category_limit (
 
 **Never write a migration from today's tables.** The app has no users yet, so each step starts empty.
 
+The flows below are drafted step by step in `app/stories/Family.stories.tsx`.
+
 **Joining a computer.** The computer makes a random 32-byte token and sends the server only its SHA-256 hash. It shows that hash in a QR code, with a short code the server derives from the hash and a secret of its own. The adult scans, signs in, sees the computer's name and the same short code, and approves, which makes a family if the adult has none. The computer, asking with its token, then sends its profiles, OS and version, and gets the family's number, its own and its profiles'. In a new family, its pilot profile gets the adult's `adult_id`.
 
 **A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends its OS, its version, and each avatar and color with its `last_changed_ms`. The server answers with every profile and the computer's name.
@@ -369,6 +371,9 @@ CREATE TABLE pass (
 
 ### Undecided
 
+- **How a second adult joins a family.** One who approves a computer with a new sign-in starts a family of their own. Proposed: a signed-in adult shows them an invitation on their phone.
+- **How an adult approves opening a profile.** Proposed: as in joining, a code the phone scans, held by the Durable Object and never stored.
+- **What a family does with two profiles that look alike**: every computer's pilot profile starts as the same Player 1.
 - **Whether rules go in the event log**, or sync whole, as profiles do.
 - **How rules for every child and for one child combine.** Proposed: allowed sites add up, and a child's own limit replaces the shared one.
 - **A computer with no camera**, for a child with a card. Proposed: the adult's phone scans the computer's screen, and the adult taps who is playing.
