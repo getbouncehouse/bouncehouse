@@ -15,7 +15,7 @@ pub mod proxy;
 pub mod rules;
 
 pub use filter::Filter;
-pub use proxy::{Switch, bind, serve};
+pub use proxy::{Profiles, Switch, bind, serve, serve_shared};
 pub use rules::Rule;
 
 /// Why a site doesn't open.

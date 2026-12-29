@@ -1,11 +1,14 @@
-//! Kid safe on a Mac: a proxy (`bounce_kidsafe`) for each profile that a pane
-//! has been on, which the pane's webview is told to use when it is built, and
-//! which kid safe is switched at. Contract: docs/specs/kid-safe.md.
+//! Kid safe's proxy (`bounce_kidsafe`), which every pane's webview is told to
+//! use when it is built, and which kid safe is switched at: on a Mac one for
+//! each profile that a pane has been on, on Windows one that each profile
+//! signs in to. Contract: docs/specs/kid-safe.md.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use bounce_kidsafe::{Filter, Switch, Why};
+#[cfg(target_os = "macos")]
+use bounce_kidsafe::Filter;
+use bounce_kidsafe::{Switch, Why};
 use tauri::Url;
 
 use crate::problems::{forced, lock, log};
@@ -15,7 +18,99 @@ const NOWHERE: &str = "http://127.0.0.1:9";
 /// The app's page a pane shows in place of a site that is blocked.
 const BLOCKED_PAGE: &str = "blocked.html";
 
+#[cfg(windows)]
+pub use shared::Proxies;
+
+/// WebView2 takes a proxy for its whole browser process, and none for a
+/// profile. So one proxy serves every webview, and asks each connection to
+/// sign in: a pane's webview answers with its profile's pass, which the
+/// browser then sends for that profile alone.
+#[cfg(windows)]
+mod shared {
+    use std::sync::OnceLock;
+
+    use bounce_kidsafe::{Filter, Profiles};
+
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Proxies {
+        started: OnceLock<(Url, Result<Proxy, String>)>,
+        /// Each profile's pass and switch, by its ID, from the first pane opened on it.
+        passes: Mutex<HashMap<String, (String, Switch)>>,
+    }
+
+    struct Proxy {
+        realm: String,
+        profiles: Arc<Profiles>,
+    }
+
+    /// What a profile's webviews sign in to the proxy with.
+    pub struct Login {
+        /// Names the proxy, and nothing a site can know: a site that asks for
+        /// a password under another name gets no pass.
+        pub realm: String,
+        pub pass: String,
+    }
+
+    impl Proxies {
+        /// The proxy's address, which every webview of the app must be given,
+        /// the toolbar's too: WebView2 opens none whose browser arguments
+        /// differ from those of one already open. So it is settled once, and
+        /// a proxy that won't start stays where nothing listens.
+        pub fn address(&self) -> Url {
+            self.started().0.clone()
+        }
+
+        /// A profile's sign-in, with kid safe on or off, and `on_blocked`
+        /// called for each connection it is refused. An error is why the
+        /// proxy didn't start.
+        pub fn login(&self, profile: &str, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> Result<Login, String> {
+            let proxy = self.started().1.as_ref().map_err(Clone::clone)?;
+            let mut passes = lock(&self.passes);
+            let (pass, switch) = passes.entry(profile.to_string()).or_insert_with(|| {
+                let (pass, switch) = (bounce_store::new_id(), Switch::new(on));
+                proxy.profiles.add(&pass, &switch, Arc::new(on_blocked));
+                (pass, switch)
+            });
+            switch.set(on);
+            Ok(Login { realm: proxy.realm.clone(), pass: pass.clone() })
+        }
+
+        /// Turns kid safe on or off for a profile, ending the connections it has open.
+        pub fn set(&self, profile: &str, on: bool) {
+            if let Some((_, switch)) = lock(&self.passes).get(profile) {
+                switch.set(on);
+            }
+        }
+
+        fn started(&self) -> &(Url, Result<Proxy, String>) {
+            self.started.get_or_init(|| match start() {
+                Ok((url, proxy)) => (url, Ok(proxy)),
+                Err(e) => (NOWHERE.parse().expect("a valid address"), Err(e)),
+            })
+        }
+    }
+
+    fn start() -> Result<(Url, Proxy), String> {
+        forced("kid-safe")?;
+        let filter = Arc::new(Filter::new()?);
+        let listener = bounce_kidsafe::bind().map_err(|e| e.to_string())?;
+        let address = listener.local_addr().map_err(|e| e.to_string())?;
+        let url = format!("http://{address}").parse().map_err(|e| format!("{e}"))?;
+        let proxy = Proxy { realm: bounce_store::new_id(), profiles: Arc::default() };
+        let serving = bounce_kidsafe::serve_shared(listener, proxy.realm.clone(), proxy.profiles.clone(), filter);
+        tauri::async_runtime::spawn(async {
+            if let Err(e) = serving.await {
+                log(&format!("kid safe: the proxy stopped: {e}"));
+            }
+        });
+        Ok((url, proxy))
+    }
+}
+
 /// Each profile's proxy, by its ID, from the first pane opened on it.
+#[cfg(target_os = "macos")]
 #[derive(Default)]
 pub struct Proxies {
     running: Mutex<HashMap<String, (Url, Switch)>>,
@@ -23,6 +118,7 @@ pub struct Proxies {
     filter: Mutex<Option<Arc<Filter>>>,
 }
 
+#[cfg(target_os = "macos")]
 impl Proxies {
     /// The address of a profile's proxy, started if it isn't running, which
     /// then calls `on_blocked` for each connection it refuses. When it won't
@@ -107,6 +203,7 @@ mod tests {
 
 /// An app opened from the Finder may have 256 files open, and each connection
 /// a page makes now takes two of them: four panes of games use that up.
+#[cfg(target_os = "macos")]
 fn allow_many_connections() {
     const FILES: libc::rlim_t = 10_240;
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };

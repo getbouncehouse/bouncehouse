@@ -203,7 +203,7 @@ impl Storage {
     }
 
     /// Whether kid safe is on for a profile. For one that isn't here, it is.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn kid_safe(&self, profile: &str) -> bool {
         read(&self.directory).profiles.iter().find(|p| p.id == profile).is_none_or(|p| p.kid_safe)
     }

@@ -43,7 +43,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 **Must choose a `Files` / `Code Map` section or section-local `Source of truth:` pointers, never both.** Either way, name the entrypoint a reader starts from and follows through imports, not every file or symbol a rule touches.
 
 - **`docs/specs/panes.md`** — The window, the toolbar and the panes, the profile each pane is on, the address bar, and the trust boundary between the toolbar and the panes.
-- **`docs/specs/kid-safe.md`** — Kid safe, one switch for a profile: locked search, blocked sites and the family filter, and the proxy that applies them on a Mac.
+- **`docs/specs/kid-safe.md`** — Kid safe, one switch for a profile: locked search, blocked sites and the family filter, and the proxy that applies them.
 - **`docs/specs/gamepad-routing.md`** — Routes, per-pane indices, the device reader, a pad as a pane's mouse, and the Gamepad API a page in a pane sees. Read before touching the shim.
 - **`docs/specs/app-storage.md`** — `window.bounce`: which pages are apps, entries and their limits, the local store, and the bridge from a page to the app. Read before touching `shim/bounce.js` or a capability.
 - **`docs/specs/startup.md`** — What runs when a part fails to start or stops, what a parent sees, the log, and forcing a failure.

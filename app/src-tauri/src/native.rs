@@ -88,6 +88,19 @@ pub fn round_corners<R: Runtime>(webview: &Webview<R>, radius: f64) {
     let _ = (webview, radius);
 }
 
+/// Has a webview answer the proxy that asks under `realm` with `pass`, and
+/// leave every other request for a password as it was. Returns once it will.
+#[cfg(windows)]
+pub fn sign_in<R: Runtime>(webview: &Webview<R>, realm: String, pass: String) -> Result<(), String> {
+    let (done, wait) = mpsc::channel();
+    webview
+        .with_webview(move |platform| {
+            let _ = done.send(imp::sign_in(&platform, realm, pass).map_err(|e| e.to_string()));
+        })
+        .map_err(|e| e.to_string())?;
+    wait.recv().map_err(|e| e.to_string())?
+}
+
 /// The title of the document a webview shows, if it has one.
 pub fn document_title<R: Runtime>(webview: &Webview<R>) -> Option<String> {
     let (done, wait) = mpsc::channel();
@@ -125,9 +138,10 @@ mod imp {
 
     use bounce_input::PointerEvent;
     use tauri::webview::PlatformWebview;
-    use webview2_com::AddScriptToExecuteOnDocumentCreatedCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_10;
     use webview2_com::take_pwstr;
-    use windows_core::{HSTRING, PWSTR};
+    use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, BasicAuthenticationRequestedEventHandler};
+    use windows_core::{HSTRING, Interface, PWSTR};
 
     use super::DocumentScript;
 
@@ -166,6 +180,27 @@ mod imp {
         // The webview has no input call of its own unless the app composes it.
         if let Ok(webview) = unsafe { platform.controller().CoreWebView2() } {
             let _ = unsafe { webview.CallDevToolsProtocolMethod(&HSTRING::from("Input.dispatchMouseEvent"), &params, None) };
+        }
+    }
+
+    pub fn sign_in(platform: &PlatformWebview, realm: String, pass: String) -> windows_core::Result<()> {
+        let (asked, pass) = (format!("realm=\"{realm}\""), HSTRING::from(pass));
+        let answer = BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            unsafe {
+                let mut challenge = PWSTR::null();
+                args.Challenge(&mut challenge)?;
+                if take_pwstr(challenge).contains(&asked) {
+                    let response = args.Response()?;
+                    response.SetUserName(&pass)?;
+                    response.SetPassword(&pass)?;
+                }
+            }
+            Ok(())
+        }));
+        unsafe {
+            let webview: ICoreWebView2_10 = platform.controller().CoreWebView2()?.cast()?;
+            webview.add_BasicAuthenticationRequested(&answer, &mut 0)
         }
     }
 

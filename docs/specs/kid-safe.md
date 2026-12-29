@@ -39,25 +39,36 @@ Source of truth: `Store::set_kid_safe` in `crates/bounce-store/src/lib.rs`; `set
 | Platform | Kid safe |
 |---|---|
 | macOS | A proxy for each profile ("The proxy") |
-| Windows | None: the setting is kept and does nothing (**kid-safe-next**) |
+| Windows | One proxy that every profile signs in to ("One proxy on Windows") |
 
 ## The proxy
 
-The app runs an HTTP CONNECT proxy on a loopback port for each profile a pane has been on, and every pane's webview is built to use its profile's, whether kid safe is on or off. The page's encryption runs through it untouched.
+The app runs an HTTP CONNECT proxy on a loopback port, on macOS one for each profile a pane has been on, and every pane's webview is built to use it, whether kid safe is on or off. The page's encryption runs through it untouched.
 
 - **Must build every pane's webview with its profile's proxy**, on a temporary profile too: WebKit keeps it on the browsing data, which panes on one profile share.
 - **Never decrypt a page's connection, and never log a host a pane asks for.**
-- **Must fail closed**: with no proxy, a pane loads no web page, whether kid safe is on or off. It never connects around it.
-- **Must listen on loopback only, and answer nothing but CONNECT**, so a page that fetches the port gets an error.
-- **Must raise the limit on open files at start** (rationale).
+- **Must fail closed**: with no proxy, a pane connects to no site, whether kid safe is on or off. It never connects around it, except on Windows to this computer.
+- **Must listen on loopback only, and answer nothing but CONNECT**, and on Windows a proxy's plain HTTP request, so a page that fetches the port gets an error.
+- **Must raise the limit on open files at start** on macOS (rationale).
 - **Must show `app/blocked.html` in a pane that was opening a blocked site itself**, with the reason, whether it was typed, linked or redirected to; going back returns to the page before. A blocked part of a page is only left out.
 
-Source of truth: `serve` in `crates/bounce-kidsafe/src/proxy.rs`; `Proxies` in `app/src-tauri/src/kidsafe.rs`; `open_pane` and `show_blocked` in `app/src-tauri/src/lib.rs`.
+### One proxy on Windows
+
+WebView2 takes a proxy for the app's whole browser process, not for a profile (rationale). So each profile has a **pass**, made anew each run, and the proxy knows a connection's profile by it.
+
+- **Must give every webview of the app the same proxy address**, the toolbar's and the panel's too: WebView2 opens none whose browser arguments differ from an open one's.
+- **Must open nothing for a connection with no pass.**
+- **Never give the pass to a site that asks for a password**: a webview answers only the proxy's realm, which is random and which no page is told.
+- **Must name a temporary profile's browsing data after its profile**: InPrivate webviews that share a name share a pass.
+- **Must pass on one plain HTTP request for each connection, and end it at a second**, which may be for another host.
+- **Must run one copy of the app**: a second brings the first's window to the front and ends.
+
+Source of truth: `serve` and `serve_shared` in `crates/bounce-kidsafe/src/proxy.rs`; `Proxies` in `app/src-tauri/src/kidsafe.rs`; `sign_in` in `app/src-tauri/src/native.rs`; `open_pane` and `show_blocked` in `app/src-tauri/src/lib.rs`.
 
 ## Future
 
 **Scope: kid-safe-next** — near-term, in order:
 
-1. **Windows.** Try giving each profile its proxy in WebView2, on a real PC.
+1. **Pages kept from before.** One the browser has cached opens with no connection, so also after kid safe is turned on: clear the cache then.
 2. **A setting for a grown-up's profile**, behind the parent gate **storage-next** brings.
 3. **iOS and Android**, with their apps. A WKWebView on iOS takes a proxy as a Mac's does; Android's proxy is for the whole app, so it needs another way to tell profiles apart.

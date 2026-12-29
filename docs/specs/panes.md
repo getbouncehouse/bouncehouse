@@ -62,7 +62,7 @@ A **profile** is one person's browser: its browsing data (cookies, storage, cach
 | macOS 14+ | `WKWebsiteDataStore(forIdentifier:)` |
 | Windows | A WebView2 profile named after the identifier, in the app's data directory; runtime 101+ |
 | Temporary, macOS | A non-persistent `WKWebsiteDataStore` |
-| Temporary, Windows | WebView2's default profile, InPrivate |
+| Temporary, Windows | A WebView2 profile named after the player's, InPrivate |
 
 A pane's pads stay with the pane: `docs/specs/gamepad-routing.md` -> "Routes".
 

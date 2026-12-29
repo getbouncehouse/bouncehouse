@@ -19,3 +19,13 @@ An app opened from the Finder may have 256 files open. A connection through the 
 One proxy per profile, and not two that every profile picks from, so that turning kid safe on or off needs no new webview: rebuilding one loses its history, and WebKit would have to take a new proxy on browsing data already in use.
 
 Opening a second pane on a profile sets the proxy on its browsing data again. An event stream and a WebSocket already open in the first pane stayed open, 2026-12.
+
+## One proxy on Windows
+
+WebView2 takes a proxy only as a browser argument, one for each user data folder. A folder for each profile would give each its own, but every installed player's sign-ins are in profiles of the one folder. A webview raises `BasicAuthenticationRequested` when the proxy asks for a password, and the browser then keeps the answer for that profile.
+
+Seen on Windows 11 (10.0.26300) with WebView2 159, 2026-12-28, in a debug build with its own identifier, driven through the DevTools port. Two profiles side by side, one on and one off, opened and blocked the same site, and a live switch moved only its own pane; so did two temporary profiles. YouTube said DNS restrictions were strict, and Google that the network controls SafeSearch. A site that asked for a password was sent none. The only connection with no pass that was not a pane's first was Edge's own, to `config.edge.skype.com`.
+
+A second copy of the app has a proxy at another port, and WebView2 refused it every webview with 0x8007139F, which ended it with `BH-WEBVIEW`. Opening the app again right after closing it worked.
+
+With no proxy, a page seen before still opened from the cache; one not seen didn't.

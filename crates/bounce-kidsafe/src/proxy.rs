@@ -3,11 +3,14 @@
 //! The page's encryption is end to end, so the proxy sees which host is asked
 //! for and nothing of what is said.
 
+use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, lookup_host};
 use tokio::sync::watch;
@@ -76,11 +79,75 @@ pub fn serve(listener: std::net::TcpListener, switch: &Switch, filter: Arc<Filte
     }
 }
 
+/// The profiles that share one proxy, where a browser takes one for all of
+/// them. Each connection names its profile by the pass it signs in with.
+#[derive(Default)]
+pub struct Profiles(Mutex<HashMap<String, (watch::Receiver<bool>, OnBlocked)>>);
+
+impl Profiles {
+    /// Lets in the connections that sign in with `pass`, as user name and
+    /// password both, under `switch` for as long as it is kept.
+    pub fn add(&self, pass: &str, switch: &Switch, on_blocked: OnBlocked) {
+        let sent = format!("Basic {}", BASE64_STANDARD.encode(format!("{pass}:{pass}")));
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(sent, (switch.0.subscribe(), on_blocked));
+    }
+
+    fn signed_in(&self, head: &[u8]) -> Option<(watch::Receiver<bool>, OnBlocked)> {
+        let sent = headers(head).find(|(name, _)| name.eq_ignore_ascii_case(b"proxy-authorization"))?.1;
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).get(std::str::from_utf8(sent).ok()?.trim()).cloned()
+    }
+}
+
+/// Serves the connections of every profile in `profiles`, for as long as it
+/// is polled. One that names none of them is asked to sign in to `realm`, and
+/// opens nothing. A plain HTTP request is passed on too, as Chromium asks a
+/// proxy for a page with no encryption by a request and not by CONNECT.
+pub async fn serve_shared(listener: std::net::TcpListener, realm: String, profiles: Arc<Profiles>, filter: Arc<Filter>) -> io::Result<()> {
+    let listener = TcpListener::from_std(listener)?;
+    let realm: Arc<str> = realm.into();
+    loop {
+        match listener.accept().await {
+            Ok((client, _)) => {
+                tokio::spawn(shared(client, realm.clone(), profiles.clone(), filter.clone()));
+            }
+            Err(_) => sleep(Duration::from_millis(50)).await,
+        }
+    }
+}
+
+async fn shared(mut client: TcpStream, realm: Arc<str>, profiles: Arc<Profiles>, filter: Arc<Filter>) -> io::Result<()> {
+    let Ok(Ok((head, early))) = timeout(HEAD_WAIT, read_head(&mut client)).await else { return Ok(()) };
+    let text = String::from_utf8_lossy(&head);
+    let connect = connect_target(&text);
+    let plain = if connect.is_none() { plain_target(&text) } else { None };
+    let Some((host, port)) = connect.or(plain) else { return refuse(&mut client, "405 Method Not Allowed").await };
+    let Some((mut on, on_blocked)) = profiles.signed_in(&head) else {
+        return refuse(&mut client, &format!("407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"{realm}\"")).await;
+    };
+    let filter = on.borrow_and_update().then_some(&*filter);
+    let carried = async {
+        let Some(server) = open(&mut client, host, port, filter, on_blocked).await? else { return Ok(()) };
+        if connect.is_some() { join(client, server, &early).await } else { pass_on(client, server, &head, &early).await }
+    };
+    tokio::select! {
+        ended = carried => ended,
+        _ = on.changed() => Ok(()),
+    }
+}
+
 /// One connection: a CONNECT request, then bytes both ways until either ends.
 /// With no filter, kid safe is off.
 async fn tunnel(mut client: TcpStream, filter: Option<&Filter>, on_blocked: OnBlocked) -> io::Result<()> {
     let Ok(Ok((head, early))) = timeout(HEAD_WAIT, read_head(&mut client)).await else { return Ok(()) };
+    let head = String::from_utf8_lossy(&head);
     let Some((host, port)) = connect_target(&head) else { return refuse(&mut client, "405 Method Not Allowed").await };
+    let Some(server) = open(&mut client, host, port, filter, on_blocked).await? else { return Ok(()) };
+    join(client, server, &early).await
+}
+
+/// A connection to a host, or to the safe server that answers for it. None
+/// where there is none, and the client has been told.
+async fn open(client: &mut TcpStream, host: &str, port: u16, filter: Option<&Filter>, on_blocked: OnBlocked) -> io::Result<Option<TcpStream>> {
     // Dialled while the filter is asked, so asking costs no time; nothing is
     // sent until it answers.
     let mut dials = JoinSet::new();
@@ -99,17 +166,43 @@ async fn tunnel(mut client: TcpStream, filter: Option<&Filter>, on_blocked: OnBl
             Decision::Blocked(why) => {
                 let host = host.to_string();
                 let _ = tokio::task::spawn_blocking(move || on_blocked(&host, why)).await;
-                return refuse(&mut client, "403 Forbidden").await;
+                return refuse(client, "403 Forbidden").await.map(|()| None);
             }
         }
     }
-    let Some(Ok(Ok(Ok(mut server)))) = dials.join_next().await else { return refuse(&mut client, "502 Bad Gateway").await };
+    let Some(Ok(Ok(Ok(server)))) = dials.join_next().await else { return refuse(client, "502 Bad Gateway").await.map(|()| None) };
     // Games send small messages that can't wait for more.
     client.set_nodelay(true)?;
     server.set_nodelay(true)?;
+    Ok(Some(server))
+}
+
+async fn join(mut client: TcpStream, mut server: TcpStream, early: &[u8]) -> io::Result<()> {
     client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
-    server.write_all(&early).await?;
+    server.write_all(early).await?;
     tokio::io::copy_bidirectional(&mut client, &mut server).await.map(drop)
+}
+
+/// Passes on one plain HTTP request and its answer. Only one: the browser may
+/// send its next on this connection to another host, which nobody has decided
+/// on, so anything past the first request's body ends the connection, and the
+/// browser asks again on a new one.
+async fn pass_on(mut client: TcpStream, mut server: TcpStream, head: &[u8], early: &[u8]) -> io::Result<()> {
+    let Some((request, body)) = own_request(head).filter(|(_, body)| early.len() as u64 <= *body) else {
+        return refuse(&mut client, "400 Bad Request").await;
+    };
+    let (mut from_client, mut to_client) = client.split();
+    let (mut from_server, mut to_server) = server.split();
+    let up = async {
+        to_server.write_all(&request).await?;
+        to_server.write_all(early).await?;
+        tokio::io::copy(&mut (&mut from_client).take(body - early.len() as u64), &mut to_server).await?;
+        from_client.read(&mut [0]).await.map(drop)
+    };
+    tokio::select! {
+        ended = up => ended,
+        ended = tokio::io::copy(&mut from_server, &mut to_client) => ended.map(drop),
+    }
 }
 
 async fn refuse(client: &mut TcpStream, status: &str) -> io::Result<()> {
@@ -117,12 +210,12 @@ async fn refuse(client: &mut TcpStream, status: &str) -> io::Result<()> {
 }
 
 /// A request's head, and whatever came after it.
-async fn read_head(client: &mut TcpStream) -> io::Result<(String, Vec<u8>)> {
+async fn read_head(client: &mut TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let mut read = Vec::new();
     loop {
         if let Some(end) = read.windows(4).position(|w| w == b"\r\n\r\n") {
             let early = read.split_off(end + 4);
-            return Ok((String::from_utf8_lossy(&read).into_owned(), early));
+            return Ok((read, early));
         }
         if read.len() > HEAD_MAX || client.read_buf(&mut read).await? == 0 {
             return Err(io::ErrorKind::InvalidData.into());
@@ -135,8 +228,68 @@ fn connect_target(head: &str) -> Option<(&str, u16)> {
     let mut words = head.lines().next()?.split(' ');
     let (method, target) = (words.next()?, words.next()?);
     let (host, port) = target.rsplit_once(':')?;
-    let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    let host = unbracketed(host);
     (method == "CONNECT" && !host.is_empty()).then_some((host, port.parse().ok()?))
+}
+
+/// The host and port a request to a proxy for a plain HTTP page names.
+fn plain_target(head: &str) -> Option<(&str, u16)> {
+    let target = strip_http(head.lines().next()?.split(' ').nth(1)?)?;
+    let authority = target.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.ends_with(']') => (host, port.parse().ok()?),
+        _ => (authority, 80),
+    };
+    let host = unbracketed(host);
+    (!host.is_empty()).then_some((host, port))
+}
+
+fn strip_http(target: &str) -> Option<&str> {
+    target.get(..7).filter(|scheme| scheme.eq_ignore_ascii_case("http://")).map(|_| &target[7..])
+}
+
+fn unbracketed(host: &str) -> &str {
+    host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host)
+}
+
+/// A head's lines after its first, as names and values.
+fn headers(head: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    head.split(|b| *b == b'\n').skip(1).filter_map(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let colon = line.iter().position(|b| *b == b':')?;
+        Some((&line[..colon], line[colon + 1..].trim_ascii()))
+    })
+}
+
+/// A plain request to a proxy as the site itself is asked, once and without
+/// the pass, and how long its body is. None for one whose end can't be told.
+fn own_request(head: &[u8]) -> Option<(Vec<u8>, u64)> {
+    let line = std::str::from_utf8(head.split(|b| *b == b'\r').next()?).ok()?;
+    let mut words = line.split(' ');
+    let (method, target, version) = (words.next()?, strip_http(words.next()?)?, words.next()?);
+    let path = target.find(['/', '?']).map_or("", |at| &target[at..]);
+    let slash = if path.starts_with('/') { "" } else { "/" };
+    let mut request = format!("{method} {slash}{path} {version}\r\n").into_bytes();
+    let mut body = None;
+    for (name, value) in headers(head) {
+        let is = |other: &str| name.eq_ignore_ascii_case(other.as_bytes());
+        if is("transfer-encoding") {
+            return None;
+        }
+        if is("content-length") {
+            let length: u64 = std::str::from_utf8(value).ok()?.parse().ok()?;
+            if body.replace(length).is_some() {
+                return None;
+            }
+        }
+        if is("connection") || is("keep-alive") || is("proxy-connection") || is("proxy-authorization") {
+            continue;
+        }
+        request.extend([name, b": ", value, b"\r\n"].concat());
+    }
+    request.extend(b"Connection: close\r\n\r\n");
+    Some((request, body.unwrap_or(0)))
 }
 
 /// Connects to whichever of a host's addresses answers first, starting them a
@@ -277,5 +430,105 @@ mod tests {
         let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
         let (mut client, _switch, _) = proxy(true).await;
         assert!(answer(&mut client, &format!("CONNECT 127.0.0.1:{closed} HTTP/1.1\r\n\r\n")).await.starts_with("HTTP/1.1 502 "));
+    }
+
+    /// A shared proxy with two profiles, one with kid safe on and one off:
+    /// its address, their switches, and what the first was refused.
+    async fn two_profiles() -> (SocketAddr, [Switch; 2], Arc<Mutex<Vec<String>>>) {
+        let listener = bind().unwrap();
+        let address = listener.local_addr().unwrap();
+        let (filter, _) = stand_in(9).await;
+        let (profiles, refused, switches) = (Arc::new(Profiles::default()), Arc::new(Mutex::new(Vec::new())), [Switch::new(true), Switch::new(false)]);
+        let told = refused.clone();
+        profiles.add("kid", &switches[0], Arc::new(move |host, _| told.lock().unwrap().push(host.to_string())));
+        profiles.add("adult", &switches[1], Arc::new(|host, _| panic!("{host} was refused")));
+        tokio::spawn(serve_shared(listener, "here".into(), profiles, Arc::new(filter)));
+        (address, switches, refused)
+    }
+
+    fn pass(name: &str) -> String {
+        format!("Proxy-Authorization: Basic {}\r\n", BASE64_STANDARD.encode(format!("{name}:{name}")))
+    }
+
+    async fn ask(address: SocketAddr, request: &str) -> String {
+        answer(&mut TcpStream::connect(address).await.unwrap(), request).await
+    }
+
+    #[tokio::test]
+    async fn a_shared_proxy_opens_nothing_for_a_connection_that_names_no_profile() {
+        let (address, _switches, _) = two_profiles().await;
+        for pass in [String::new(), pass("stranger"), "Proxy-Authorization: Basic\r\n".into()] {
+            for request in ["CONNECT localhost:1", "GET http://localhost:1/"] {
+                let answer = ask(address, &format!("{request} HTTP/1.1\r\n{pass}\r\n")).await;
+                assert!(answer.starts_with("HTTP/1.1 407 ") && answer.contains("\r\nProxy-Authenticate: Basic realm=\"here\"\r\n"), "{answer}");
+            }
+        }
+        // A page that fetches the port itself isn't told where to sign in.
+        assert!(ask(address, "GET / HTTP/1.1\r\n\r\n").await.starts_with("HTTP/1.1 405 "));
+    }
+
+    #[tokio::test]
+    async fn a_shared_proxy_keeps_each_profiles_own_setting() {
+        let (address, switches, refused) = two_profiles().await;
+        let port = echo().await;
+        for request in ["CONNECT bad.invalid:443", "GET http://bad.invalid/"] {
+            let request = |name| format!("{request} HTTP/1.1\r\n{}\r\n", pass(name));
+            assert!(ask(address, &request("kid")).await.starts_with("HTTP/1.1 403 "));
+            assert!(ask(address, &request("adult")).await.starts_with("HTTP/1.1 502 "));
+        }
+        assert_eq!(*refused.lock().unwrap(), ["bad.invalid", "bad.invalid"]);
+        // Switching one profile leaves what the other has open.
+        let mut adult = TcpStream::connect(address).await.unwrap();
+        adult.write_all(format!("CONNECT localhost:{port} HTTP/1.1\r\n{}\r\na", pass("adult")).as_bytes()).await.unwrap();
+        let mut start = [0; 40];
+        adult.read_exact(&mut start).await.unwrap();
+        switches[0].set(false);
+        adult.write_all(b"b").await.unwrap();
+        assert_eq!(adult.read_u8().await.unwrap(), b'b');
+        switches[1].set(true);
+        assert_eq!(timeout(Duration::from_secs(5), adult.read(&mut start)).await.unwrap().unwrap_or(0), 0);
+    }
+
+    #[tokio::test]
+    async fn a_plain_request_reaches_the_site_as_its_own_and_a_second_never_does() {
+        let (address, _switches, _) = two_profiles().await;
+        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = site.local_addr().unwrap().port();
+        let seen = tokio::spawn(async move {
+            // A site that keeps the connection open though asked to close it.
+            let (mut peer, _) = site.accept().await.unwrap();
+            let mut seen = vec![0; 1024];
+            let mut length = 0;
+            while !seen[..length].ends_with(b"body") {
+                length += peer.read(&mut seen[length..]).await.unwrap();
+            }
+            peer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+            let more = peer.read(&mut seen[length..]).await.unwrap_or(0);
+            String::from_utf8(seen[..length + more].to_vec()).unwrap()
+        });
+        let mut client = TcpStream::connect(address).await.unwrap();
+        let head = format!("POST http://localhost:{port}/a?b HTTP/1.1\r\nHost: localhost\r\nProxy-Connection: keep-alive\r\n{}Content-Length: 4\r\n\r\nbo", pass("kid"));
+        client.write_all(head.as_bytes()).await.unwrap();
+        client.write_all(b"dy").await.unwrap();
+        let mut answer = [0; 40];
+        client.read_exact(&mut answer).await.unwrap();
+        assert!(answer.ends_with(b"\r\n\r\nok"));
+        client.write_all(format!("GET http://bad.example/ HTTP/1.1\r\n{}\r\n", pass("kid")).as_bytes()).await.unwrap();
+        assert_eq!(client.read(&mut answer).await.unwrap_or(0), 0);
+        assert_eq!(seen.await.unwrap(), "POST /a?b HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody");
+    }
+
+    #[test]
+    fn a_plain_request_names_its_host_and_where_its_body_ends() {
+        for (target, host) in [("http://a.example/x:9", ("a.example", 80)), ("HTTP://a.example:81?q", ("a.example", 81)), ("http://b@[::1]/", ("::1", 80)), ("http://[::1]:82/", ("::1", 82))] {
+            assert_eq!(plain_target(&format!("GET {target} HTTP/1.1\r\n\r\n")), Some(host), "{target}");
+        }
+        for target in ["/", "https://a.example/", "http:///", "http://a.example:x/", "a.example:80"] {
+            assert_eq!(plain_target(&format!("GET {target} HTTP/1.1\r\n\r\n")), None, "{target}");
+        }
+        assert_eq!(own_request(b"GET http://a.example?q HTTP/1.1\r\n\r\n"), Some((b"GET /?q HTTP/1.1\r\nConnection: close\r\n\r\n".to_vec(), 0)));
+        for unclear in ["Transfer-Encoding: chunked", "Content-Length: 1\r\nContent-Length: 2", "Content-Length: x"] {
+            assert_eq!(own_request(format!("POST http://a.example/ HTTP/1.1\r\n{unclear}\r\n\r\n").as_bytes()), None, "{unclear}");
+        }
     }
 }
