@@ -1,6 +1,6 @@
 [package]
 name = "bouncehouse"
-version = "0.1.0"
+version = "0.2.0"
 description = "Bounce House: a split-screen browser for playing together on one computer"
 edition.workspace = true
 license-file.workspace = true
