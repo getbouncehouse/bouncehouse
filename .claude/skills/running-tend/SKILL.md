@@ -22,3 +22,4 @@ Both follow `.claude/skills/dependency-update/SKILL.md`; load it. Leave every PR
 
 - **`tend-nightly` Step 5: run its Security section** for every open Dependabot alert, on the first night it is open. This replaces the upstream step's "open for more than a few days".
 - **`tend-weekly` Step 5: run its Routine section.**
+- **Merging `main` into a dependency PR** (`resolve-conflicts`, or any session updating its branch): follow its **Merging `main` into a dependency PR**.
