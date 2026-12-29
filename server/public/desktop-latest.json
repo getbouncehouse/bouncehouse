@@ -1,19 +1,19 @@
 {
-  "version": "0.1.0",
-  "notes": "See https://github.com/getbouncehouse/bouncehouse/releases/tag/v0.1.0",
-  "pub_date": "2026-12-28T23:42:38Z",
+  "version": "0.2.0",
+  "notes": "See https://github.com/getbouncehouse/bouncehouse/releases/tag/v0.2.0",
+  "pub_date": "2026-12-29T07:23:38Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/getbouncehouse/bouncehouse/releases/download/v0.1.0/BounceHouse-macos-aarch64.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaCt3SlNyWEZMTktLWnJCcTJCenhFdUhXaGRENGw5bGJxb1NGd2V1aW9yR0wwYzljeDFDdm9VZmVtNTI3NzJsQUIrN0VIY1AxYUp2MlBpcGRvSkh3L2R0R2dkb1I5L2dnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTAxMzU3CWZpbGU6Qm91bmNlSG91c2UtbWFjb3MtYWFyY2g2NC50YXIuZ3oJdmVyc2lvbjowLjEuMApOYWVFTkdZZGEwTDYrdWZLdndPMUM1R25FNW5jSW5GQitDRXNva0pXazh1ZU4rRWxuQ3hmNmM3V1ZiaFRzM2VZRCs4YWQrQUZRN3lHazc3Z0VLL0VCQT09Cg=="
+      "url": "https://github.com/getbouncehouse/bouncehouse/releases/download/v0.2.0/BounceHouse-macos-aarch64.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaCt3SlNyWEZMTkYwWEowVk44ZGY5bm5kUmlic3RrRVBiTFozVCtQQ2w2U1Q4N1FKMGhqZ252NElDVUM3SnpSSGVUNWFIYzRJR2Y0SlBUVzBvMUl3NTZRRE9iRXM3K2dVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTI5MDE3CWZpbGU6Qm91bmNlSG91c2UtbWFjb3MtYWFyY2g2NC50YXIuZ3oJdmVyc2lvbjowLjIuMApXMVhHTUIrRHA1Tnh2VnBVMk5ibzJoSll2Q0FzSUNiNFRJblYyUXNVQU1nZUczR1EwK2VOeGxiQi92SExVaElVZHh6bUc2WFAvdEh5R1F5ZUFLUGlCUT09Cg=="
     },
     "darwin-x86_64": {
-      "url": "https://github.com/getbouncehouse/bouncehouse/releases/download/v0.1.0/BounceHouse-macos-x64.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaCt3SlNyWEZMTkdDaXBpL1BuejVFK2hick9CZ2g5dGdpWW5qMGlURUZSWncyOHZ2R0VmN3NnYWpsSUZDWGpjeVFQU2RzVW4rbXNZQ3dhWUJKWGdTeVhWa1pSaTgzelE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTAxMzU4CWZpbGU6Qm91bmNlSG91c2UtbWFjb3MteDY0LnRhci5negl2ZXJzaW9uOjAuMS4wCnJXZ0ZTU01VZWlNQmJRc1pnMUZtc0twOW9EN1IxNkhBRzRlYlFCSCs4RTRnaFgyQnphYU9uV1ZicS9nTDJIUHVQVUJ0ckJkYVM5eHkyU2FrSDJaUERBPT0K"
+      "url": "https://github.com/getbouncehouse/bouncehouse/releases/download/v0.2.0/BounceHouse-macos-x64.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaCt3SlNyWEZMTkVLZlRHdU1ONzg4SDREL1FJbURLV09nU1VRUGtDSERHS2t6VmxCblE0L1ZoMlg3M0xQRkFPcDdMYkZkMUV2WVpnSFpvZkpMOU1RV25BNi8xeW13cWdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTI5MDE3CWZpbGU6Qm91bmNlSG91c2UtbWFjb3MteDY0LnRhci5negl2ZXJzaW9uOjAuMi4wCjFyRDBlaXZzV2V5bW0reTVaaWZFSEVoK2k4MHBDQ0I3Z0lqck9qcjVYRnV6M056SitvUVhuVWRUekh1UnNNcEJQWjBnZGFCN0tFVkRqR2MxaTBlM0J3PT0K"
     },
     "windows-x86_64": {
-      "url": "https://github.com/getbouncehouse/bouncehouse/releases/download/v0.1.0/BounceHouse-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaCt3SlNyWEZMTkZhN09ZbWVSTTZpYlhKT1hWWjlHZzMwZ1VtM3ZnMDJPaGRQRDhpTmc3aGRNSnhIVmJmQ1FEVjRFU04ybjV0Y0hFRXRJT3MveENPS2dWVHl6eG5hcXdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTAxMzU4CWZpbGU6Qm91bmNlSG91c2Utd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MC4xLjAKbG1iWFM2eG1xVUpCZVVIU2dJeEMvRXZ0VWRWYVdJOXp1aStDNC9qSjU0TlVRSmoxWlJ6NmpCOCs3eTRRaWVFZ2hOVGJRMFlNUkNKNVN5ZHJVaHJ6Qmc9PQo="
+      "url": "https://github.com/getbouncehouse/bouncehouse/releases/download/v0.2.0/BounceHouse-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaCt3SlNyWEZMTkxBQWJjbmxwKzdIY2IzbmppK3dYQ1c0Umd6bzRhVU5DczNVNGMxMHplM3FxNkVWTm1mSXN3VTZZdjVOVnZkY01KMzVJeVhrcmU5anNxalNQdHBVeXcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTI5MDE4CWZpbGU6Qm91bmNlSG91c2Utd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjAKOHdUbFR5M3NJQjNpU0w1V0YxdUhNR2V2Rmp4ZnpNMVZTa3gybGZhVlBjNWNQMHpxUUVReTMvZjc0c2t2YzBWWEJBTjRuWGtpNEVNMkw4ZE5WdWFOREE9PQo="
     }
   }
 }
