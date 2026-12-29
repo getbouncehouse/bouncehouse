@@ -27,7 +27,8 @@ export function padHtml(pads: readonly PadView[], log: readonly string[]): strin
       </section>`,
     )
     .join('');
+  // The pane's bar is along its top or its bottom, by where the pane is, so the hint names the bar, not a side.
   return `<h1>Controller check</h1>
-    ${cards || '<p class="empty">No controller is playing in this pane. Pick one in the toolbar, or type an address above.</p>'}
+    ${cards || '<p class="empty">No controller is playing in this pane. Pick one in the toolbar, or type an address in this pane’s bar.</p>'}
     <pre class="log">${log.map(escape).join('\n')}</pre>`;
 }
