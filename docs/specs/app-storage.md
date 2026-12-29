@@ -122,8 +122,20 @@ Source of truth: `call` in `app/src-tauri/src/storage.rs`; `DocumentScript` in `
 **Scope: storage-next** — near-term, in order:
 
 1. **Run it on macOS.** Nothing in "Bridge" has run on WKWebView; check it there with `app/storagetest.html` before a release.
-2. **A parent gate**: a PIN, or the like, that the toolbar checks before it allows or stops an app.
+2. **A parent gate**: a parent's approval on their phone, which the toolbar waits for before it allows or stops an app. It needs a joined computer, the first step of **family-data**.
 3. **Parent settings** in place of the toolbar's profile bar: an app's title and scope, a profile's role, an avatar picker.
 4. **Prior versions for a parent**: restore and export.
-5. **Sync** between the devices of a household, merging on the reserved metadata.
+5. **Sync** between the devices of a household ("Syncing entries"), with the third step of **family-data**.
 6. **A window a page opens** is a top-level document of its own: decide whether it has `bounce` once `docs/specs/panes.md` settles where it opens.
+7. **A catalog of apps we host**, each with an ID we assign, the same in every household, and added without a page's offer.
+
+### Syncing entries
+
+- **Must keep the later of two writes to one entry**, by modified time and then device ID, lowering a time ahead of the server's clock to the server's. The other becomes a prior version on the device that wrote it.
+- **Must send the latest value of an entry, not every write.**
+- **Must make a document's first read wait for one sync** when the device is online, giving up after a short time. A new device would otherwise show no save, and the app's fresh start would replace the real one.
+- **Must keep a deletion as long as its app**, so a device back from a long absence cannot restore the key.
+- **Never stop the API when sync stops.** Calls work on the local store, and writes are sent when sync resumes.
+- **Never sync browsing data, prior versions or gamepad routes.**
+
+Undecided: whether to ask a kid which save to keep when two computers changed it since they last synced; whether devices encrypt values before sending them; and saves of 1–100 MB, which native emulators would need.

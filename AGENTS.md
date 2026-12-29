@@ -50,6 +50,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 - **`docs/specs/titles.md`** — `bounce.titles`: allowing an app's titles one by one, candy and veggies, daily play time, and stopping a page whose time is up.
 - **`docs/specs/retro.md`** — The retro player: its cores and their licenses, games and saves, controllers.
 - **`docs/specs/accounts.md`** — Parent sign-in at `bouncehou.se`: one account per address, what may share the address, and deploying. Read before adding a route.
+- **`docs/specs/family-data.md`** — The data model ahead: a family's profiles and devices, history, limits, how they sync, and who can read them. Read before changing the local store or the server's tables.
 - **`docs/specs/build.md`** — Targets and minimum OS versions, what CI runs and produces, and the identifiers a release must keep.
 - **`docs/specs/release.md`** — The release checklist, signing, the update manifest, and how an installed app updates itself.
 
@@ -73,7 +74,7 @@ When code covered by a spec changes, change the spec.
 
 ### Spec lifecycle
 
-The body of a spec describes the code as it is; `## Future` holds the near-term work that follows from it. Longer-range design is kept outside this repository and arrives here as each slice is built.
+The body of a spec describes the code as it is; `## Future` holds the near-term work that follows from it, and the long-term data model, which is all public. Other longer-range design is kept outside this repository and arrives here as each slice is built.
 
 - **The fold.** Everything above `## Future` describes the code as it is — present tense, anchored to the code by its pointers or map. Deferred fixes and the obvious next steps live under `## Future`, always the last section; a spec with none has none.
 - **Named scopes.** `## Future` opens with a named scope (`**Scope: routing-next**`) listing what remains, in staged order where it has one. A scope is defined in exactly one spec; other specs link it by name and never restate it.

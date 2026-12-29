@@ -1,8 +1,9 @@
 {
-  "AGENTS.md": 1800,
+  "AGENTS.md": 1850,
   "docs/specs/accounts.md": 500,
-  "docs/specs/app-storage.md": 1950,
+  "docs/specs/app-storage.md": 2200,
   "docs/specs/build.md": 350,
+  "docs/specs/family-data.md": 2350,
   "docs/specs/gamepad-routing.md": 1250,
   "docs/specs/kid-safe.md": 1000,
   "docs/specs/panes.md": 1550,

@@ -20,7 +20,7 @@ The offer has to be a message, because nothing else about a page tells the app i
 
 The question is asked in the toolbar strip, which it takes over while open. A native dialog was tried first and dropped: Tauri's dialog plugin at 2.9.0 needs a newer Rust than this workspace's 1.92 and brings a file-system plugin with it, and the toolbar webview is too short to hold a dialog of its own.
 
-Nothing checks that a parent answered: a profile has a role, but no pane knows who is holding the pad, and a check a kid passes by picking the other profile would say more than it does. The wording is the whole gate until there is a PIN.
+Nothing checks that a parent answered: a profile has a role, but no pane knows who is holding the pad, and a check a kid passes by picking the other profile would say more than it does. The wording is the whole gate until a parent can approve on their phone.
 
 Fallback saves stay where they are because `localStorage` is the page's, in a webview profile, and the app does not read a page's storage. Measured: after allowing, a key the fallback had saved was `undefined` in `bounce.storage` and still in `localStorage`, where the page can read it and copy it across.
 

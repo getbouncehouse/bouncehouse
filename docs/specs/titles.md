@@ -73,3 +73,4 @@ Source of truth: `SCHEMA_3` in `crates/bounce-store/src/lib.rs`; `allow_title` i
 3. **Titles and categories in parent settings**: allow a title ahead of time, and change one nobody is playing.
 4. **Time on an app with no titles**, counted toward its category while a pane shows it, and the pane stopped when it runs out.
 5. **A limit per profile**, for kids of different ages.
+6. **Activities and sites in place of titles and apps**, from the third step of **family-data**.
