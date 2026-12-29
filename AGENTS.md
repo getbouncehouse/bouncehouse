@@ -32,7 +32,7 @@ pnpm build       # build an installer for this machine
 - **`app/`** — The trusted toolbar and screens panel (`app/src/`), the controller-check page panes open on (`app/padtest.html`), the page in place of a blocked site (`app/blocked.html`) and the storage check (`app/storagetest.html`).
   - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, the problem report and its native message box, the updater, kid safe's proxy, and the scripts panes run: `shim/gamepad.js`, `shim/pointer.js` and `shim/bounce.js`.
 - **`retro/`** — The retro player: a static site that plays a player's own game files on emulator cores, which `pnpm -C retro cores` fetches.
-- **`server/`** — Parent accounts: the sign-in page (`server/src/`) and the Cloudflare Worker behind it (`server/worker/`).
+- **`server/`** — Parent accounts and families: the pages an adult's phone opens (`server/src/`), and the Cloudflare Worker and per-family Durable Object behind them (`server/worker/`).
 - **`sdk/`** — What a page's author takes: `bounce.js`, which defines `bounce` outside Bounce House, its types, and the API in half a page.
 - **`scripts/`** — The spec and markdown lints, the markdown merge driver, and what makes a release: `sign-and-deploy.sh` and its helpers.
 
@@ -50,7 +50,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 - **`docs/specs/titles.md`** — `bounce.titles`: allowing an app's titles one by one, candy and veggies, daily play time, and stopping a page whose time is up.
 - **`docs/specs/retro.md`** — The retro player: its cores and their licenses, games and saves, controllers.
 - **`docs/specs/accounts.md`** — Parent sign-in at `bouncehou.se`: one account per address, what may share the address, and deploying. Read before adding a route.
-- **`docs/specs/family-data.md`** — The data model ahead: a family's profiles and devices, history, limits, how they sync, and who can read them. Read before changing the local store or the server's tables.
+- **`docs/specs/family-data.md`** — Families: who is in one, joining a computer, syncing profiles, adults and invitations; and ahead, the computer's side, history and limits. Read before changing the local store or the server's tables.
 - **`docs/specs/build.md`** — Targets and minimum OS versions, what CI runs and produces, and the identifiers a release must keep.
 - **`docs/specs/release.md`** — The release checklist, signing, the update manifest, and how an installed app updates itself.
 

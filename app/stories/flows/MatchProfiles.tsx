@@ -18,69 +18,75 @@ export interface MatchProps {
   people: Person[];
   /** The profiles already on this computer. */
   profiles: Person[];
-  /** Whose each profile is, by name. Nobody's is to be deleted. */
+  /** Whose each profile starts as, by the two names. Nobody's is to be deleted. */
   start?: Record<string, string>;
 }
 
 export function MatchProfiles({ people: known, profiles, start = {} }: MatchProps) {
+  // Two people or two profiles may share a name, so each goes by its place.
   const [people, setPeople] = useState(known);
-  const [whose, setWhose] = useState<Record<string, string | null>>(start);
-  const [held, setHeld] = useState<string | null>(null);
+  const [whose, setWhose] = useState<(number | null)[]>(() =>
+    profiles.map(({ name }) => {
+      const person = known.findIndex((one) => one.name === start[name]);
+      return person < 0 ? null : person;
+    }),
+  );
+  const [held, setHeld] = useState<number | null>(null);
   const [adding, setAdding] = useState('');
 
-  const ownerOf = (profile: string) => whose[profile] ?? null;
-  /** `null` is nobody, here and below. */
-  const at = (person: string | null) => profiles.filter((p) => ownerOf(p.name) === person);
-  function drop(person: string | null) {
-    if (!held) return;
-    const from = ownerOf(held);
-    const next = { ...whose, [held]: person };
+  /** The profiles a person has; `null` is nobody, here and below. */
+  const at = (person: number | null) => profiles.flatMap((_, profile) => (whose[profile] === person ? [profile] : []));
+  function drop(person: number | null) {
+    if (held === null) return;
+    const from = whose[held]!;
     // A person has one profile, so one already there trades places.
-    if (person !== null) for (const other of at(person)) if (other.name !== held) next[other.name] = from;
-    setWhose(next);
+    setWhose(whose.map((owner, profile) => (profile === held ? person : person !== null && owner === person ? from : owner)));
     setHeld(null);
   }
   function addChild() {
     const name = adding.trim();
-    if (!name || people.some((p) => p.name === name)) return;
+    if (!name) return;
     setPeople([...people, { name, avatar: '🦉', color: '#d18b00', isNew: true }]);
     setAdding('');
   }
   const doomed = at(null).length;
 
-  const slot = (person: string | null, label: string) => (
+  const slot = (person: number | null, label: string) => (
     <div
-      className={held ? 'slot open' : 'slot'}
+      className={held !== null ? 'slot open' : 'slot'}
       role="group"
       aria-label={label}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => (event.preventDefault(), drop(person))}
       onClick={() => drop(person)}
     >
-      {at(person).map((profile) => (
-        <button
-          key={profile.name}
-          type="button"
-          draggable
-          className="profile-card"
-          aria-pressed={held === profile.name}
-          onDragStart={(event) => (event.dataTransfer?.setData('text/plain', profile.name), setHeld(profile.name))}
-          onDragEnd={() => setHeld(null)}
-          onClick={(event) => {
-            // With another profile in hand, a press here is a press on the slot.
-            if (held && held !== profile.name) return;
-            event.stopPropagation();
-            setHeld(held ? null : profile.name);
-          }}
-        >
-          <span aria-hidden="true">{profile.avatar}</span> {profile.name}
-          {profile.hint && <HintText hint={profile.hint} />}
-        </button>
-      ))}
-      {held && ownerOf(held) !== person && (person === null || at(person).length === 0) && (
-        <button type="button" className="put">Put {held} here</button>
+      {at(person).map((at) => {
+        const profile = profiles[at]!;
+        return (
+          <button
+            key={at}
+            type="button"
+            draggable
+            className="profile-card"
+            aria-pressed={held === at}
+            onDragStart={(event) => (event.dataTransfer?.setData('text/plain', profile.name), setHeld(at))}
+            onDragEnd={() => setHeld(null)}
+            onClick={(event) => {
+              // With another profile in hand, a press here is a press on the slot.
+              if (held !== null && held !== at) return;
+              event.stopPropagation();
+              setHeld(held === null ? at : null);
+            }}
+          >
+            <span aria-hidden="true">{profile.avatar}</span> {profile.name}
+            {profile.hint && <HintText hint={profile.hint} />}
+          </button>
+        );
+      })}
+      {held !== null && whose[held] !== person && (person === null || at(person).length === 0) && (
+        <button type="button" className="put">Put {profiles[held]!.name} here</button>
       )}
-      {!held && at(person).length === 0 && <span className="empty">{person === null ? 'None' : 'Starts fresh'}</span>}
+      {held === null && at(person).length === 0 && <span className="empty">{person === null ? 'None' : 'Starts fresh'}</span>}
     </div>
   );
 
@@ -91,11 +97,12 @@ export function MatchProfiles({ people: known, profiles, start = {} }: MatchProp
       <div className="match-rows">
         <strong className="column">Your family</strong>
         <strong className="column">Profiles on this computer</strong>
-        {people.map((person) => {
+        {people.map((person, index) => {
           // Someone new takes the look of the profile they are given.
-          const look = (person.isNew && at(person.name)[0]) || person;
+          const given = at(index)[0];
+          const look = person.isNew && given !== undefined ? profiles[given]! : person;
           return (
-            <div key={person.name} className="match-row">
+            <div key={index} className="match-row">
               <span className="who">
                 <Avatar person={look} />
                 <span>
@@ -104,8 +111,8 @@ export function MatchProfiles({ people: known, profiles, start = {} }: MatchProp
                 </span>
               </span>
               <div>
-                {slot(person.name, `${person.name}’s profile`)}
-                {!person.adult && at(person.name).length > 0 && (
+                {slot(index, `${person.name}’s profile`)}
+                {!person.adult && given !== undefined && (
                   <small className="warns">{person.name} will be signed in to every website this profile is. If an adult used it, don’t give it to a child.</small>
                 )}
               </div>

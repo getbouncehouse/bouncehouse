@@ -3,6 +3,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { expect } from 'storybook/test';
+import { invitationEmail, requestEmail } from '../../server/worker/family-emails';
 import { authPolicy } from '../../server/worker/policy';
 
 interface EmailProps {
@@ -61,7 +62,7 @@ function EmailClient(props: EmailProps) {
 }
 
 const meta = {
-  title: 'Emails/Sign-in code',
+  title: 'Emails',
   component: EmailClient,
   args: {
     ...authPolicy.renderEmail({
@@ -84,8 +85,10 @@ const meta = {
   },
   // Checks the source: jsdom, where these also run, never loads a `srcdoc`.
   play: async ({ canvas, args }) => {
-    if (args.part === 'text') return void (await expect(canvas.getByText(/482915/)).toBeVisible());
-    await expect(canvas.getByTitle<HTMLIFrameElement>(args.subject).srcdoc).toContain('>482915<');
+    // The one thing each is for: the code, or the link.
+    const [main] = args.text.match(/^\d{6}$|https:\S+(?=\n\n)/m)!;
+    if (args.part === 'text') return void (await expect(canvas.getByText((_, element) => element?.tagName === 'PRE' && element.textContent!.includes(main))).toBeVisible());
+    await expect(canvas.getByTitle<HTMLIFrameElement>(args.subject).srcdoc).toContain(main);
   },
 } satisfies Meta<typeof EmailClient>;
 export default meta;
@@ -98,3 +101,13 @@ export const PhoneDark: Story = { args: { width: 375, appearance: 'dark' } };
 /** As many programs first show an email from a new sender. */
 export const PicturesBlocked: Story = { args: { pictures: 'blocked' } };
 export const PlainText: Story = { args: { part: 'text' } };
+
+const ours = { from: 'Bounce House <signin@bouncehou.se>', origin: 'https://bouncehou.se' };
+const invitation = invitationEmail({ ...ours, to: 'alex@example.com', by: 'Dana', code: 'NM-PqMoUsaJewtk7dr-erEt_z9S20kVtAcje3qHWRZk' });
+export const Invitation: Story = { args: invitation };
+export const InvitationPhoneDark: Story = { args: { ...invitation, width: 375, appearance: 'dark' } };
+export const InvitationPlainText: Story = { args: { ...invitation, part: 'text' } };
+/** To an admin. The names are what someone at the computer typed. */
+const asked = { ...ours, to: 'dana@example.com', computer: 'Living room PC' };
+export const ChildAskedFor: Story = { args: requestEmail({ ...asked, name: 'Leo', email: null }) };
+export const AdultAskedFor: Story = { args: { ...requestEmail({ ...asked, name: 'Alex', email: 'alex@example.com' }), width: 375 } };

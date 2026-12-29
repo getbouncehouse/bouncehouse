@@ -1,6 +1,6 @@
 // Drafts of how a family is set up and kept in sync, step by step, for
-// docs/specs/family-data.md -> "Profiles and devices". Nothing here is built:
-// the screens are drawn, and no story calls a server.
+// docs/specs/family-data.md -> "The computer's side". The server's side is
+// built, in `server/`; these screens are drawn, and no story calls it.
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, within } from 'storybook/test';
 import { Sequence, sequenceCss } from './flows/Sequence';
@@ -63,7 +63,7 @@ export const SetUpAFamily: Story = {
         text: 'Dana presses it. The computer makes a random token, keeps it in its keychain, and puts the token’s hash in the QR code.',
         screens: <Computer name={PC}><Scan /></Computer>,
         sent: [
-          ['Computer', 'Server', 'the token’s hash and “Living room PC”'],
+          ['Computer', 'Server', 'the token and “Living room PC”'],
           ['Computer', 'Server', 'the token, every 2 seconds: “scanned yet?”'],
         ],
         stored: [['Postgres', '+ pairing, for 10 minutes']],
@@ -97,7 +97,7 @@ export const SetUpAFamily: Story = {
           ['Computer', 'Server', 'the token and 47'],
           ['Server', 'Computer', 'right, and who is in the family: Dana'],
         ],
-        stored: [['Postgres', '+ family 1, + adult 1 (Dana)\npairing.family_id = 1']],
+        stored: [['Postgres', 'pairing: verified. No family yet, so giving up here leaves nothing']],
       },
       {
         title: 'Match the profiles',
@@ -113,6 +113,7 @@ export const SetUpAFamily: Story = {
           ['Server', 'Computer', 'device 1, and profiles 1, 2 and 3'],
         ],
         stored: [
+          ['Postgres', '+ family 1, + adult 1 (Dana)'],
           ['Family', '+ device 1, + profiles 1 (Dana), 2 (Mia) and 3 (Sam)'],
           ['Computer', 'this_device joined; Mia’s saves and sign-ins stay, now a child’s; + profile 3; panes cleared'],
         ],
@@ -173,7 +174,7 @@ export const MatchTheProfiles: Story = {
       },
       {
         title: 'A computer that joins later',
-        text: 'The usual case for a new laptop: its one profile is nobody’s, so Dana just presses the button. Given to Mia instead, its saves would join those Mia has, the later of two winning, and Mia’s avatar would stay.',
+        text: 'The usual case for a new laptop: its one profile is nobody’s, so Dana just presses the button. Given to Mia instead, its saves would be Mia’s on this computer, and Mia’s avatar would stay.',
         screens: <Computer name={LAPTOP} screens={1} large><MatchProfiles people={family} profiles={[tried]} /></Computer>,
       },
       {
@@ -207,7 +208,7 @@ export const JoinAnotherComputer: Story = {
         title: 'Show a QR code',
         text: 'The same button and the same screen: the laptop cannot know yet whether a family exists.',
         screens: <Computer name={LAPTOP} screens={1}><Scan /></Computer>,
-        sent: [['Laptop', 'Server', 'the token’s hash and “Kitchen laptop”']],
+        sent: [['Laptop', 'Server', 'the token and “Kitchen laptop”']],
         stored: [['Postgres', '+ pairing']],
       },
       {
@@ -234,7 +235,7 @@ export const JoinAnotherComputer: Story = {
           ['Laptop', 'Server', 'the token and 08'],
           ['Server', 'Laptop', 'right, and who is in the family: Dana, Mia and Sam'],
         ],
-        stored: [['Postgres', 'pairing.family_id = 1']],
+        stored: [['Postgres', 'pairing: verified']],
       },
       {
         title: 'Match the profiles',
@@ -303,9 +304,14 @@ export const WhenJoiningGoesWrong: Story = {
         screens: <Computer name={PC}><Message title="Can’t reach Bounce House" action="Try again">Setting up a family needs the internet.</Message></Computer>,
       },
       {
-        title: 'The answer is lost',
-        text: 'The number was right, but the computer went offline before it heard. It asks again with the same token, and the same device comes back: no second copy is made.',
-        screens: <Computer name={PC}><Message title="Almost there">The number was right. Waiting for the internet to finish.</Message></Computer>,
+        title: 'The answer to the digits is lost',
+        text: 'The computer sends them again, and gets the same answer. That gives no more time.',
+        screens: <Computer name={PC}><Message title="Almost there">Waiting for the internet.</Message></Computer>,
+      },
+      {
+        title: 'The answer to Finish is lost',
+        text: 'The computer kept what Dana chose, and changes nothing until it hears. It asks again, up to 30 days later, and the same computer and people come back: no second copy is made.',
+        screens: <Computer name={PC}><Message title="Almost there">Waiting for the internet to finish.</Message></Computer>,
         stored: [['Family', 'nothing new: token_hash and player_key are unique']],
       },
     ],
@@ -332,7 +338,7 @@ export const OpenAnAdultsProfile: Story = {
           </>
         ),
         sent: [['Computer', 'Server', 'open profile 1'], ['Phone', 'Server', 'approve'], ['Server', 'Computer', 'open it, once']],
-        stored: [['Family', 'nothing: a request lasts 10 minutes and is not kept']],
+        stored: [['Family', '+ opening, for 10 minutes; − opening, when the computer hears']],
       },
       {
         title: 'It opens in that pane',
@@ -358,12 +364,12 @@ export const InviteAnAdult: Story = {
         title: 'Send it',
         text: 'Only an admin can invite. Dana can make Alex one too.',
         screens: <Phone name={DANAS}><Invite name="Alex" email="alex@example.com" /></Phone>,
-        sent: [['Phone', 'Server', 'a name and an address'], ['Server', 'Phone', 'an email to Alex, with a link']],
+        sent: [['Phone', 'Server', 'a name, an address, and whether they are an admin'], ['Server', 'Phone', 'an email to Alex, with a link']],
         stored: [['Postgres', '+ invitation, for 7 days']],
       },
       {
         title: 'Accept it',
-        text: 'Alex opens the link and signs in any way they like. If Alex is already in a family, the page says so and nothing changes.',
+        text: 'Alex opens the link and signs in any way they like. The page says which account joins. If Alex is already in a family, the page says so and nothing changes.',
         screens: <Phone name={ALEXS}><Invited by="Dana" email="alex@example.com" /></Phone>,
         sent: [['Phone', 'Server', 'the link’s code, with Alex’s sign-in']],
         stored: [['Postgres', '+ adult 2 (Alex), − invitation'], ['Family', '+ profile 4 (adult_id 2)']],
@@ -556,10 +562,10 @@ export const RemoveAComputer: Story = {
     steps: [
       {
         title: 'Confirm',
-        text: 'The laptop may be off. Its token stops working now.',
+        text: 'The laptop may be off. The server remembers it was removed, to tell it whenever it is back.',
         screens: <Phone name={DANAS}><Page danger title={`Remove ${LAPTOP}?`} yes="Remove it">Everyone’s profiles, saves and sign-ins are erased from it the next time it is online.</Page></Phone>,
         sent: [['Phone', 'Server', 'remove device 2']],
-        stored: [['Family', '− device 2, and its token_hash']],
+        stored: [['Family', 'device 2: + removed_ms']],
       },
       {
         title: 'The laptop is next online',

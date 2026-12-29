@@ -256,15 +256,11 @@ export const Invite = ({ name, email }: { name: string; email: string }) => (
   </>
 );
 
-/** What an invitation's link opens, before signing in. */
+/** What an invitation's link opens, once signed in. */
 export const Invited = ({ by, email }: { by: string; email: string }) => (
-  <>
-    <h1>Join {by}’s family</h1>
-    <p>{by} invited {email}. You’ll see the family’s children and computers, and set their limits.</p>
-    <div className="actions">
-      <button type="button" className="primary">Sign in and join</button>
-    </div>
-  </>
+  <Page title={`Join ${by}’s family?`} yes="Join">
+    You’ll join as {email}. You’ll see the family’s children and computers, and help look after them.
+  </Page>
 );
 
 export const HowToStart = ({ name }: { name: string }) => (
