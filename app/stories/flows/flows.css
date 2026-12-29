@@ -119,8 +119,14 @@ body { margin: 0; background: var(--page); color: var(--page-fg); font: 15px/1.4
 .computer-screen .profile-card small span { display: block; }
 .computer-screen .profile-card[aria-pressed='true'] small { color: inherit; }
 
-/* Another adult: asking on a computer, and being asked on a phone. */
-.computer-screen .ask-invite { padding: 4px; border: 0; background: transparent; color: var(--muted); font-size: 12px; text-decoration: underline; }
+/* A new profile: asking on a computer, and being asked on a phone. */
+.computer-screen .add-profile { padding: 5px 12px; border: 1px dashed var(--muted); border-radius: 15px; background: transparent; font-size: 12px; }
+.computer-screen .add-profile:hover { background: var(--line); }
+.computer-screen .branches { display: flex; gap: 10px; }
+.computer-screen .branches button { display: grid; gap: 4px; width: 160px; padding: 16px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.computer-screen .branches button:hover { background: var(--line); }
+.computer-screen .branches strong { font-size: 15px; }
+.computer-screen .branches small { color: var(--muted); font-size: 12px; line-height: 1.35; }
 .computer-screen .ask-form { display: grid; gap: 8px; width: 260px; }
 .computer-screen .ask-form input { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--fg); font: inherit; }
 .computer-screen .ask-form span { display: flex; justify-content: flex-end; gap: 8px; }

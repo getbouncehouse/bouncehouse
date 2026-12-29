@@ -29,7 +29,8 @@ A **family** is what the app now calls a household. A button in the title bar st
 - **Must send every pane to "Who's playing?" when setup completes.**
 - **Must take an adult's own phone to open their profile** on a joined computer: they scan a QR code and approve, without digits. The request goes through the family's Durable Object, lasts 10 minutes and is never stored.
 - **Must let only an admin invite an adult.** The adult who starts a family is its admin, and may make others admins. An invitation is an emailed link that works once, for 7 days, with any sign-in; it is refused for someone who is in a family.
-- **Must let anyone at a joined computer ask the admins for an invitation**, with a name and an address. An admin sees both before anything is sent to that address, and is emailed once for it.
+- **Must let anyone at a joined computer ask for a new profile**, a child's with a name or an adult's with a name and an email address. The admins are emailed, and nothing is added or sent to that address before one says yes: then a child's profile is made, and an adult is sent an invitation.
+- **Must bound the requests waiting in a family**, so that a child asking again and again cannot fill an admin's inbox.
 - **Never let a child log a computer out of the family.** That takes an adult, on their phone.
 - **Must let the adult choose whether a child clicks their name or shows a card.** A card is a QR code, printed at trading-card size or shown on the adult's phone. It is not a secret: it works only on a joined computer, and a new one revokes the old.
 - **Never use a PIN.** Children guess them and adults forget them. An adult approves on a phone that is signed in.
@@ -58,17 +59,21 @@ CREATE TABLE adult (
   user_id TEXT NOT NULL UNIQUE REFERENCES "user" (id) ON DELETE CASCADE,
   is_admin BOOLEAN NOT NULL          -- may invite adults
 );
-CREATE TABLE invitation (
+-- A profile asked for or offered, gone after 7 days or a no.
+CREATE TABLE pending_profile (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   family_id INTEGER NOT NULL REFERENCES family (id) ON DELETE CASCADE,
-  name TEXT NOT NULL, email TEXT NOT NULL,
+  name TEXT NOT NULL,
+  email TEXT,                        -- an adult's; NULL: a child
   makes_admin BOOLEAN NOT NULL DEFAULT false,
-  invited_by INTEGER REFERENCES adult (id) ON DELETE CASCADE,  -- NULL: asked for, not sent
+  invited_by INTEGER REFERENCES adult (id) ON DELETE CASCADE,  -- NULL: waiting for an admin
   code_hash BYTEA UNIQUE,            -- of the code in the emailed link
   expires_at TIMESTAMPTZ NOT NULL,
-  UNIQUE (family_id, email),
-  CHECK ((invited_by IS NULL) = (code_hash IS NULL))
+  CHECK ((invited_by IS NULL) = (code_hash IS NULL)),
+  CHECK (email IS NOT NULL OR (invited_by IS NULL AND NOT makes_admin))
 );
+CREATE UNIQUE INDEX pending_profile_once
+  ON pending_profile (family_id, coalesce(email, ''), (CASE WHEN email IS NULL THEN name ELSE '' END));
 -- A computer joining a family. Gone after 10 minutes, or one wrong number.
 CREATE TABLE pairing (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

@@ -6,7 +6,7 @@ import { expect, within } from 'storybook/test';
 import { Sequence, sequenceCss } from './flows/Sequence';
 import { MatchProfiles } from './flows/MatchProfiles';
 import {
-  Ask, AskToJoin, Card, Computer, Family, FinishThere, HowToStart, Invite, Invited, Message, Note, Phone, Playing, Remove, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
+  AdultOrChild, Ask, Card, Computer, Family, FinishThere, HowToStart, Invite, Invited, Message, NewProfile, Note, Phone, Playing, Remove, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
   type Person,
 } from './flows/screens';
 
@@ -357,14 +357,14 @@ export const InviteAnAdult: Story = {
         text: 'Only an admin can invite. Dana can make Alex one too.',
         screens: <Phone name={DANAS}><Invite name="Alex" email="alex@example.com" /></Phone>,
         sent: [['Phone', 'Server', 'a name and an address'], ['Server', 'Phone', 'an email to Alex, with a link']],
-        stored: [['Postgres', '+ invitation, for 7 days']],
+        stored: [['Postgres', '+ pending_profile, for 7 days']],
       },
       {
         title: 'Accept it',
         text: 'Alex opens the link and signs in any way they like. If Alex is already in a family, the page says so and nothing changes.',
         screens: <Phone name={ALEXS}><Invited by="Dana" email="alex@example.com" /></Phone>,
         sent: [['Phone', 'Server', 'the link’s code, with Alex’s sign-in']],
-        stored: [['Postgres', '+ adult 2 (Alex), − invitation'], ['Family', '+ profile 4 (adult_id 2)']],
+        stored: [['Postgres', '+ adult 2 (Alex), − pending_profile'], ['Family', '+ profile 4 (adult_id 2)']],
       },
       {
         title: 'Alex is in the family',
@@ -380,40 +380,71 @@ export const InviteAnAdult: Story = {
   },
 };
 
-export const AskForAnInvitation: Story = {
+/** Mia and Sam's cousin. */
+const leo: Person = { name: 'Leo', avatar: '🐢', color: '#0e8f8f' };
+
+export const AddANewProfile: Story = {
   args: {
-    title: 'Ask for an invitation',
-    intro: 'Alex is at the living room PC, and Dana has not invited them yet.',
+    title: 'Add a new profile',
+    intro: 'At a family’s computer, anyone can ask for a profile, and an admin says yes. Here, Mia and Sam’s cousin Leo asks, and so does Alex, their other parent.',
     steps: [
       {
         title: 'Start from “Who’s playing?”',
-        text: 'The link under the names is there for anyone. It opens nothing by itself.',
-        screens: <Computer name={PC} screens={1}><WhosPlaying people={family} /></Computer>,
+        text: 'One button, for a child or an adult.',
+        screens: (
+          <>
+            <Computer name={PC} screens={1}><WhosPlaying people={family} /></Computer>
+            <Computer name={PC} screens={1}><AdultOrChild /></Computer>
+          </>
+        ),
       },
       {
-        title: 'Say who you are',
-        text: 'The computer is in the family, so it knows whom to ask.',
-        screens: <Computer name={PC} screens={1}><AskToJoin name="Alex" email="alex@example.com" /></Computer>,
-        sent: [['Computer', 'Server', 'a name and an address'], ['Server', 'Phone', 'one email to each admin']],
-        stored: [['Postgres', '+ invitation, not sent: invited_by is NULL']],
+        title: 'Say who it is for',
+        text: 'A child needs only a name. An adult gives an email address too, since they will sign in.',
+        screens: (
+          <>
+            <Computer name={`${PC}: a child`} screens={1}><NewProfile name="Leo" /></Computer>
+            <Computer name={`${PC}: an adult`} screens={1}><NewProfile name="Alex" email="alex@example.com" /></Computer>
+          </>
+        ),
+        sent: [['Computer', 'Server', 'a name, and an adult’s address'], ['Server', 'Phone', 'an email to each admin']],
+        stored: [['Postgres', '+ pending_profile, for 7 days']],
+      },
+      {
+        title: 'Wait for an admin',
+        text: 'Nothing is added yet. Everyone else can go on playing.',
+        screens: <Computer name={PC} screens={1}><Message title="We asked Dana" action="OK">Leo’s profile shows up here once Dana says yes.</Message></Computer>,
       },
       {
         title: 'An admin answers',
-        text: 'Dana sees the address, since a child can ask too. “No” deletes the request.',
-        screens: <Phone name={DANAS}><Family people={family} computers={computers} you="Dana" asked={{ name: 'Alex', email: 'alex@example.com', on: PC }} /></Phone>,
-        sent: [['Phone', 'Server', 'send it'], ['Server', 'Phone', 'an email to Alex, with a link']],
-        stored: [['Postgres', 'invitation: invited_by = Dana, + code_hash, 7 days']],
+        text: 'The email opens this page. Dana sees which kind of profile each is, and Alex’s address, since a child could have typed it. “No” deletes the request.',
+        screens: (
+          <Phone name={DANAS}>
+            <Family people={family} computers={computers} you="Dana" asked={[{ name: 'Leo', on: PC }, { name: 'Alex', email: 'alex@example.com', on: PC }]} />
+          </Phone>
+        ),
+        sent: [['Phone', 'Server', 'yes to Leo, yes to Alex'], ['Server', 'Phone', 'an email to Alex, with a link']],
+        stored: [
+          ['Postgres', 'Leo: − pending_profile\nAlex: invited_by = Dana, + code_hash'],
+          ['Family', '+ profile 4 (Leo, a child)'],
+        ],
       },
       {
-        title: 'Accept it',
-        text: 'From here it is any invitation.',
-        screens: <Phone name={ALEXS}><Invited by="Dana" email="alex@example.com" /></Phone>,
+        title: 'Leo plays, and Alex accepts',
+        text: 'Leo is on every computer at its next sync, within a minute. Alex goes on as in “Invite another adult”.',
+        screens: (
+          <>
+            <Computer name={PC} screens={1}><WhosPlaying people={[...family, leo]} /></Computer>
+            <Phone name={ALEXS}><Invited by="Dana" email="alex@example.com" /></Phone>
+          </>
+        ),
       },
     ],
   },
   play: async ({ canvas }) => {
     const answers = within(canvas.getByRole('listitem', { name: 'An admin answers' }));
-    await expect(within(answers.getByRole('region', { name: 'Alex asks to join' })).getByRole('button', { name: 'Send invitation' })).toBeVisible();
+    await expect(within(answers.getByRole('region', { name: 'A profile for Leo?' })).getByRole('button', { name: 'Add Leo' })).toBeVisible();
+    await expect(within(answers.getByRole('region', { name: 'A profile for Alex?' })).getByRole('button', { name: 'Send invitation' })).toBeVisible();
   },
 };
 

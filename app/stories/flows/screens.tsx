@@ -94,8 +94,7 @@ export const Playing = ({ person }: { person: Person }) => (
   </div>
 );
 
-/** `invites`: whether it offers an adult who is not in the family a way to ask. */
-export const WhosPlaying = ({ people, half = false, invites = true }: { people: Person[]; half?: boolean; invites?: boolean }) => (
+export const WhosPlaying = ({ people, half = false }: { people: Person[]; half?: boolean }) => (
   <div className={half ? 'center split-two' : 'center'}>
     <h3>Who’s playing?</h3>
     <div className="people">
@@ -107,20 +106,38 @@ export const WhosPlaying = ({ people, half = false, invites = true }: { people: 
         </button>
       ))}
     </div>
-    {invites && <button type="button" className="ask-invite">I’m an adult in this family</button>}
+    <button type="button" className="add-profile">+ Add new profile</button>
   </div>
 );
 
-/** An adult at a family's computer asks its admins for an invitation. */
-export const AskToJoin = ({ name = '', email = '' }: { name?: string; email?: string }) => (
+/** The first question of "Add new profile". */
+export const AdultOrChild = () => (
   <div className="center">
-    <h3>Ask to join this family</h3>
-    <p>We’ll ask Dana to invite you.</p>
+    <h3>Who is the new profile for?</h3>
+    <div className="branches">
+      <button type="button">
+        <strong>A child</strong>
+        <small>Plays here once an adult says yes</small>
+      </button>
+      <button type="button">
+        <strong>An adult</strong>
+        <small>Gets an invitation by email</small>
+      </button>
+    </div>
+    <button type="button" className="plain">Cancel</button>
+  </div>
+);
+
+/** What it then asks. An adult has an email address to be invited at. */
+export const NewProfile = ({ name, email }: { name: string; email?: string }) => (
+  <div className="center">
+    <h3>{email === undefined ? 'New child’s profile' : 'New adult’s profile'}</h3>
+    <p>We’ll email Dana to ask.</p>
     <form className="ask-form">
-      <input readOnly aria-label="Your name" placeholder="Your name" value={name} />
-      <input readOnly aria-label="Your email" placeholder="Your email" value={email} />
+      <input readOnly aria-label="Name" value={name} />
+      {email !== undefined && <input readOnly aria-label="Email" value={email} />}
       <span>
-        <button type="button" className="plain">Cancel</button>
+        <button type="button" className="plain">Back</button>
         <button type="button" className="plain strong">Ask</button>
       </span>
     </form>
@@ -294,25 +311,25 @@ interface FamilyProps {
   people: Person[];
   computers: [name: string, seen: string][];
   you: string;
-  /** Who asked to be invited, and where. Only an admin sees it. */
-  asked?: { name: string; email: string; on: string };
+  /** Who asked for a profile, and on which computer: an adult has an email address. Only an admin sees them. */
+  asked?: { name: string; email?: string; on: string }[];
 }
 
-export const Family = ({ people, computers, you, asked }: FamilyProps) => (
+export const Family = ({ people, computers, you, asked = [] }: FamilyProps) => (
   <>
     <h1>Your family</h1>
-    {asked && (
-      <section className="asked" aria-label={`${asked.name} asks to join`}>
-        <strong>{asked.name} asks to join as an adult</strong>
+    {asked.map(({ name, email, on }) => (
+      <section key={name} className="asked" aria-label={`A profile for ${name}?`}>
+        <strong>A profile for {name}?</strong>
         <p>
-          {asked.email}, on {asked.on}
+          {email ? `An adult, ${email}` : 'A child'}. Asked on {on}.
         </p>
         <div className="actions">
-          <button type="button" className="primary">Send invitation</button>
+          <button type="button" className="primary">{email ? 'Send invitation' : `Add ${name}`}</button>
           <button type="button" className="secondary">No</button>
         </div>
       </section>
-    )}
+    ))}
     <section className="group" aria-label="Adults">
       <h2>Adults</h2>
       <People people={people.filter((p) => p.adult)} says={(p) => [p.name === you && 'You', p.admin && 'Admin', 'Opens with their phone'].filter(Boolean).join(' · ')} />
