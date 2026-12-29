@@ -49,7 +49,8 @@ const number = (pane: PaneName) => PANES.indexOf(pane) + 1;
 /** Which of two panes it is, as people see them: stacked, the left pane is the top one. */
 const place = (split: SplitName, pane: PaneName) => (split === 'rows2' ? (pane === 'left' ? 'top' : 'bottom') : pane);
 
-const upper = (text: string) => text[0].toUpperCase() + text.slice(1);
+/** The text with its first letter capitalized. */
+export const upper = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** "left pane", "screen 3", or just "pane" while there is one. */
 export const paneText = (split: SplitName, pane: PaneName) =>
