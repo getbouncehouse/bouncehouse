@@ -366,22 +366,26 @@ sign_macos`));
   assert.ok(existsSync(join(root, 'release-signed/work/.completed-sign-mac')));
 });
 
-test('updater signing passes the key through the environment only and writes a manifest naming each published asset', t => {
+test('updater signing asks for the key and its password, passes both through the environment only, and writes a manifest naming each published asset', t => {
   const root = fixture(t);
   for (const file of ['.completed-notarize', '.completed-sign-win', ...ASSETS.slice(0, 2)]) put(root, `release-signed/work/${file}`, file);
   put(root, 'setup.exe', 'installer');
+  // As `resume` and `sign-updates` reach it: no preflight, nothing exported.
   succeeds(shell(root, `
-TAURI_SIGNING_PRIVATE_KEY=fixture-key-5512
+unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+prompt_secret_multiline() { printf -v "$1" %s fixture-key-5512; export "$1"; }
+prompt_secret() { echo "$1" >> "$REPO_ROOT/asked"; printf -v "$1" %s fixture-pass-7731; export "$1"; }
 windows_installer_path() { echo "$REPO_ROOT/setup.exe"; }
 check_command() { :; }
 node() { :; }
 pnpm() {
-  [[ "$*" != *fixture-key-5512* ]] || return 1
+  [[ "$*" != *fixture-key-5512* && "$*" != *fixture-pass-7731* ]] || return 1
   [[ "$*" == *--version ]] && return 0
-  [[ "$TAURI_SIGNING_PRIVATE_KEY" == fixture-key-5512 && "$*" == *'--app-version 1.2.3 '* ]] || return 1
+  [[ "$TAURI_SIGNING_PRIVATE_KEY" == fixture-key-5512 && "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" == fixture-pass-7731 && "$*" == *'--app-version 1.2.3 '* ]] || return 1
   echo "sig of $(basename "\${*: -1}")" > "\${*: -1}.sig"
 }
 sign_updates 1.2.3`));
+  assert.equal(readFileSync(join(root, 'asked'), 'utf8'), 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD\n');
   const manifest = JSON.parse(readFileSync(join(root, 'release-signed/desktop-latest.json'), 'utf8'));
   assert.equal(manifest.version, '1.2.3');
   assert.deepEqual(
