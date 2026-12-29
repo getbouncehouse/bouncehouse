@@ -4,9 +4,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, within } from 'storybook/test';
 import { Sequence, sequenceCss } from './flows/Sequence';
-import { MatchPlayers } from './flows/MatchPlayers';
+import { MatchProfiles } from './flows/MatchProfiles';
 import {
-  AddChild, Ask, Card, Computer, Family, Message, NameYourself, Note, Phone, Playing, Remove, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
+  Ask, Card, Computer, Family, FinishThere, HowToStart, Message, Note, Phone, Playing, Remove, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
   type Person,
 } from './flows/screens';
 
@@ -21,11 +21,13 @@ type Story = StoryObj<typeof meta>;
 
 // The example family: Dana is the parent of Mia and Sam.
 const player1: Person = { name: 'Player 1', avatar: '🦊', color: '#e2552d', adult: true };
-const player2: Person = { name: 'Player 2', avatar: '🐸', color: '#2d7be2', adult: true };
+const player2: Person = { name: 'Player 2', avatar: '🦄', color: '#9b51e0', adult: true };
 const dana: Person = { ...player1, name: 'Dana' };
 const mia: Person = { name: 'Mia', avatar: '🦄', color: '#9b51e0' };
 const sam: Person = { name: 'Sam', avatar: '🤖', color: '#2c9a4b', card: true };
 const family = [dana, mia, sam];
+/** As they are first added, before any has a profile's look. */
+const newFamily: Person[] = [dana, { ...mia, avatar: '🐢', color: '#0e8f8f' }, { ...sam, card: false }];
 
 const PC = 'Living room PC';
 const LAPTOP = 'Kitchen laptop';
@@ -88,102 +90,106 @@ export const SetUpAFamily: Story = {
         text: 'This shows that whoever is at the computer can see Dana’s phone. The second digit sends them. There is one try: a wrong number ends the pairing.',
         screens: <Computer name={PC}><TypeDigits typed="47" /></Computer>,
         sent: [
-          ['Computer', 'Server', 'the token, 47, its two profiles, its OS and version'],
-          ['Server', 'Computer', 'family 1, device 1, profiles 1 and 2'],
+          ['Computer', 'Server', 'the token and 47'],
+          ['Server', 'Computer', 'right, and who is in the family: Dana'],
         ],
-        stored: [
-          ['Postgres', '+ family 1, + adult 1 (Dana)\npairing.family_id = 1'],
-          ['Family', '+ device 1, + profile 1 (adult_id 1), + profile 2'],
-        ],
+        stored: [['Postgres', '+ family 1, + adult 1 (Dana)\npairing.family_id = 1']],
       },
       {
-        title: 'The computer is in the family',
-        text: 'Its players all become adults’ profiles, since an adult may have signed in to something in any of them. The first becomes Dana’s. Every pane goes to “Who’s playing?”.',
+        title: 'Match the profiles',
+        text: 'Dana adds Mia and Sam. Player 1 starts as Dana’s; Dana drags Player 2 to Mia, and leaves Sam to start fresh. Nothing has changed until Dana presses Finish.',
         screens: (
           <>
-            <Phone name={DANAS}><NameYourself computer={PC} value="Dana" others={[player2]} /></Phone>
-            <Computer name={PC}><WhosPlaying people={[player1, player2]} half /><WhosPlaying people={[player1, player2]} half /></Computer>
+            <Computer name={PC} large><MatchProfiles newFamily people={newFamily} profiles={[player1, player2]} start={{ 'Player 1': 'Dana', 'Player 2': 'Mia' }} /></Computer>
+            <Phone name={DANAS}><FinishThere computer={PC} /></Phone>
           </>
         ),
-        stored: [['Computer', 'this_device joined; profiles renumbered; panes cleared']],
+        sent: [
+          ['Computer', 'Server', 'who is new, which profile each person keeps, its OS and version'],
+          ['Server', 'Computer', 'device 1, and profiles 1, 2 and 3'],
+        ],
+        stored: [
+          ['Family', '+ device 1, + profiles 1 (Dana), 2 (Mia) and 3 (Sam)'],
+          ['Computer', 'this_device joined; Mia’s saves and sign-ins stay, now a child’s; + profile 3; panes cleared'],
+        ],
       },
       {
-        title: 'Add the children',
-        text: 'Each gets a new profile, an avatar and a color. Dana lets Mia click their name, and gives Sam a card.',
+        title: 'The family is ready',
+        text: 'Every pane goes to “Who’s playing?”.',
         screens: (
           <>
-            <Phone name={DANAS}><AddChild name="Mia" how="click" /></Phone>
+            <Phone name={DANAS}><Family people={[dana, mia, { ...sam, card: false }]} computers={[[PC, 'Synced just now']]} you="Dana" /></Phone>
+            <Computer name={PC}><WhosPlaying people={[dana, mia, { ...sam, card: false }]} half /><WhosPlaying people={[dana, mia, { ...sam, card: false }]} half /></Computer>
+          </>
+        ),
+      },
+      {
+        title: 'Give Sam a card',
+        text: 'A child clicks their name unless Dana, on the phone, gives them a card.',
+        screens: (
+          <>
+            <Phone name={DANAS}><HowToStart name="Sam" how="card" /></Phone>
             <Phone name={DANAS}><Card person={sam} /></Phone>
           </>
         ),
-        sent: [['Phone', 'Server', 'a name, and click or card, for each child']],
-        stored: [['Family', '+ profile 3 (Mia), + profile 4 (Sam, with a card_code)']],
-      },
-      {
-        title: 'Everyone is on the computer',
-        text: 'They appear at its next sync, within a minute. Dana removed the leftover Player 2.',
-        screens: (
-          <>
-            <Phone name={DANAS}><Family people={family} computers={[[PC, 'Synced just now']]} you="Dana" /></Phone>
-            <Computer name={PC}><WhosPlaying people={family} half /><WhosPlaying people={family} half /></Computer>
-          </>
-        ),
-        sent: [['Server', 'Computer', 'every profile']],
-        stored: [['Computer', '+ profiles 3 and 4, − profile 2 and its browsing data']],
+        stored: [['Family', 'profile 3: + card_code']],
       },
       {
         title: 'Play',
         text: 'Mia clicks their name in one pane. Sam holds a card up to the camera in the other.',
         screens: <Computer name={PC}><Playing person={mia} /><Playing person={sam} /></Computer>,
-        stored: [['Computer', 'pane 1 = profile 3, pane 2 = profile 4']],
+        stored: [['Computer', 'pane 1 = profile 2, pane 2 = profile 3']],
       },
     ],
   },
   play: digitsTyped('47'),
 };
 
-const turtle: Person = { name: 'Player 3', avatar: '🐢', color: '#0e8f8f', adult: true };
+const frog: Person = { name: 'Player 3', avatar: '🐸', color: '#2d7be2', adult: true };
 
-/** A proposal, in place of making every player an adult's. The screen works: drag a player, or press it and then a slot. */
-export const MatchThePlayers: Story = {
+/** The screen works: drag a profile, or press it and then a slot. */
+export const MatchTheProfiles: Story = {
   args: {
-    title: 'Match the players (proposal)',
-    intro: 'Right after the two digits, on the computer. Until Dana presses Done, nothing has changed.',
+    title: 'Match the profiles',
+    intro: 'Right after the two digits, on the computer. A person keeps the saves and sign-ins of the profile they are given; every other profile is deleted, but not before the last button is pressed.',
     numbered: false,
     steps: [
       {
-        title: 'The first computer',
-        text: 'Player 1 starts as Dana’s, and nothing else is assumed. Dana adds Mia and Sam, then drags Player 2 to Mia.',
-        screens: <Computer name={PC} large><MatchPlayers people={[dana, mia, { ...sam, card: false }]} players={[player1, player2, turtle]} start={{ 'Player 1': 'Dana' }} /></Computer>,
+        title: 'A new family',
+        text: 'Player 1 starts as Dana’s, and the rest start under “Profiles to delete”. Dana drags Player 2 to Mia. Player 3 goes.',
+        screens: <Computer name={PC} large><MatchProfiles newFamily people={newFamily} profiles={[player1, player2, frog]} start={{ 'Player 1': 'Dana' }} /></Computer>,
       },
       {
         title: 'A computer that joins later',
-        text: 'The family is already there. Mia has a profile from the living room PC, so Mia keeps that avatar, and this player’s saves join it: the later of two saves wins.',
-        screens: <Computer name={LAPTOP} screens={1} large><MatchPlayers people={family} players={[player1]} /></Computer>,
+        text: 'The usual case for a new laptop: its one profile is nobody’s, so Dana just presses the button. Given to Mia instead, its saves would join those Mia has, the later of two winning, and Mia’s avatar would stay.',
+        screens: <Computer name={LAPTOP} screens={1} large><MatchProfiles people={family} profiles={[player1]} /></Computer>,
+      },
+      {
+        title: 'Starting totally fresh',
+        text: 'Dana moved Player 1 to “Profiles to delete” too.',
+        screens: <Computer name={PC} large><MatchProfiles newFamily people={newFamily} profiles={[player1, player2]} /></Computer>,
       },
     ],
   },
   play: async ({ canvas, userEvent }) => {
-    const step = within(canvas.getByRole('listitem', { name: 'The first computer' }));
+    const step = within(canvas.getByRole('listitem', { name: 'A new family' }));
     const slot = (name: string) => within(step.getByRole('group', { name }));
-    await userEvent.click(slot('Not matched').getByRole('button', { name: /Player 2/ }));
-    await userEvent.click(slot('Mia’s player').getByRole('button', { name: 'Put Player 2 here' }));
-    await expect(slot('Mia’s player').getByRole('button', { name: /Player 2/ })).toBeVisible();
-    await expect(step.getByRole('checkbox')).not.toBeChecked();
+    await expect(step.getByRole('button', { name: 'Delete 2 profiles and finish' })).toBeVisible();
+    await userEvent.click(slot('Profiles to delete').getByRole('button', { name: /Player 3/ }));
+    await userEvent.click(slot('Mia’s profile').getByRole('button', { name: 'Put Player 3 here' }));
     // Dropping on a slot that is taken trades the two.
-    await userEvent.click(slot('Not matched').getByRole('button', { name: /Player 3/ }));
-    await userEvent.click(slot('Mia’s player').getByRole('button', { name: /Player 2/ }));
-    await expect(slot('Not matched').getByRole('button', { name: /Player 2/ })).toBeVisible();
-    await userEvent.click(slot('Not matched').getByRole('button', { name: /Player 2/ }));
-    await userEvent.click(slot('Mia’s player').getByRole('button', { name: /Player 3/ }));
-    await expect(slot('Mia’s player').getByRole('button', { name: /Player 2/ })).toBeVisible();
+    await userEvent.click(slot('Profiles to delete').getByRole('button', { name: /Player 2/ }));
+    await userEvent.click(slot('Mia’s profile').getByRole('button', { name: /Player 3/ }));
+    await expect(slot('Mia’s profile').getByRole('button', { name: /Player 2/ })).toBeVisible();
+    await expect(slot('Profiles to delete').getByRole('button', { name: /Player 3/ })).toBeVisible();
+    await expect(step.getByRole('button', { name: 'Delete 1 profile and finish' })).toBeVisible();
   },
 };
 
 export const JoinAnotherComputer: Story = {
   args: {
     title: 'Join another computer',
-    intro: 'Dana’s family has the living room PC. Now the kitchen laptop, where someone has already been playing.',
+    intro: 'Dana’s family has the living room PC. Now the kitchen laptop, where someone has tried Bounce House once.',
     steps: [
       {
         title: 'Show a QR code',
@@ -213,16 +219,28 @@ export const JoinAnotherComputer: Story = {
         text: 'One try, as before.',
         screens: <Computer name={LAPTOP} screens={1}><TypeDigits typed="08" /></Computer>,
         sent: [
-          ['Laptop', 'Server', 'the token, 08, its one profile, its OS and version'],
-          ['Server', 'Laptop', 'family 1, device 2, and every profile'],
+          ['Laptop', 'Server', 'the token and 08'],
+          ['Server', 'Laptop', 'right, and who is in the family: Dana, Mia and Sam'],
         ],
-        stored: [['Postgres', 'pairing.family_id = 1'], ['Family', '+ device 2, + profile 5 (Player 1)']],
+        stored: [['Postgres', 'pairing.family_id = 1']],
       },
       {
-        title: 'The laptop joins',
-        text: 'It gets the whole family. Its own Player 1 joins too, as an adult’s profile that is nobody’s sign-in, so nothing on it is lost.',
-        screens: <Computer name={LAPTOP} screens={1}><WhosPlaying people={[...family, player1]} /></Computer>,
-        stored: [['Laptop', 'its profile 1 becomes 5; + profiles 1, 3 and 4']],
+        title: 'Match the profiles',
+        text: 'Player 1 was only a try, so Dana leaves it under “Profiles to delete”.',
+        screens: <Computer name={LAPTOP} screens={1} large><MatchProfiles people={family} profiles={[player1]} /></Computer>,
+        sent: [
+          ['Laptop', 'Server', 'nobody new, nothing kept, its OS and version'],
+          ['Server', 'Laptop', 'device 2, and every profile'],
+        ],
+        stored: [
+          ['Family', '+ device 2'],
+          ['Laptop', '− Player 1 with its saves and browsing data; + profiles 1, 2 and 3'],
+        ],
+      },
+      {
+        title: 'The laptop is in the family',
+        text: 'Everyone is on it. Saves arrive when they start to sync, a later step.',
+        screens: <Computer name={LAPTOP} screens={1}><WhosPlaying people={family} /></Computer>,
       },
     ],
   },
@@ -237,7 +255,7 @@ export const WhenJoiningGoesWrong: Story = {
     steps: [
       {
         title: 'Nobody finishes in 10 minutes',
-        text: 'The pairing is gone. A new code needs a press, so a computer left on this screen stops asking the server.',
+        text: 'The pairing is gone, and nothing on the computer has changed. A new code needs a press, so a computer left on this screen stops asking the server.',
         screens: (
           <>
             <Computer name={PC}><Message title="That code ran out" action="Show a new QR code">Codes work for 10 minutes.</Message></Computer>
@@ -274,7 +292,7 @@ export const WhenJoiningGoesWrong: Story = {
       },
       {
         title: 'The answer is lost',
-        text: 'The number was right, but the computer went offline before it heard. It asks again with the same token, and the same device and profiles come back: no second copy is made.',
+        text: 'The number was right, but the computer went offline before it heard. It asks again with the same token, and the same device comes back: no second copy is made.',
         screens: <Computer name={PC}><Message title="Almost there">The number was right. Waiting for the internet to finish.</Message></Computer>,
         stored: [['Family', 'nothing new: token_hash and player_key are unique']],
       },
@@ -349,14 +367,14 @@ export const SyncAnAvatar: Story = {
           ['Laptop', 'Server', 'each avatar and color, with its last_changed_ms'],
           ['Server', 'Laptop', 'every profile, and the laptop’s name'],
         ],
-        stored: [['Laptop', 'profile 3: 🐲, last_changed_ms'], ['Family', 'profile 3: the same, as it is later']],
+        stored: [['Laptop', 'profile 2: 🐲, last_changed_ms'], ['Family', 'profile 2: the same, as it is later']],
       },
       {
         title: 'The living room PC catches up',
         text: 'At its next sync, within a minute. A page that shows Mia’s avatar loads again.',
         screens: <Computer name={PC} screens={1}>{only(dragon)}</Computer>,
         sent: [['Computer', 'Server', 'its own, older avatar for Mia'], ['Server', 'Computer', 'every profile, with the dragon']],
-        stored: [['Computer', 'profile 3: 🐲']],
+        stored: [['Computer', 'profile 2: 🐲']],
       },
     ],
   },
@@ -412,15 +430,15 @@ export const RemoveAChild: Story = {
             <Computer name={PC}><Playing person={mia} /><Playing person={sam} /></Computer>
           </>
         ),
-        sent: [['Phone', 'Server', 'remove profile 4']],
-        stored: [['Family', '− profile 4; the number is never used again']],
+        sent: [['Phone', 'Server', 'remove profile 3']],
+        stored: [['Family', '− profile 3; the number is never used again']],
       },
       {
         title: 'At the PC’s next sync',
         text: 'Sam’s pane goes back to “Who’s playing?”. Mia’s is not touched. An offline computer does this when it is back.',
         screens: <Computer name={PC}><Playing person={mia} /><WhosPlaying people={[dana, mia]} half /></Computer>,
-        sent: [['Server', 'Computer', 'every profile: 4 is not there']],
-        stored: [['Computer', '− profile 4 and its entries; its browsing data is erased, then its row']],
+        sent: [['Server', 'Computer', 'every profile: 3 is not there']],
+        stored: [['Computer', '− profile 3 and its entries; its browsing data is erased, then its row']],
       },
     ],
   },

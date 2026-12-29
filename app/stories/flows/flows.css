@@ -84,7 +84,7 @@ body { margin: 0; background: var(--page); color: var(--page-fg); font: 15px/1.4
 .computer-screen .digits { display: flex; gap: 10px; }
 .computer-screen .digits input { width: 56px; height: 68px; padding: 0; border: 2px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); font: 700 38px/1 system-ui, sans-serif; text-align: center; }
 
-/* Matching the players on a computer to the family. */
+/* Matching the profiles on a computer to the family. */
 .computer-screen.large { width: 720px; height: 600px !important; }
 .computer-screen .match { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 20px 24px; overflow: auto; font-size: 14px; }
 .computer-screen .match h3 { margin: 0; font-size: 20px; }
@@ -98,15 +98,17 @@ body { margin: 0; background: var(--page); color: var(--page-fg); font: 15px/1.4
 .computer-screen .slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 4px; border: 1px dashed var(--line); border-radius: 10px; }
 .computer-screen .slot.open { border-color: var(--accent); }
 .computer-screen .empty { padding: 0 8px; color: var(--muted); }
-.computer-screen .player-card { height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-weight: 600; cursor: grab; }
-.computer-screen .player-card[aria-pressed='true'] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.computer-screen .profile-card { height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-weight: 600; cursor: grab; }
+.computer-screen .profile-card[aria-pressed='true'] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .computer-screen .put { height: 34px; padding: 0 10px; border: 0; background: transparent; color: var(--fg); text-decoration: underline; }
-.computer-screen .keep { display: flex; align-items: flex-start; gap: 8px; padding: 8px 4px 2px; line-height: 1.35; }
-.computer-screen .keep input { flex: none; margin: 2px 0 0; accent-color: var(--accent); }
 .computer-screen .add-child { display: flex; gap: 6px; }
 .computer-screen .add-child input { width: 140px; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--fg); font: inherit; }
 .computer-screen .match button.plain { height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
-.computer-screen .match button.strong { align-self: flex-end; border-color: var(--accent); background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.computer-screen .match button.strong, .computer-screen .match button.delete { align-self: flex-end; }
+.computer-screen .match button.delete { border-color: var(--danger); background: var(--danger); color: #fff; font-weight: 600; }
+.computer-screen .match .warns { padding: 0 4px; }
+.computer-screen .to-delete .slot { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.computer-screen .match button.strong { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); font-weight: 600; }
 .computer-screen .match :focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
 
 /* Adults and children, apart. */

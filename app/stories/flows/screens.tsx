@@ -189,30 +189,17 @@ export const ShowDigits = ({ digits, computer }: { digits: string; computer: str
   </>
 );
 
-export const NameYourself = ({ computer, value, others }: { computer: string; value: string; others: Person[] }) => (
+export const FinishThere = ({ computer }: { computer: string }) => (
   <>
-    <h1>{computer} is in your family</h1>
-    <p>The first player on it is now your profile.</p>
-    <form>
-      <label>Your name</label>
-      <input readOnly aria-label="Your name" value={value} />
-      <button type="button" className="primary">Next: add a child</button>
-    </form>
-    {others.length > 0 && (
-      <>
-        <h2>Also on that computer</h2>
-        <People people={others} says={() => 'An adult’s profile now. Children get new ones.'} />
-      </>
-    )}
+    <h1>That’s the number</h1>
+    <p>Finish on {computer}.</p>
   </>
 );
 
-export const AddChild = ({ name, how }: { name: string; how: 'click' | 'card' }) => (
+export const HowToStart = ({ name, how }: { name: string; how: 'click' | 'card' }) => (
   <>
-    <h1>Add a child</h1>
+    <h1>{name}</h1>
     <form>
-      <label>Name or nickname</label>
-      <input readOnly aria-label="Name or nickname" value={name} />
       <fieldset>
         <legend>How does {name} start playing?</legend>
         <label className="choice">
@@ -226,7 +213,7 @@ export const AddChild = ({ name, how }: { name: string; how: 'click' | 'card' })
           <small>You print it, or show it on your phone.</small>
         </label>
       </fieldset>
-      <button type="button" className="primary">Add {name}</button>
+      <button type="button" className="primary">{how === 'card' ? 'Make the card' : 'Save'}</button>
     </form>
   </>
 );

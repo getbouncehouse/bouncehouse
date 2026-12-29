@@ -20,13 +20,15 @@
 
 A **family** is what the app now calls a household. A button in the title bar starts one; until then the app is an ordinary browser with no account.
 
-- **Must turn every profile that exists before setup into an adult's.** An adult may have signed in to something in any of them. The pilot profile becomes the founding adult's.
-- **Must create every child's profile new**, and only for a signed-in adult.
+- **Must have the adult match the profiles already on a joining computer to the family's people**, at most one to a person, on that computer. A matched profile keeps its saves and browsing data, a child's too. Every other one is under "Profiles to delete".
+- **Must start with the pilot profile matched to a new family's adult**, and every other profile to be deleted.
+- **Never change or delete anything before the adult finishes**, with a button that says how many profiles it deletes.
+- **Must warn that a child given a profile gets its sign-ins.**
+- **Must create a child's profile only for an adult**: on their phone, or on a computer while it joins.
 - **Must send every pane to "Who's playing?" when setup completes.**
 - **Must take an adult's approval to open an adult's profile** on a joined computer.
 - **Never let a child log a computer out of the family.** That takes an adult, on their phone.
 - **Must let the adult choose whether a child clicks their name or shows a card.** A card is a QR code, printed at trading-card size or shown on the adult's phone. It is not a secret: it works only on a joined computer, and a new one revokes the old.
-- **May let an adult copy a site's saves from an adult's profile to a child's**, for a child who played before setup. Browsing data never moves between profiles.
 - **Never use a PIN.** Children guess them and adults forget them. An adult approves on a phone that is signed in.
 
 ### Keys
@@ -172,21 +174,22 @@ CREATE TABLE category_limit (
 
 The flows below are drafted step by step in `app/stories/Family.stories.tsx`.
 
-**Joining a computer.** The computer makes a random 32-byte token, sends the server only its SHA-256 hash, and shows that hash in a QR code. An adult scans it and signs in, and their phone shows two random digits. Only then does the computer ask for them. It sends them with its token, its profiles, OS and version; if they are right, the server makes a family for an adult who has none, and answers with the family's number, the computer's own and its profiles'. In a new family, the computer's pilot profile gets the adult's `adult_id`.
+**Joining a computer.** The computer makes a random 32-byte token, sends the server only its SHA-256 hash, and shows that hash in a QR code. An adult scans it and signs in, and their phone shows two random digits. Only then does the computer ask for them. It sends them with its token; if they are right, the server makes a family for an adult who has none, and answers with who is in it. The adult matches the profiles, and the computer sends the result with its OS and version. The server adds the computer and whoever is new, and answers with the family's number, the computer's own and every profile.
 
 - **Must end the pairing at the first wrong number.** Two digits are enough only because there is one try.
 - **Must take a press before a phone that is already signed in shows digits**, so that opening a link starts nothing.
 - **Must keep a pairing for the first adult whose phone shows its digits**, and refuse anyone else who scans it.
 - **Never tell the computer the digits**, only that a phone shows them.
+- **Must start again from a new QR code when the pairing ends before the adult finishes.** Its 10 minutes begin again when the digits are right.
 
 **A sync** is one exchange: at start, after a change, and every minute while the app is open. The computer sends its OS, its version, and each avatar and color with its `last_changed_ms`. The server answers with every profile and the computer's name.
 
-- **Must make `player.id` from the profile's and the app's `player_key` alone.** Joining a family then changes no player, and `shared` entries, which name no family, stay where they are. This replaces what `docs/specs/app-storage.md` reserves about the household's ID.
-- **Must renumber a joining computer's profiles to the server's numbers in one transaction**, matching them by `player_key`. A second try after a lost answer adds nothing twice.
+- **Must make `player.id` from the profile's and the app's `player_key` alone.** A person new to the family takes the `player_key`, avatar and color of the profile they are given; one who has a profile keeps their own, and the saves join it as in a sync. `shared` entries name no family and stay where they are. This replaces what `docs/specs/app-storage.md` reserves about the household's ID.
+- **Must renumber, add and delete a joining computer's profiles in one transaction**, once the server has answered. A second try after a lost answer adds nothing twice.
 - **Must let the later `last_changed_ms` win for the avatar and color**, which a child may change offline, and lower one ahead of the server's clock to the server's.
 - **Must take everything else from the server**, so an old computer never brings back what an adult changed.
-- **Must remove a profile the server no longer lists**, with its browsing data here. A joined computer never creates one.
-- **Must erase the family from a computer an adult removed**: its profiles and the children' browsing data.
+- **Must remove a profile the server no longer lists**, with its browsing data here. A computer that has joined never creates one.
+- **Must erase the family from a computer an adult removed**: its profiles and the children's browsing data.
 - **Must keep a computer's token in the system's keychain**, and only a hash on the server.
 
 ### Sites and activities
@@ -380,10 +383,8 @@ CREATE TABLE pass (
 
 ### Undecided
 
-- **Whether an adult matches a computer's players to the family as it joins**, children included, in place of making them all adults'. Drafted as `MatchThePlayers` in `app/stories/Family.stories.tsx`.
 - **How a second adult joins a family.** One who approves a computer with a new sign-in starts a family of their own. Proposed: a signed-in adult shows them an invitation on their phone.
 - **How an adult approves opening a profile.** Proposed: as in joining, with a QR code and two digits, held by the Durable Object and never stored.
-- **What a family does with two profiles that look alike**: every computer's pilot profile starts as the same Player 1.
 - **Whether rules go in the event log**, or sync whole, as profiles do.
 - **How rules for every child and for one child combine.** Proposed: allowed sites add up, and a child's own limit replaces the shared one.
 - **A computer with no camera**, for a child with a card. Proposed: the adult's phone scans the computer's screen, and the adult taps who is playing.
