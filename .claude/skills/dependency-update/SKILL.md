@@ -28,7 +28,7 @@ Open one PR per run for all alerts, unless one needs a migration. When a fix is 
 
 Minimum age of a routine release: a patch 1 day, a minor 3 days, a major 14 days.
 
-1. List candidates with `pnpm outdated -r` and `cargo update --dry-run`, and compare the action pins in `.github/workflows/ci.yml` and `.config/tend.yaml` with their latest releases. Delete an override that no longer matches anything.
+1. List candidates with `pnpm outdated -r` and `cargo update --dry-run`, and compare the action pins in `.github/workflows/ci.yml`, `.github/workflows/selfie.yml` and `.config/tend.yaml` with their latest releases. Delete an override that no longer matches anything.
 2. Read the release notes between the two versions for every direct dependency. Projects publish fixes there that raise no alert. When a release fixes a vulnerability in something we ship, put it in its own PR, opened first, and name the advisory.
 3. Open one PR for the rest of the run. Name its branch `deps/routine-<date>`, and no other PR's: that prefix is how the next run knows it. If one is still open, rebuild its branch from `main` and force-push it instead of opening another, keeping a maintainer's changes: a group they dropped stays out.
 4. Give each of these with an update its own commit, so each can be reviewed and dropped alone, and put every other patch and minor, `pnpm` in `packageManager` included, in one more:

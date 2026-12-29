@@ -1,0 +1,41 @@
+# Every push: renders every Storybook story and sends the renders to
+# app.selfie.dev, which sets the commit's `selfie` status
+# (docs/specs/build.md -> "Story renders").
+name: Selfie
+
+on:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+  # Lets the job prove to Selfie which repository it's in, so there's no secret to set.
+  id-token: write
+
+jobs:
+  # Not named `selfie`, which is the commit status's context, so a check list can tell the two apart.
+  storybook:
+    # arm64, to match Selfie's pinned environment: images from another architecture are never compared.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # What a commit reaches is what its approvals come from, so this needs all of its history.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # For Selfie. pnpm still runs our own scripts on the Node that package.json pins.
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: diffplug/selfie/.github/actions/selfie@e4e25d716f2986c4ba161db0ad3c92f619cf2307 # v0.7.0
+        id: selfie
+      # The action passes with failed stories, so without this only the status would say so.
+      - name: Fail if a story failed
+        if: steps.selfie.outputs.failed-count != '0'
+        env:
+          FAILED: ${{ steps.selfie.outputs.failed-count }}
+        run: |
+          echo "::error::Stories that failed to render: $FAILED. The selfie status links to them."
+          exit 1
