@@ -17,7 +17,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
-use crate::rules::{Rule, rule};
+use crate::rules::rule;
 use crate::{Decision, Filter, Why, decide};
 
 /// A request's head may be this long, and take this long to arrive.
@@ -58,23 +58,25 @@ pub type OnBlocked = Arc<dyn Fn(&str, Why) + Send + Sync>;
 /// connection.
 pub fn serve(listener: std::net::TcpListener, switch: &Switch, filter: Arc<Filter>, on_blocked: OnBlocked) -> impl Future<Output = io::Result<()>> + Send + use<> {
     let on = switch.0.subscribe();
-    async move {
-        let listener = TcpListener::from_std(listener)?;
-        loop {
-            match listener.accept().await {
-                Ok((client, _)) => {
-                    let (mut on, filter, on_blocked) = (on.clone(), filter.clone(), on_blocked.clone());
-                    tokio::spawn(async move {
-                        let filter = on.borrow_and_update().then_some(&*filter);
-                        tokio::select! {
-                            _ = tunnel(client, filter, on_blocked) => {}
-                            _ = on.changed() => {}
-                        }
-                    });
-                }
-                // Out of files, or a client already gone: the next may do.
-                Err(_) => sleep(Duration::from_millis(50)).await,
+    accept_each(listener, move |client| {
+        let (mut on, filter, on_blocked) = (on.clone(), filter.clone(), on_blocked.clone());
+        tokio::spawn(async move {
+            let filter = on.borrow_and_update().then_some(&*filter);
+            tokio::select! {
+                _ = tunnel(client, filter, on_blocked) => {}
+                _ = on.changed() => {}
             }
+        });
+    })
+}
+
+async fn accept_each(listener: std::net::TcpListener, each: impl Fn(TcpStream)) -> io::Result<()> {
+    let listener = TcpListener::from_std(listener)?;
+    loop {
+        match listener.accept().await {
+            Ok((client, _)) => each(client),
+            // Out of files, or a client already gone: the next may do.
+            Err(_) => sleep(Duration::from_millis(50)).await,
         }
     }
 }
@@ -94,7 +96,7 @@ impl Profiles {
 
     fn signed_in(&self, head: &[u8]) -> Option<(watch::Receiver<bool>, OnBlocked)> {
         let sent = headers(head).find(|(name, _)| name.eq_ignore_ascii_case(b"proxy-authorization"))?.1;
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).get(std::str::from_utf8(sent).ok()?.trim()).cloned()
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).get(std::str::from_utf8(sent).ok()?).cloned()
     }
 }
 
@@ -103,24 +105,18 @@ impl Profiles {
 /// opens nothing. A plain HTTP request is passed on too, as Chromium asks a
 /// proxy for a page with no encryption by a request and not by CONNECT.
 pub async fn serve_shared(listener: std::net::TcpListener, realm: String, profiles: Arc<Profiles>, filter: Arc<Filter>) -> io::Result<()> {
-    let listener = TcpListener::from_std(listener)?;
     let realm: Arc<str> = realm.into();
-    loop {
-        match listener.accept().await {
-            Ok((client, _)) => {
-                tokio::spawn(shared(client, realm.clone(), profiles.clone(), filter.clone()));
-            }
-            Err(_) => sleep(Duration::from_millis(50)).await,
-        }
-    }
+    accept_each(listener, move |client| {
+        tokio::spawn(shared(client, realm.clone(), profiles.clone(), filter.clone()));
+    })
+    .await
 }
 
 async fn shared(mut client: TcpStream, realm: Arc<str>, profiles: Arc<Profiles>, filter: Arc<Filter>) -> io::Result<()> {
     let Ok(Ok((head, early))) = timeout(HEAD_WAIT, read_head(&mut client)).await else { return Ok(()) };
     let text = String::from_utf8_lossy(&head);
     let connect = connect_target(&text);
-    let plain = if connect.is_none() { plain_target(&text) } else { None };
-    let Some((host, port)) = connect.or(plain) else { return refuse(&mut client, "405 Method Not Allowed").await };
+    let Some((host, port)) = connect.or_else(|| plain_target(&text)) else { return refuse(&mut client, "405 Method Not Allowed").await };
     let Some((mut on, on_blocked)) = profiles.signed_in(&head) else {
         return refuse(&mut client, &format!("407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"{realm}\"")).await;
     };
@@ -155,13 +151,12 @@ async fn open(client: &mut TcpStream, host: &str, port: u16, filter: Option<&Fil
         let server = server.to_string();
         dials.spawn(async move { timeout(DIAL_WAIT, dial(&server, port)).await });
     };
-    if filter.is_none() || rule(host) == Rule::Ask {
+    if filter.is_none() || matches!(rule(host), None | Some(Decision::Open)) {
         start(host);
     }
     if let Some(filter) = filter {
         match decide(host, filter).await {
-            Decision::Open if rule(host) == Rule::Ask => {}
-            Decision::Open => start(host),
+            Decision::Open => {}
             Decision::Locked(server) => start(server),
             Decision::Blocked(why) => {
                 let host = host.to_string();
@@ -317,10 +312,13 @@ async fn dial(host: &str, port: u16) -> io::Result<TcpStream> {
 fn in_turn(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
     let first = addresses.first().is_some_and(SocketAddr::is_ipv6);
     let (lead, other): (Vec<_>, Vec<_>) = addresses.into_iter().partition(|a| a.is_ipv6() == first);
-    let mut turns: Vec<_> = lead.into_iter().enumerate().map(|(i, a)| (2 * i, a)).collect();
-    turns.extend(other.into_iter().enumerate().map(|(i, a)| (2 * i + 1, a)));
-    turns.sort_by_key(|(turn, _)| *turn);
-    turns.into_iter().map(|(_, a)| a).collect()
+    let (mut lead, mut other) = (lead.into_iter(), other.into_iter());
+    let mut turns = Vec::new();
+    while lead.len() + other.len() > 0 {
+        turns.extend(lead.next());
+        turns.extend(other.next());
+    }
+    turns
 }
 
 #[cfg(test)]

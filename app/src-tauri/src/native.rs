@@ -10,6 +10,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use bounce_input::PointerEvent;
+use tauri::webview::PlatformWebview;
 use tauri::{Runtime, Webview};
 
 /// One replaceable document-start script of one webview, run in every frame.
@@ -30,14 +31,19 @@ impl DocumentScript {
     pub fn set<R: Runtime>(self: &Arc<Self>, webview: &Webview<R>, js: String) -> Result<(), String> {
         debug_assert!(js.starts_with(SCRIPT_MARKER));
         let slot = self.clone();
-        let (done, wait) = mpsc::channel();
-        webview
-            .with_webview(move |platform| {
-                let _ = done.send(imp::replace(&platform, &slot, &js));
-            })
-            .map_err(|e| e.to_string())?;
-        wait.recv().map_err(|e| e.to_string())?
+        ask(webview, move |platform| imp::replace(platform, &slot, &js))?
     }
+}
+
+/// What `f` answers of a webview's native handle, on the thread it lives on.
+fn ask<R: Runtime, T: Send + 'static>(webview: &Webview<R>, f: impl FnOnce(&PlatformWebview) -> T + Send + 'static) -> Result<T, String> {
+    let (done, wait) = mpsc::channel();
+    webview
+        .with_webview(move |platform| {
+            let _ = done.send(f(&platform));
+        })
+        .map_err(|e| e.to_string())?;
+    wait.recv().map_err(|e| e.to_string())
 }
 
 /// Gives a webview mouse input at places in its own logical pixels, as though
@@ -73,11 +79,7 @@ pub fn draw_pointer<R: Runtime>(webview: &Webview<R>, arrow: Option<Arrow>) {
 /// Whether keys typed in a webview's window go to it. Yes once it is gone.
 #[cfg(target_os = "macos")]
 pub fn has_keyboard<R: Runtime>(webview: &Webview<R>) -> bool {
-    let (done, wait) = mpsc::channel();
-    let asked = webview.with_webview(move |platform| {
-        let _ = done.send(imp::has_keyboard(&platform));
-    });
-    asked.is_err() || wait.recv().unwrap_or(true)
+    ask(webview, imp::has_keyboard).unwrap_or(true)
 }
 
 /// Rounds a webview's corners where the webview can: on a Mac.
@@ -92,24 +94,12 @@ pub fn round_corners<R: Runtime>(webview: &Webview<R>, radius: f64) {
 /// leave every other request for a password as it was. Returns once it will.
 #[cfg(windows)]
 pub fn sign_in<R: Runtime>(webview: &Webview<R>, realm: String, pass: String) -> Result<(), String> {
-    let (done, wait) = mpsc::channel();
-    webview
-        .with_webview(move |platform| {
-            let _ = done.send(imp::sign_in(&platform, realm, pass).map_err(|e| e.to_string()));
-        })
-        .map_err(|e| e.to_string())?;
-    wait.recv().map_err(|e| e.to_string())?
+    ask(webview, move |platform| imp::sign_in(platform, realm, pass))?.map_err(|e| e.to_string())
 }
 
 /// The title of the document a webview shows, if it has one.
 pub fn document_title<R: Runtime>(webview: &Webview<R>) -> Option<String> {
-    let (done, wait) = mpsc::channel();
-    webview
-        .with_webview(move |platform| {
-            let _ = done.send(imp::title(&platform));
-        })
-        .ok()?;
-    wait.recv().ok()?.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+    ask(webview, imp::title).ok()?.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 /// The user agent a pane sends, or None where the webview's own already names

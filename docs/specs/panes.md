@@ -12,6 +12,8 @@ One native window holds a child webview for the **toolbar**, which fills it, and
 - **Must add the toolbar's webview before any pane's**: a webview added later covers it.
 - **Must draw the title bar in the toolbar**, with its controls at the right. A Mac draws its own window buttons over the left; on Windows the window is undecorated and the title bar has the buttons.
 - **Must give the window the system's title bar when the toolbar can't open**, so it can still be moved and closed.
+- **Must run one copy of the app on Windows** (rationale): opening it again shows its window.
+- The proxy a webview needs on Windows: `docs/specs/kid-safe.md` -> "One proxy on Windows".
 - **Must pin Tauri to one minor version**: child webviews (`Window::add_child`) are behind its `unstable` feature, which may change in any minor release. Retest the panes after every Tauri or webview upgrade.
 - **Must send from every pane the user agent of the platform's own browser**, Safari on macOS and Edge on Windows, at its installed version: sites turn away a browser they do not recognize.
 

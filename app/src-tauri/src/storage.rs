@@ -202,6 +202,15 @@ impl Storage {
         bounce_store::browsing_bytes(&profile.browsing_id).ok_or_else(|| format!("the profile's browsing-data identifier {:?} is not 32 hex digits", profile.browsing_id))
     }
 
+    /// The bytes that name a profile's temporary browsing data, apart from
+    /// every profile's own.
+    #[cfg(windows)]
+    pub fn temporary_browsing(profile: &str) -> Result<[u8; 16], String> {
+        let mut name = bounce_store::browsing_bytes(&profile.replace('-', "")).ok_or("the profile's ID names no browsing data")?;
+        name[0] ^= 0xff;
+        Ok(name)
+    }
+
     /// Whether kid safe is on for a profile. For one that isn't here, it is.
     #[cfg(any(windows, target_os = "macos"))]
     pub fn kid_safe(&self, profile: &str) -> bool {
@@ -823,5 +832,15 @@ mod tests {
         assert!(call.op == Op::TitleRequest && call.area.is_none() && call.title.as_deref() == Some("abc"));
         assert!(serde_json::from_str::<Call>(r#"{"token":"t","doc":"d","id":3,"op":"drop","area":"shared"}"#).is_err());
         assert!(serde_json::from_str::<Call>(r#"{"token":"t","doc":"d","id":3,"op":"get","area":"toolbar"}"#).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn every_profile_names_temporary_browsing_data_of_its_own() {
+        let (a, b) = (bounce_store::new_id(), bounce_store::new_id());
+        let name = |id: &str| Storage::temporary_browsing(id).unwrap();
+        assert_eq!(name(&a), name(&a));
+        assert_ne!(name(&a), name(&b));
+        assert_ne!(Some(name(&a)), bounce_store::browsing_bytes(&a.replace('-', "")));
     }
 }

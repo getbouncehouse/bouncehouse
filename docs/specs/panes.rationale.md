@@ -1,5 +1,9 @@
 # Panes: rationale
 
+## Window
+
+A second copy of the app on Windows has its kid safe proxy at another port, and WebView2 159 refused it every webview with 0x8007139F, which ended it with `BH-WEBVIEW` (2026-12). Opening the app again right after closing it worked.
+
 ## Profiles
 
 Everything measured here was measured on Windows 11 with WebView2 runtime 159.0.4402.72, Tauri 2.13.1 and wry 0.58.2, 2026-12, by driving the running app through WebView2's DevTools port with `app/storagetest.html` in both panes.

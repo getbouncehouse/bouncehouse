@@ -1,6 +1,6 @@
 // The page a pane shows in place of a site that kid safe blocked.
 
-const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+import { escape } from './escape';
 
 /** The site a blocked page is about, or null when it names none a pane could open. */
 export function blockedSite(search: string): URL | null {

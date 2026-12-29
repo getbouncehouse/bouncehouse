@@ -16,7 +16,6 @@ pub mod rules;
 
 pub use filter::Filter;
 pub use proxy::{Profiles, Switch, bind, serve, serve_shared};
-pub use rules::Rule;
 
 /// Why a site doesn't open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +44,7 @@ impl Why {
 /// What the bundle does with a connection to a host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
+    /// Goes where it asks to.
     Open,
     /// Goes to this server, which answers for the host with safe search forced.
     Locked(&'static str),
@@ -53,14 +53,12 @@ pub enum Decision {
 
 /// What the bundle does with a host, asking the filter where no rule settles it.
 pub async fn decide(host: &str, filter: &Filter) -> Decision {
-    match rules::rule(host) {
-        Rule::Open => Decision::Open,
-        Rule::Locked(server) => Decision::Locked(server),
-        Rule::Blocked(why) => Decision::Blocked(why),
-        Rule::Ask => match filter.blocks(host).await {
-            Ok(false) => Decision::Open,
-            Ok(true) => Decision::Blocked(Why::Filter),
-            Err(_) => Decision::Blocked(Why::Unchecked),
-        },
+    if let Some(known) = rules::rule(host) {
+        return known;
+    }
+    match filter.blocks(host).await {
+        Ok(false) => Decision::Open,
+        Ok(true) => Decision::Blocked(Why::Filter),
+        Err(_) => Decision::Blocked(Why::Unchecked),
     }
 }

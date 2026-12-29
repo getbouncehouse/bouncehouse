@@ -502,9 +502,13 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    fn profile(&self, id: &str) -> Result<Profile> {
+        self.profiles()?.into_iter().find(|p| p.id == id).ok_or(Error::NoSuchProfile)
+    }
+
     /// Turns kid safe on or off for a profile. A kid's stays on.
     pub fn set_kid_safe(&mut self, profile: &str, on: bool) -> Result<()> {
-        let profile = self.profiles()?.into_iter().find(|p| p.id == profile).ok_or(Error::NoSuchProfile)?;
+        let profile = self.profile(profile)?;
         if !on && profile.role == Role::Kid {
             return Err(Error::KidStaysSafe);
         }
@@ -517,16 +521,14 @@ impl Store {
     pub fn pane_profile(&self, pane: &str) -> Result<Profile> {
         let id: Option<String> = self.conn.query_row("SELECT profile_id FROM pane_profile WHERE pane = ?1", [pane], |r| r.get(0)).optional()?;
         match id {
-            Some(id) => self.profiles()?.into_iter().find(|p| p.id == id).ok_or(Error::NoSuchProfile),
+            Some(id) => self.profile(&id),
             None => self.pilot(),
         }
     }
 
     /// Puts a pane on a profile, for this run and the ones after it.
     pub fn set_pane_profile(&mut self, pane: &str, profile: &str) -> Result<()> {
-        if !self.profiles()?.iter().any(|p| p.id == profile) {
-            return Err(Error::NoSuchProfile);
-        }
+        self.profile(profile)?;
         self.conn.execute(
             "INSERT INTO pane_profile (pane, profile_id) VALUES (?1, ?2) ON CONFLICT (pane) DO UPDATE SET profile_id = ?2",
             [pane, profile],

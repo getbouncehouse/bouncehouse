@@ -35,12 +35,13 @@ mod shared {
 
     #[derive(Default)]
     pub struct Proxies {
-        started: OnceLock<(Url, Result<Proxy, String>)>,
+        started: OnceLock<Result<Proxy, String>>,
         /// Each profile's pass and switch, by its ID, from the first pane opened on it.
         passes: Mutex<HashMap<String, (String, Switch)>>,
     }
 
     struct Proxy {
+        url: Url,
         realm: String,
         profiles: Arc<Profiles>,
     }
@@ -59,14 +60,18 @@ mod shared {
         /// differ from those of one already open. So it is settled once, and
         /// a proxy that won't start stays where nothing listens.
         pub fn address(&self) -> Url {
-            self.started().0.clone()
+            self.started().as_ref().map_or_else(|_| nowhere(), |proxy| proxy.url.clone())
         }
 
-        /// A profile's sign-in, with kid safe on or off, and `on_blocked`
-        /// called for each connection it is refused. An error is why the
-        /// proxy didn't start.
-        pub fn login(&self, profile: &str, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> Result<Login, String> {
-            let proxy = self.started().1.as_ref().map_err(Clone::clone)?;
+        /// The proxy's address and a profile's sign-in there, with kid safe
+        /// on or off, and `on_blocked` called for each connection it is
+        /// refused. An error is why the proxy didn't start.
+        pub fn for_pane(&self, profile: &str, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> (Url, Result<Login, String>) {
+            (self.address(), self.login(profile, on, on_blocked))
+        }
+
+        fn login(&self, profile: &str, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> Result<Login, String> {
+            let proxy = self.started().as_ref().map_err(Clone::clone)?;
             let mut passes = lock(&self.passes);
             let (pass, switch) = passes.entry(profile.to_string()).or_insert_with(|| {
                 let (pass, switch) = (bounce_store::new_id(), Switch::new(on));
@@ -84,29 +89,40 @@ mod shared {
             }
         }
 
-        fn started(&self) -> &(Url, Result<Proxy, String>) {
-            self.started.get_or_init(|| match start() {
-                Ok((url, proxy)) => (url, Ok(proxy)),
-                Err(e) => (NOWHERE.parse().expect("a valid address"), Err(e)),
-            })
+        fn started(&self) -> &Result<Proxy, String> {
+            self.started.get_or_init(start)
         }
     }
 
-    fn start() -> Result<(Url, Proxy), String> {
-        forced("kid-safe")?;
+    fn start() -> Result<Proxy, String> {
+        let (listener, url) = listen()?;
         let filter = Arc::new(Filter::new()?);
-        let listener = bounce_kidsafe::bind().map_err(|e| e.to_string())?;
-        let address = listener.local_addr().map_err(|e| e.to_string())?;
-        let url = format!("http://{address}").parse().map_err(|e| format!("{e}"))?;
-        let proxy = Proxy { realm: bounce_store::new_id(), profiles: Arc::default() };
-        let serving = bounce_kidsafe::serve_shared(listener, proxy.realm.clone(), proxy.profiles.clone(), filter);
-        tauri::async_runtime::spawn(async {
-            if let Err(e) = serving.await {
-                log(&format!("kid safe: the proxy stopped: {e}"));
-            }
-        });
-        Ok((url, proxy))
+        let proxy = Proxy { url, realm: bounce_store::new_id(), profiles: Arc::default() };
+        run(bounce_kidsafe::serve_shared(listener, proxy.realm.clone(), proxy.profiles.clone(), filter));
+        Ok(proxy)
     }
+}
+
+fn nowhere() -> Url {
+    NOWHERE.parse().expect("a valid address")
+}
+
+/// A listener for a proxy, and the address webviews are given for it.
+fn listen() -> Result<(std::net::TcpListener, Url), String> {
+    forced("kid-safe")?;
+    let listener = bounce_kidsafe::bind().map_err(|e| e.to_string())?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let url = format!("http://{address}").parse().map_err(|e| format!("{e}"))?;
+    Ok((listener, url))
+}
+
+/// Runs a proxy for as long as the app does.
+fn run(serving: impl Future<Output = std::io::Result<()>> + Send + 'static) {
+    tauri::async_runtime::spawn(async {
+        if let Err(e) = serving.await {
+            log(&format!("kid safe: a proxy stopped: {e}"));
+        }
+    });
 }
 
 /// Each profile's proxy, by its ID, from the first pane opened on it.
@@ -123,7 +139,7 @@ impl Proxies {
     /// The address of a profile's proxy, started if it isn't running, which
     /// then calls `on_blocked` for each connection it refuses. When it won't
     /// start, where nothing listens, and why: a pane never goes around it.
-    pub fn address(&self, profile: &str, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> (Url, Result<(), String>) {
+    pub fn for_pane(&self, profile: &str, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> (Url, Result<(), String>) {
         let mut running = lock(&self.running);
         if let Some((url, switch)) = running.get(profile) {
             switch.set(on);
@@ -134,7 +150,7 @@ impl Proxies {
                 running.insert(profile.to_string(), (url.clone(), switch));
                 (url, Ok(()))
             }
-            Err(e) => (NOWHERE.parse().expect("a valid address"), Err(e)),
+            Err(e) => (nowhere(), Err(e)),
         }
     }
 
@@ -146,24 +162,31 @@ impl Proxies {
     }
 
     fn start(&self, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> Result<(Url, Switch), String> {
-        forced("kid-safe")?;
+        let (listener, url) = listen()?;
         let mut filter = lock(&self.filter);
         let filter = match &*filter {
             Some(filter) => filter.clone(),
             None => filter.insert(Arc::new(Filter::new()?)).clone(),
         };
-        let listener = bounce_kidsafe::bind().map_err(|e| e.to_string())?;
-        let address = listener.local_addr().map_err(|e| e.to_string())?;
-        let url = format!("http://{address}").parse().map_err(|e| format!("{e}"))?;
         allow_many_connections();
         let switch = Switch::new(on);
-        let serving = bounce_kidsafe::serve(listener, &switch, filter, Arc::new(on_blocked));
-        tauri::async_runtime::spawn(async {
-            if let Err(e) = serving.await {
-                log(&format!("kid safe: a proxy stopped: {e}"));
-            }
-        });
+        run(bounce_kidsafe::serve(listener, &switch, filter, Arc::new(on_blocked)));
         Ok((url, switch))
+    }
+}
+
+/// An app opened from the Finder may have 256 files open, and each connection
+/// a page makes now takes two of them: four panes of games use that up.
+#[cfg(target_os = "macos")]
+fn allow_many_connections() {
+    const FILES: libc::rlim_t = 10_240;
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls read or fill the struct they are given, on this stack.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < FILES {
+            limit.rlim_cur = FILES.min(limit.rlim_max);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+        }
     }
 }
 
@@ -197,21 +220,6 @@ mod tests {
         assert_eq!(blocked_site(&app, &blocked_page(&app, &site, Why::Filter).unwrap()), Some(site));
         for other in ["tauri://localhost/padtest.html?to=https://a.example/", "https://b.example/blocked.html?to=https://a.example/", "tauri://localhost/blocked.html?to=javascript:1", "tauri://localhost/blocked.html"] {
             assert_eq!(blocked_site(&app, &url(other)), None, "{other}");
-        }
-    }
-}
-
-/// An app opened from the Finder may have 256 files open, and each connection
-/// a page makes now takes two of them: four panes of games use that up.
-#[cfg(target_os = "macos")]
-fn allow_many_connections() {
-    const FILES: libc::rlim_t = 10_240;
-    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    // SAFETY: both calls read or fill the struct they are given, on this stack.
-    unsafe {
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < FILES {
-            limit.rlim_cur = FILES.min(limit.rlim_max);
-            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
         }
     }
 }

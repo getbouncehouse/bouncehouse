@@ -26,6 +26,4 @@ WebView2 takes a proxy only as a browser argument, one for each user data folder
 
 Seen on Windows 11 (10.0.26300) with WebView2 159, 2026-12-28, in a debug build with its own identifier, driven through the DevTools port. Two profiles side by side, one on and one off, opened and blocked the same site, and a live switch moved only its own pane; so did two temporary profiles. YouTube said DNS restrictions were strict, and Google that the network controls SafeSearch. A site that asked for a password was sent none. The only connection with no pass that was not a pane's first was Edge's own, to `config.edge.skype.com`.
 
-A second copy of the app has a proxy at another port, and WebView2 refused it every webview with 0x8007139F, which ended it with `BH-WEBVIEW`. Opening the app again right after closing it worked.
-
 With no proxy, a page seen before still opened from the cache; one not seen didn't.
