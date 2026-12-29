@@ -30,7 +30,7 @@ pnpm build       # build an installer for this machine
 - **`crates/bounce-kidsafe/`** — Kid safe: its rules, the family filter, and the proxy that applies them. No Tauri.
 - **`crates/bounce-store/`** — The local store behind `window.bounce`: household, profiles, each pane's profile, apps and their entries in SQLite, with the limits and URL scopes. No Tauri.
 - **`app/`** — The trusted toolbar and screens panel (`app/src/`), the controller-check page panes open on (`app/padtest.html`), the page in place of a blocked site (`app/blocked.html`) and the storage check (`app/storagetest.html`).
-  - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, the problem report and its native message box, the updater, and the scripts panes run: `shim/gamepad.js`, `shim/pointer.js` and `shim/bounce.js`.
+  - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, the problem report and its native message box, the updater, kid safe's proxy, and the scripts panes run: `shim/gamepad.js`, `shim/pointer.js` and `shim/bounce.js`.
 - **`retro/`** — The retro player: a static site that plays a player's own game files on emulator cores, which `pnpm -C retro cores` fetches.
 - **`server/`** — Parent accounts: the sign-in page (`server/src/`) and the Cloudflare Worker behind it (`server/worker/`).
 - **`sdk/`** — What a page's author takes: `bounce.js`, which defines `bounce` outside Bounce House, its types, and the API in half a page.

@@ -32,7 +32,7 @@
 
 ## Future
 
-**Scope: release** — in order:
+**Scope: build-next** — in order:
 
 1. **Windows on ARM**: `aarch64-pc-windows-msvc` as a fourth build row, tested on a `windows-11-arm` runner.
-2. **Run the Intel build**, on an Intel runner or a physical Mac, before the first public release.
+2. **Run the Intel build**, on an Intel runner or a physical Mac.

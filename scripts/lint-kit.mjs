@@ -1,6 +1,7 @@
 /**
- * The plumbing the repo's lints share: the repo root, EOL-normalized reads,
- * and the tracked-file list. Rules and patterns stay in each lint.
+ * The plumbing the repo's lints and script tests share: the repo root,
+ * EOL-normalized reads, the tracked-file list, a workflow step's script and a
+ * temp directory. Rules and patterns stay in each lint.
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
