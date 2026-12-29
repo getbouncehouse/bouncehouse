@@ -18,6 +18,6 @@ Random IDs earn their size when two computers create rows that later meet. Here 
 
 A QR code carries the token's hash and not the pairing's number, because approving a pairing adds that computer to the approver's family: anyone counting through numbers could take a stranger's computer. The hash is safe to photograph: only the computer has the token behind it, so no secret is ever sent back and a repeated request makes no second device.
 
-The first draft showed one six-digit code on both screens and asked whether they matched, which a person can answer without looking. Typing two digits can't be skipped, and shows that whoever is at the computer can see the adult's phone. An adult sent a link to someone else's computer has nowhere to type them, and the sender has one guess in a hundred, each needing another press by the adult.
+The first draft showed one six-digit code on both screens and asked whether they matched, which a person can answer without looking. Typing two digits can't be skipped, and makes sure that nobody scanned the QR code first: the computer asks for the number on the phone that did, so an adult whose phone shows none, or another, can't finish by mistake in someone else's family. An adult sent a link to someone else's computer has nowhere to type them, and the sender has one guess in a hundred, each needing another press by the adult.
 
 A profile's `browsing` row outlives it so that browsing data still on disk, after a crash or while a pane has it open, is not forgotten.

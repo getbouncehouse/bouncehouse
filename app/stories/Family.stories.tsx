@@ -89,7 +89,7 @@ export const SetUpAFamily: Story = {
       },
       {
         title: 'Type them in',
-        text: 'This shows that whoever is at the computer can see Dana’s phone. The second digit sends them. There is one try: a wrong number ends the pairing.',
+        text: 'This makes sure nobody scanned the code before Dana: the computer wants the number on the phone that did. The second digit sends them. There is one try: a wrong number ends the pairing.',
         screens: <Computer name={PC}><TypeDigits typed="47" /></Computer>,
         sent: [
           ['Computer', 'Server', 'the token and 47'],
@@ -292,7 +292,7 @@ export const WhenJoiningGoesWrong: Story = {
       },
       {
         title: 'Someone else scanned it first',
-        text: 'The computer asks for the number on their phone. Dana cancels and starts again; the computer joins nobody.',
+        text: 'This is what the digits are for. The computer wants the number on the other phone, which Dana doesn’t have, so it can’t join the wrong family. Dana cancels and starts again.',
         screens: <Phone name={DANAS}><Note title="That code is already in use">Press Cancel on the computer, then scan the new QR code.</Note></Phone>,
       },
       {
