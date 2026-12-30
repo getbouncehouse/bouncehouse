@@ -49,7 +49,8 @@ The adult says whose each profile already on the computer was, and the rest are 
 - **Must tell people and profiles apart by number, never by name**, since two may share one.
 - **Must offer to add a child or invite an adult only to an admin**, which the answer to the digits says.
 - **Must let the adult change anyone's name, avatar and color before finishing.** Someone new looks like the profile they are given until a look is picked for them.
-- **Must keep the choices, and the `player_key` made for each new person, until the server has answered**, across a restart too, so that a second try sends the same ones.
+- **Must send the `player_key` of the profile a new person is given as theirs**, and a new one for a person given none: they stay the same player to every page. Someone the family already has keeps the family's.
+- **Must keep the choices, and the `player_key` of each new person, until the server has answered**, across a restart too, so that a second try sends the same ones.
 - **Never change or delete anything before the answer**, then do it all in one transaction, and send every pane to "Who's playing?" (`docs/specs/panes.md` -> "Profiles").
 - **Must warn that a child given a profile gets its sign-ins.**
 - **Must keep the saves of a profile given to someone the family already has** as theirs on this computer. They meet the family's when saves sync.

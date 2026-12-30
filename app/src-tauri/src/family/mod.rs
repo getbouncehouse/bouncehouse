@@ -6,6 +6,7 @@ mod server;
 
 pub use server::kept_as;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -396,7 +397,9 @@ pub async fn finish_joining<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc
     let Step::Match { you, people, digits, .. } = lock(&shared.families.step).clone() else {
         return Err("nothing is being matched".into());
     };
-    let setup = choose(you, &people, digits, chosen)?;
+    let here = lock(&shared.storage.store).profiles().map_err(|e| e.to_string())?;
+    let keys = here.into_iter().map(|p| (p.id, p.player_key)).collect();
+    let setup = choose(you, &people, digits, &keys, chosen)?;
     let kept = serde_json::to_string(&setup).map_err(|e| e.to_string())?;
     lock(&shared.storage.store).set_joining(Some(&kept)).map_err(|e| e.to_string())?;
     let attempt = shared.families.joining.load(Ordering::SeqCst);
@@ -404,15 +407,18 @@ pub async fn finish_joining<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc
     Ok(())
 }
 
-fn choose(you: Option<i64>, people: &[Person], digits: String, chosen: Chosen) -> Result<Setup, String> {
+/// What the server is asked for. `keys`: the `player_key` of each profile here,
+/// which goes with it to someone new, so that no page takes them for another player.
+fn choose(you: Option<i64>, people: &[Person], digits: String, keys: &HashMap<i64, [u8; 16]>, chosen: Chosen) -> Result<Setup, String> {
     let number = |color: &str| bounce_store::color_number(color).map_err(|e| e.to_string());
-    let person = |made: &Made| Ok::<_, String>(NewPerson { player_key: server::encode(&bounce_store::random_key()), name: made.name.trim().into(), avatar: made.avatar.clone(), color: number(&made.color)? });
+    let key = |whose: Whose| chosen.keep.iter().find(|(_, theirs)| *theirs == whose).and_then(|(here, _)| keys.get(here).copied()).unwrap_or_else(bounce_store::random_key);
+    let person = |made: &Made, whose: Whose| Ok::<_, String>(NewPerson { player_key: server::encode(&key(whose)), name: made.name.trim().into(), avatar: made.avatar.clone(), color: number(&made.color)? });
     let you = match (you, &chosen.you) {
         (Some(_), _) => None,
-        (None, Some(made)) => Some(person(made)?),
+        (None, Some(made)) => Some(person(made, Whose::You)?),
         (None, None) => return Err("nobody was made for the adult".into()),
     };
-    let children = chosen.children.iter().map(person).collect::<Result<_, _>>()?;
+    let children = chosen.children.iter().enumerate().map(|(at, made)| person(made, Whose::New(at))).collect::<Result<_, _>>()?;
     let changed = |MadeKnown { id, made }: &MadeKnown| Ok::<_, String>(Changed { id: *id, name: made.name.trim().into(), avatar: made.avatar.clone(), color: number(&made.color)? });
     let changed = chosen.changed.iter().map(changed).collect::<Result<_, _>>()?;
     let known = people.iter().map(|p| p.id).collect();
@@ -691,6 +697,10 @@ mod tests {
         Chosen { you, children, changed: vec![], invitations: vec![], keep }
     }
 
+    fn keys() -> HashMap<i64, [u8; 16]> {
+        [(5, [5; 16]), (6, [6; 16])].into()
+    }
+
     fn known(id: i64) -> Person {
         Person { id, name: "A".into(), avatar: "🦊".into(), color: "#000000".into(), is_child: id != 1 }
     }
@@ -701,20 +711,29 @@ mod tests {
 
     #[test]
     fn only_an_adult_new_to_the_family_is_made() {
-        let Setup { choices, .. } = choose(None, &[], "08".into(), chosen(Some(made(" Dana ", "🐸")), vec![made("Mia", "🦄")], vec![])).unwrap();
+        let Setup { choices, .. } = choose(None, &[], "08".into(), &keys(), chosen(Some(made(" Dana ", "🐸")), vec![made("Mia", "🦄")], vec![])).unwrap();
         let you = choices.you.unwrap();
         assert_eq!((you.name.as_str(), you.avatar.as_str(), you.color), ("Dana", "🐸", 0x010203));
         assert_ne!(choices.children[0].player_key, you.player_key);
-        assert!(choose(None, &[], "08".into(), chosen(None, vec![], vec![])).is_err());
-        let Setup { choices, .. } = choose(Some(1), &[known(1), known(2)], "08".into(), chosen(Some(made("Dana", "🐸")), vec![], vec![])).unwrap();
+        assert!(choose(None, &[], "08".into(), &keys(), chosen(None, vec![], vec![])).is_err());
+        let Setup { choices, .. } = choose(Some(1), &[known(1), known(2)], "08".into(), &keys(), chosen(Some(made("Dana", "🐸")), vec![], vec![])).unwrap();
         assert!(choices.you.is_none());
         assert_eq!(choices.known, [1, 2]);
     }
 
     #[test]
+    fn a_profile_given_to_someone_new_stays_the_same_player() {
+        let keep = vec![(5, Whose::You), (6, Whose::New(1))];
+        let Setup { choices, .. } = choose(None, &[], "08".into(), &keys(), chosen(Some(made("Dana", "🐸")), vec![made("Leo", "🦊"), made("Mia", "🦄")], keep)).unwrap();
+        assert_eq!(choices.you.unwrap().player_key, server::encode(&[5; 16]));
+        assert_eq!(choices.children[1].player_key, server::encode(&[6; 16]));
+        assert!(![5, 6].map(|n| server::encode(&[n; 16])).contains(&choices.children[0].player_key));
+    }
+
+    #[test]
     fn the_toolbars_choices_are_read() {
         let chosen: Chosen = serde_json::from_str(r##"{"you":null,"children":[],"changed":[{"id":2,"name":"Mimi","avatar":"🐳","color":"#0000ff"}],"invitations":[{"name":"Alex","email":"a@b.test","makesAdmin":true}],"keep":[[1,{"known":2}]]}"##).unwrap();
-        let Setup { choices, keep, .. } = choose(Some(1), &[known(1), known(2)], "08".into(), chosen).unwrap();
+        let Setup { choices, keep, .. } = choose(Some(1), &[known(1), known(2)], "08".into(), &keys(), chosen).unwrap();
         assert_eq!(choices.changed, [Changed { id: 2, name: "Mimi".into(), avatar: "🐳".into(), color: 255 }]);
         // As the server reads them.
         let sent = serde_json::to_value(&choices).unwrap();
@@ -726,7 +745,7 @@ mod tests {
     #[test]
     fn choices_outlive_the_app_and_find_their_people_in_the_answer() {
         let keep = vec![(5, Whose::New(1)), (6, Whose::Known(2)), (7, Whose::You)];
-        let setup = choose(Some(1), &[known(1), known(2)], "08".into(), chosen(None, vec![made("Mia", "🦊"), made("Mia", "🦊")], keep)).unwrap();
+        let setup = choose(Some(1), &[known(1), known(2)], "08".into(), &keys(), chosen(None, vec![made("Mia", "🦊"), made("Mia", "🦊")], keep)).unwrap();
         let again: Setup = serde_json::from_str(&serde_json::to_string(&setup).unwrap()).unwrap();
         // Two children of one name are told apart by their keys, whatever the order.
         let keys = [&again.choices.children[1].player_key, &again.choices.children[0].player_key];

@@ -30,7 +30,7 @@ A document of an app (see "Apps") has `window.bounce`:
 - **Must reject every call with an `Error` once the document's URL is outside its app's scope**, as after `history.pushState`.
 - **Must keep `sdk/bounce.js` to this table**: outside Bounce House it defines the same object over `localStorage` with one placeholder player, and where `bounce` already exists it does nothing. `sdk/README.md` describes the API to a page's author.
 
-**Must make `player.id` from the profile's and the app's `player_key` alone** (rationale), 16 random bytes each, so that joining a family changes no player.
+**Must make `player.id` from the profile's and the app's `player_key` alone** (rationale), 16 random bytes each, so that joining a family changes no player but one given to someone it already has.
 
 Source of truth: `install` in `app/src-tauri/shim/bounce.js`; `player_id` in `crates/bounce-store/src/lib.rs`; `area` in `sdk/bounce.js`. `app/storagetest.html` exercises every member in a pane.
 
