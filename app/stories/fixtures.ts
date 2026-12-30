@@ -66,7 +66,7 @@ const WORDS: Record<string, [title: string, body: string]> = {
 /** A problem as the app reports it, with made-up details. */
 export function problem(code: keyof typeof WORDS, error: string, pane: PaneName | null = null): Problem {
   const [title, body] = WORDS[code];
-  const details = [`Code: ${code}`, ...(pane ? [`Pane: ${pane}`] : []), `Error: ${error}`, 'Bounce House: 0.1.0', 'OS: Windows 11 (26100)', 'Webview: WebView2 131.0.2903.70', 'Log: ~\\AppData\\Local\\se.bouncehou.app\\logs\\bouncehouse.log'];
+  const details = [`Code: ${code}`, ...(pane ? [`Pane: ${pane}`] : []), `Error: ${error}`, 'Bounce House: 0.1.0', 'OS: Windows 11 (26100)', 'Webview: WebView2 131.0.2903.70', 'Log: ~\\AppData\\Local\\com.bouncehousebrowser.desktop\\logs\\bouncehouse.log'];
   return {
     code,
     pane,

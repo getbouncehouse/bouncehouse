@@ -33,7 +33,7 @@
 
 ## Identifiers
 
-- **Never change the bundle identifier `com.bouncehousebrowser.desktop`**: it names the app's data directory on both platforms, so a new one starts every user with empty profiles.
+- **Never change the bundle identifier `com.bouncehousebrowser.desktop`**: it names the app's data directory on both platforms and the family token's keychain entry, so a new one starts every user with empty profiles.
 - **Never change `publisher` or `productName` in `app/src-tauri/tauri.conf.json`**: they name the Windows registry keys an update finds the installed app by.
 
 ## Future

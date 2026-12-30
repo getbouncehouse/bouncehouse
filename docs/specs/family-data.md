@@ -74,7 +74,7 @@ On the computer, which syncs at start, after a change, when someone signs in or 
 - **Must take the server's answer as it is**, except a look changed while it was on its way, and remove a profile it does not list, with its browsing data. A computer in a family never creates one.
 - **Must erase the family only when the server says `removed`**, never for an error, a missing token or no internet: every profile, app, `shared` entry, limit and all browsing data. It starts again with a new profile whose browsing data has a new identifier, since the old one's may still be on disk.
 - **Must keep trying to erase browsing data that was in use** (rationale).
-- **Must keep the computer's token in the system's keychain.**
+- **Must keep the computer's token in the system's keychain**, under the bundle identifier (`docs/specs/build.md` -> "Identifiers").
 - **Must keep a development server's families apart from the real one's**: `BOUNCEHOUSE_SERVER` names one, in development builds only, and with it the store and the token go by other names.
 
 Source of truth: `spawn` and `check` in `app/src-tauri/src/family/mod.rs`; `take_profiles` in `crates/bounce-store/src/family.rs`; `Server` in `app/src-tauri/src/family/server.rs`.
