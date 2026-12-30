@@ -21,6 +21,11 @@
   },
   // Query caching must be off, or a revoked login keeps working.
   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "3091e2c317b0475e94523a6f3de0ea65" }],
+  // One object per family, named by its number in Postgres.
+  "durable_objects": { "bindings": [{ "name": "FAMILIES", "class_name": "FamilyObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyObject"] }],
+  // Starting a pairing needs no sign-in, so each address gets 10 a minute.
+  "ratelimits": [{ "name": "PAIRINGS", "namespace_id": "1", "simple": { "limit": 10, "period": 60 } }],
   // Callback URLs carry sign-in codes, so requests are not logged.
   "observability": { "enabled": false },
 }

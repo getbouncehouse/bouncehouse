@@ -14,7 +14,17 @@ import {
   type Provider,
   type Session,
 } from './api.ts';
+import { endErrand, takeErrand } from './errand.ts';
+import { FamilyPages } from './Family.tsx';
 import { ProviderIcon } from './ProviderIcon.tsx';
+
+const arrivedFor = takeErrand();
+/** Why someone is asked to sign in, when a link brought them. */
+const REASONS = {
+  join: 'Sign in to add this computer to your family.',
+  invitation: 'Sign in to see your invitation. Any account works.',
+  open: 'Sign in to open your profile.',
+};
 
 /** What a provider's callback reported in the address bar. */
 function takeCallbackError() {
@@ -35,6 +45,7 @@ const callback = takeCallbackError();
 type Loaded = { session: Session | null; providers: Provider[] };
 
 export function App() {
+  const [errand, setErrand] = useState(arrivedFor);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [confirming, setConfirming] = useState(callback.confirming);
   const [email, setEmail] = useState('');
@@ -132,8 +143,16 @@ export function App() {
     if (loaded.session)
       return (
         <>
-          <h1>You’re signed in</h1>
-          <p className="address">{loaded.session.user.email}</p>
+          <FamilyPages
+            errand={errand}
+            onErrandDone={() => {
+              endErrand();
+              setErrand(null);
+            }}
+            act={act}
+            busy={busy !== ''}
+          />
+          <p className="signed-in address">Signed in as {loaded.session.user.email}</p>
           <button
             className="secondary"
             disabled={!!busy}
@@ -218,7 +237,7 @@ export function App() {
     return (
       <>
         <h1>Parent sign-in</h1>
-        <p>Accounts are for parents. Kids don’t need one.</p>
+        <p>{errand ? REASONS[errand.kind] : 'Accounts are for parents. Kids don’t need one.'}</p>
         {loaded.providers.length > 0 && (
           <>
             <div className="providers">

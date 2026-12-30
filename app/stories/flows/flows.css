@@ -1,0 +1,134 @@
+/* The page around the screens. The screens keep their own pages' styles. */
+:root { color-scheme: light dark; --page: #e9e7e3; --page-fg: #1d1b19; --page-muted: #5d5850; --page-line: #c9c4bb; }
+@media (prefers-color-scheme: dark) { :root { --page: #111010; --page-fg: #f1eee9; --page-muted: #aaa49a; --page-line: #3b3835; } }
+body { margin: 0; background: var(--page); color: var(--page-fg); font: 15px/1.45 system-ui, sans-serif; }
+.sequence { max-width: 1240px; margin: 0 auto; padding: 32px 24px 64px; }
+.sequence > header { max-width: 68ch; margin-bottom: 8px; }
+.sequence > header h1 { margin: 0 0 6px; font-size: 26px; line-height: 1.2; }
+.sequence > header p { margin: 0; color: var(--page-muted); }
+.steps { margin: 0; padding: 0; list-style: none; }
+.step { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 32px; padding: 28px 0; border-top: 1px solid var(--page-line); }
+.step:first-child { border-top: 0; }
+.says h2 { display: flex; gap: 10px; margin: 0 0 6px; font-size: 17px; line-height: 1.3; }
+.step-number { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--page-fg); color: var(--page); font-size: 13px; line-height: 24px; text-align: center; }
+.says p { margin: 0; }
+.sent, .stored { margin: 14px 0 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.4; }
+.sent li + li, .stored div + div { margin-top: 6px; }
+.sent b { display: block; font-weight: 600; }
+.sent li { color: var(--page-muted); }
+.sent b { color: var(--page-fg); }
+.stored { padding-top: 12px; border-top: 1px dashed var(--page-line); }
+.stored dt { font-weight: 600; }
+.stored dd { margin: 0; white-space: pre-line; color: var(--page-muted); }
+.screens { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px; min-width: 0; }
+.screen { margin: 0; }
+.screen figcaption { margin-bottom: 6px; color: var(--page-muted); font-size: 13px; }
+@media (max-width: 900px) { .step { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
+
+/* A computer: the app's window. */
+.computer-screen { position: relative; width: 416px; max-width: 100%; height: 290px; border: 1px solid var(--page-line); border-radius: 10px; }
+.computer-screen .stage { grid-row: 3; position: relative; display: flex; gap: 2px; min-height: 0; background: var(--line); }
+.computer-screen .stage > * { flex: 1; min-width: 0; background: var(--field); }
+.computer-screen .playing { display: flex; flex-direction: column; }
+.computer-screen .playing .bar { min-height: 40px; }
+.computer-screen .playing .bar-row { height: 36px; }
+.computer-screen .playing .page { display: grid; place-items: center; color: var(--muted); }
+.computer-screen .center { display: grid; align-content: center; justify-items: center; gap: 12px; padding: 14px; overflow: auto; text-align: center; }
+.computer-screen .center h3 { margin: 0; font-size: 18px; }
+.computer-screen .center p { margin: 0; max-width: 34ch; color: var(--muted); line-height: 1.4; }
+.computer-screen button.plain { height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
+.computer-screen button.strong { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.computer-screen form input { min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--fg); font: inherit; }
+.computer-screen .profile { max-width: 100%; }
+.computer-screen .profile .nickname { display: inline; }
+.computer-screen .scan { display: flex; align-items: center; gap: 20px; text-align: left; }
+.computer-screen .scan > div { display: grid; gap: 8px; justify-items: start; }
+.computer-screen .people { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.computer-screen .person { display: grid; justify-items: center; align-content: start; gap: 5px; width: 84px; padding: 8px 4px; border: 0; border-radius: 10px; background: transparent; }
+.computer-screen .person:hover { background: var(--line); }
+.computer-screen .person strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.computer-screen .lock { display: flex; align-items: center; gap: 4px; font-size: 20px; line-height: 24px; }
+.computer-screen .lock svg { width: 23px; height: 23px; }
+.computer-screen .center:not(:only-child) .person { width: 58px; }
+/* A face, as wide as --size, in its color. */
+.face { flex: none; width: var(--size); height: var(--size); border: calc(var(--size) / 12) solid; border-radius: 50%; font-size: calc(var(--size) * 0.47); line-height: calc(var(--size) * 5 / 6); text-align: center; }
+.person { --size: 48px; }
+.center:not(:only-child) .person, .who { --size: 38px; }
+.rows { --size: 32px; }
+.qr { flex: none; display: block; padding: 8px; border-radius: 8px; background: #fff; color: #000; }
+
+/* A phone: a page of bouncehou.se. */
+.phone-screen { width: 300px; min-height: 240px; border: 1px solid var(--page-line); border-radius: 26px; overflow: hidden; font-size: 15px; }
+.phone-screen main { padding: 30px 20px 24px; }
+.phone-screen h1 { font-size: 23px; }
+.phone-screen .actions { display: grid; gap: 10px; margin-top: 20px; }
+.phone-screen .danger { border-color: var(--error); color: var(--error); }
+.phone-screen fieldset { display: grid; gap: 10px; margin: 4px 0 0; padding: 0; border: 0; }
+.phone-screen legend { margin-bottom: 8px; padding: 0; font-weight: 600; }
+.phone-screen .choice { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; font-weight: 600; }
+.phone-screen .choice input { width: 18px; min-height: 18px; margin: 2px 0 0; accent-color: var(--action); }
+.phone-screen .choice small { grid-column: 2; color: var(--quiet); font-size: 13px; font-weight: 400; line-height: 1.35; }
+.phone-screen h2 { margin: 22px 0 4px; font-size: 15px; }
+.phone-screen .rows { margin: 0; padding: 0; list-style: none; }
+.phone-screen .rows li { display: flex; align-items: center; gap: 10px; min-height: 46px; }
+.phone-screen .rows li + li { border-top: 1px solid color-mix(in srgb, var(--line) 40%, transparent); }
+.phone-screen .rows span:last-child { min-width: 0; line-height: 1.25; }
+.phone-screen .rows small { display: block; color: var(--quiet); font-size: 13px; }
+.phone-screen .card { display: grid; justify-items: center; gap: 8px; margin-top: 16px; padding: 16px; border: 4px solid; border-radius: 14px; }
+.phone-screen .card strong { font-size: 20px; }
+
+/* Half a window, drawn small. */
+.computer-screen .window-buttons button { width: 34px; }
+.computer-screen .center:not(:only-child) .people { gap: 2px; }
+.computer-screen .center:not(:only-child) .person strong { font-size: 12px; white-space: nowrap; }
+
+/* The two digits, on the phone and as typed on the computer. */
+.phone-screen .two-digits { margin: 20px 0; color: var(--ink); font-size: 88px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: 0.06em; }
+.computer-screen .digits { display: flex; gap: 10px; }
+.computer-screen .digits input { width: 56px; height: 68px; padding: 0; border: 2px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); font: 700 38px/1 system-ui, sans-serif; text-align: center; }
+
+/* Matching the profiles on a computer to the family. */
+.computer-screen.large { width: 720px; height: 660px; }
+.computer-screen .match { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 20px 24px; overflow: auto; font-size: 14px; }
+.computer-screen .match h3 { margin: 0; font-size: 20px; }
+.computer-screen .match > p { margin: 0; color: var(--muted); }
+.computer-screen .match-rows { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-self: stretch; column-gap: 16px; margin: 6px 0; }
+.computer-screen .column { padding-bottom: 6px; color: var(--muted); font-size: 12px; }
+.computer-screen .match-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; padding: 8px 0; border-top: 1px solid var(--line); }
+.computer-screen .who { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.computer-screen .match small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.35; }
+.computer-screen .slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 4px; border: 1px dashed var(--line); border-radius: 10px; }
+.computer-screen .slot.open { border-color: var(--accent); }
+.computer-screen .empty { padding: 0 8px; color: var(--muted); }
+.computer-screen .profile-card { min-height: 34px; padding: 6px 12px; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-weight: 600; cursor: grab; }
+.computer-screen .profile-card[aria-pressed='true'] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.computer-screen .put { height: 34px; padding: 0 10px; border: 0; background: transparent; color: var(--fg); text-decoration: underline; }
+.computer-screen .add-child { display: flex; gap: 6px; }
+.computer-screen .add-child input { width: 140px; }
+.computer-screen .match button.strong, .computer-screen .match button.delete { align-self: flex-end; }
+.computer-screen .match button.delete { border-color: var(--danger); background: var(--danger); color: #fff; font-weight: 600; }
+.computer-screen .match .warns { padding: 0 4px; }
+.computer-screen .to-delete .slot { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.computer-screen .match :focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
+
+/* Adults and children, apart. */
+.phone-screen .group { margin-top: 16px; padding: 10px 14px 4px; border-radius: 14px; background: var(--hover); }
+.phone-screen .group h2 { margin: 0; }
+
+/* What tells whose a profile was. */
+.computer-screen .profile-card small span { display: block; }
+.computer-screen .profile-card[aria-pressed='true'] small { color: inherit; }
+
+/* A new profile: asking on a computer, and being asked on a phone. */
+.computer-screen .add-profile { padding: 5px 12px; border: 1px dashed var(--muted); border-radius: 15px; background: transparent; font-size: 12px; }
+.computer-screen .add-profile:hover { background: var(--line); }
+.computer-screen .branches { display: flex; gap: 10px; }
+.computer-screen .branches button { display: grid; gap: 4px; width: 160px; padding: 16px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.computer-screen .branches button:hover { background: var(--line); }
+.computer-screen .branches strong { font-size: 15px; }
+.computer-screen .branches small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.computer-screen .ask-form { display: grid; gap: 8px; width: 260px; }
+.computer-screen .ask-form span { display: flex; justify-content: flex-end; gap: 8px; }
+.phone-screen .asked { margin-top: 16px; padding: 14px; border: 2px solid var(--action); border-radius: 14px; }
+.phone-screen .asked p { overflow-wrap: anywhere; }
+.phone-screen .asked .actions { margin-top: 12px; }

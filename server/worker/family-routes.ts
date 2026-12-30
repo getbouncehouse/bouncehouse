@@ -1,0 +1,540 @@
+// A family's routes: a computer's, under /api/computer, and an adult's phone's.
+// Postgres knows who is in which family, and the family's own object the rest.
+// No transaction covers both, so Postgres goes first and what follows it can
+// be repeated: by the computer asking again, or by an adult's next page.
+import { createHash, randomInt } from 'node:crypto';
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { sql, type Kysely, type Transaction } from 'kysely';
+import type { EmailSender } from 'pgstencil/email';
+import { connectDatabase } from 'pgstencil/postgres';
+import { randomCode, type Adult, type NewPerson, type Sync } from './family.ts';
+import { invitationEmail, requestEmail } from './family-emails.ts';
+import type { RemoteFamily } from './family-object.ts';
+
+export interface FamilyServices {
+  origin: string;
+  databaseUrl: string;
+  email: EmailSender;
+  emailFrom: string;
+  family(id: number): RemoteFamily;
+  /** Who is signed in, by the request's cookie. */
+  user(): Promise<{ id: string; email: string } | null>;
+  /** Whether this address may start another pairing now. */
+  mayPair(): Promise<boolean>;
+}
+
+interface Member extends Adult {
+  familyId: number;
+  isAdmin: boolean;
+}
+type Db = Kysely<unknown> | Transaction<unknown>;
+type Vars = { Variables: { services: FamilyServices; db: Kysely<unknown> } };
+type Ctx = Context<Vars>;
+
+/** A refusal, with a message that can be shown as it is. */
+class Refused extends Error {
+  constructor(
+    readonly status: 400 | 401 | 403 | 404 | 409 | 410 | 429 | 502,
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+// --- What a request may hold -------------------------------------------------
+
+type Body = Record<string, unknown>;
+const bad = () => new Refused(400, 'That did not work. Try again.');
+
+async function body(c: Ctx): Promise<Body> {
+  const value: unknown = await c.req.json().catch(() => null);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw bad();
+  return value as Body;
+}
+function words(value: unknown, most: number): string {
+  if (typeof value !== 'string') throw bad();
+  // No control or direction-changing characters: names go in emails and on other people's screens.
+  const text = value.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ').trim();
+  if (!text || [...text].length > most) throw bad();
+  return text;
+}
+const nameOf = (value: unknown) => words(value, 40);
+function number(value: unknown, least = 1, most = 2 ** 31 - 1): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < least || value > most) throw bad();
+  return value;
+}
+function list<T>(value: unknown, most: number, each: (one: unknown) => T): T[] {
+  if (!Array.isArray(value) || value.length > most) throw bad();
+  return value.map(each);
+}
+/** Exactly this many bytes, in base64url. */
+function bytes(value: unknown, length: number): string {
+  if (typeof value !== 'string' || Buffer.from(value, 'base64url').length !== length || !/^[\w-]+$/.test(value)) throw bad();
+  return Buffer.from(value, 'base64url').toString('base64url');
+}
+function address(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 254 || !/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(value.trim()))
+    throw new Refused(400, 'Check the email address.');
+  return value.trim().toLowerCase();
+}
+const object = (value: unknown) => {
+  if (typeof value !== 'object' || value === null) throw bad();
+  return value as Body;
+};
+const look = (value: Body) => ({ avatar: words(value.avatar, 16), color: number(value.color, 0, 0xffffff) });
+function person(value: unknown): NewPerson {
+  const one = object(value);
+  return { playerKey: bytes(one.playerKey, 16), name: nameOf(one.name), ...look(one) };
+}
+const systemOf = (value: Body) => ({ os: words(value.os, 80), version: words(value.version, 40) });
+const id = (c: Ctx) => number(Number(c.req.param('id')));
+
+const hash = (code: string) => createHash('sha256').update(Buffer.from(code, 'base64url')).digest();
+
+// --- Who is asking -------------------------------------------------------------
+
+/** The hash of the token a computer sends. Its routes read no cookie, so they need no `Origin`. */
+function tokenHash(c: Ctx): Buffer {
+  const token = c.req.header('authorization')?.match(/^Bearer ([\w-]{43})$/)?.[1];
+  if (!token) throw new Refused(401, 'This computer is not in a family.', 'unknown');
+  return hash(token);
+}
+function joined<T extends { state: string }>(answer: T): Exclude<T, { state: 'unknown' | 'removed' }> {
+  // Only `removed` tells a computer to erase itself.
+  if (answer.state === 'removed') throw new Refused(410, 'An adult removed this computer from the family.', 'removed');
+  if (answer.state === 'unknown') throw new Refused(401, 'This computer is not in this family.', 'unknown');
+  return answer as Exclude<T, { state: 'unknown' | 'removed' }>;
+}
+
+async function signedIn(c: Ctx) {
+  const user = await c.var.services.user();
+  if (!user) throw new Refused(401, 'Sign in first.');
+  return user;
+}
+async function memberOf(db: Db, userId: string): Promise<Member | undefined> {
+  const { rows } = await sql<Member>`
+    SELECT id, name, family_id AS "familyId", is_admin AS "isAdmin" FROM adult WHERE user_id = ${userId}`.execute(db);
+  return rows[0];
+}
+async function member(c: Ctx): Promise<Member> {
+  const found = await memberOf(c.var.db, (await signedIn(c)).id);
+  if (!found) throw new Refused(404, 'You are not in a family yet.');
+  return found;
+}
+const onlyAdmins = () => new Refused(403, 'Only an admin of the family can do that.', 'admin');
+async function admin(c: Ctx): Promise<Member> {
+  const found = await member(c);
+  if (!found.isAdmin) throw onlyAdmins();
+  return found;
+}
+async function adultsOf(db: Db, familyId: number) {
+  const { rows } = await sql<Adult & { isAdmin: boolean; email: string }>`
+    SELECT a.id, a.name, a.is_admin AS "isAdmin", u.email FROM adult a JOIN "user" u ON u.id = a.user_id
+    WHERE a.family_id = ${familyId} ORDER BY a.id`.execute(db);
+  return rows;
+}
+const plain = (adults: Adult[]): Adult[] => adults.map(({ id, name }) => ({ id, name }));
+/** Holds off anything else that would put this user in a family, until the transaction ends. */
+const lockUser = (db: Db, userId: string) => sql`SELECT 1 FROM "user" WHERE id = ${userId} FOR UPDATE`.execute(db);
+
+/** What someone new is called until they say: their provider's name for them, or the start of their address. */
+async function firstName(db: Db, user: { id: string; email: string }) {
+  const { rows } = await sql<{ name: string }>`SELECT name FROM "user" WHERE id = ${user.id}`.execute(db);
+  return [...(rows[0]?.name.trim() || user.email.split('@')[0]!)].slice(0, 40).join('');
+}
+
+interface Pairing {
+  id: string;
+  device_name: string;
+  user_id: string | null;
+  digits: number | null;
+  verified: boolean;
+  family_id: number | null;
+}
+const stateOf = (one: Pairing) =>
+  one.family_id !== null ? 'joined' : one.verified ? 'verified' : one.digits !== null ? 'claimed' : 'waiting';
+async function pairing(db: Db, token: Buffer, lock = false): Promise<Pairing> {
+  const { rows } = await sql<Pairing>`
+    SELECT id, device_name, user_id, digits, verified, family_id FROM pairing
+    WHERE token_hash = ${token} AND expires_at > now() ${lock ? sql`FOR UPDATE` : sql``}`.execute(db);
+  if (!rows[0]) throw new Refused(404, 'That code ran out. Show a new QR code on the computer.', 'ended');
+  return rows[0];
+}
+
+/** Sends an invitation, or a new link in place of an earlier one to the same address. */
+async function invite(c: Ctx, by: Member, to: { name: string; email: string; makesAdmin: boolean }) {
+  const { services, db } = c.var;
+  if (!(await services.family(by.familyId).mayEmail('invitation')))
+    throw new Refused(429, 'That’s a lot of invitations for one day. Try again tomorrow.');
+  const code = randomCode(32);
+  await sql`DELETE FROM invitation WHERE expires_at < now()`.execute(db);
+  await sql`
+    INSERT INTO invitation (family_id, invited_by, name, email, makes_admin, code_hash, expires_at)
+    VALUES (${by.familyId}, ${by.id}, ${to.name}, ${to.email}, ${to.makesAdmin}, ${hash(code)}, now() + interval '7 days')
+    ON CONFLICT (family_id, email) DO UPDATE SET invited_by = excluded.invited_by, name = excluded.name,
+      makes_admin = excluded.makes_admin, code_hash = excluded.code_hash, expires_at = excluded.expires_at`.execute(db);
+  try {
+    await services.email.send(
+      invitationEmail({ from: services.emailFrom, origin: services.origin, to: to.email, by: by.name, code }),
+    );
+  } catch {
+    throw new Refused(502, 'The email could not be sent. Try again.');
+  }
+}
+
+// --- The routes ------------------------------------------------------------------
+
+export function familyRoutes(services: (c: Context) => FamilyServices) {
+  const app = new Hono<Vars>();
+  app.use('*', bodyLimit({ maxSize: 64 * 1024 }));
+  app.use('*', async (c, next) => {
+    const now = services(c);
+    // A browser attaches the login to a subdomain's requests too.
+    if (c.req.method !== 'GET' && !c.req.path.startsWith('/api/computer/') && c.req.header('origin') !== now.origin)
+      throw new Refused(403, 'That did not work. Try again.');
+    const db = connectDatabase<unknown>(now.databaseUrl);
+    c.set('services', now);
+    c.set('db', db);
+    try {
+      await next();
+    } finally {
+      await db.destroy();
+    }
+  });
+  app.onError((error, c) =>
+    error instanceof Refused
+      ? c.json({ message: error.message, ...(error.code ? { code: error.code } : {}) }, error.status)
+      : c.json({ message: 'Bounce House is having trouble. Try again in a few minutes.' }, 503),
+  );
+
+  // --- A computer, before it is in a family ---
+
+  app.post('/api/computer/pairing', async (c) => {
+    const token = tokenHash(c);
+    const name = nameOf((await body(c)).name);
+    if (!(await c.var.services.mayPair())) throw new Refused(429, 'Too many tries. Wait a minute, then try again.');
+    await sql`DELETE FROM pairing WHERE expires_at < now()`.execute(c.var.db);
+    await sql`
+      INSERT INTO pairing (token_hash, device_name, expires_at) VALUES (${token}, ${name}, now() + interval '10 minutes')
+      ON CONFLICT (token_hash) DO NOTHING`.execute(c.var.db);
+    return c.json({ code: token.toString('base64url') }, 201);
+  });
+
+  /** Never says what the digits are: whoever typed them has seen the phone. */
+  app.get('/api/computer/pairing', async (c) => {
+    return c.json({ state: stateOf(await pairing(c.var.db, tokenHash(c))) });
+  });
+
+  app.delete('/api/computer/pairing', async (c) => {
+    await sql`DELETE FROM pairing WHERE token_hash = ${tokenHash(c)} AND family_id IS NULL`.execute(c.var.db);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/pairing/digits', async (c) => {
+    const token = tokenHash(c);
+    const { digits } = await body(c);
+    if (typeof digits !== 'string' || !/^\d\d$/.test(digits)) throw bad();
+    const claimed = await c.var.db.transaction().execute(async (db) => {
+      const found = await pairing(db, token, true);
+      if (found.digits === null) throw new Refused(409, 'Scan the QR code with your phone first.', 'waiting');
+      // A computer that has joined, and may have been removed since, learns no more here.
+      if (found.family_id !== null) throw new Refused(409, 'This computer has already joined.', 'joined');
+      // Asked again after a lost answer: the same answer, and no more time.
+      if (found.verified) return found;
+      if (found.digits !== Number(digits)) {
+        await sql`DELETE FROM pairing WHERE id = ${found.id}`.execute(db);
+        return null;
+      }
+      await sql`UPDATE pairing SET verified = true, expires_at = now() + interval '10 minutes' WHERE id = ${found.id}`.execute(db);
+      return found;
+    });
+    if (!claimed) throw new Refused(403, 'That’s not the number. Show a new QR code and scan it again.', 'wrong');
+    const { rows } = await sql<{ id: string; email: string }>`SELECT id, email FROM "user" WHERE id = ${claimed.user_id}`.execute(c.var.db);
+    const you = await memberOf(c.var.db, claimed.user_id!);
+    if (!you) return c.json({ you: null, name: await firstName(c.var.db, rows[0]!), isAdmin: true, profiles: [] });
+    const profiles = await c.var.services.family(you.familyId).people(plain(await adultsOf(c.var.db, you.familyId)));
+    const yours = profiles.find((profile) => profile.adultId === you.id);
+    // Removed since Postgres was read. Asked again, it says so too.
+    if (!yours) throw new Refused(409, 'Your family has changed. Try again.', 'changed');
+    return c.json({ you: yours.id, name: you.name, isAdmin: you.isAdmin, profiles });
+  });
+
+  app.post('/api/computer/pairing/finish', async (c) => {
+    const token = tokenHash(c);
+    const input = await body(c);
+    const system = systemOf(input);
+    const you = input.you === null || input.you === undefined ? null : person(input.you);
+    const children = list(input.children, 20, person);
+    const known = list(input.known, 100, (one) => number(one));
+    const keys = [...children, ...(you ? [you] : [])].map((one) => one.playerKey);
+    if (new Set(keys).size !== keys.length) throw bad();
+    const { adult, name } = await c.var.db.transaction().execute(async (db) => {
+      const found = await pairing(db, token, true);
+      if (!found.verified) throw new Refused(409, 'Type the number on your phone first.', 'claimed');
+      await lockUser(db, found.user_id!);
+      let adult = await memberOf(db, found.user_id!);
+      // A retry stays with the family it began to join.
+      if (found.family_id !== null && adult?.familyId !== found.family_id) throw new Refused(409, 'Your family has changed. Show a new QR code.', 'changed');
+      if (!adult) {
+        if (!you) throw bad();
+        const { rows } = await sql<Member>`
+          WITH made AS (INSERT INTO family DEFAULT VALUES RETURNING id)
+          INSERT INTO adult (family_id, user_id, name, is_admin) SELECT id, ${found.user_id}, ${you.name}, true FROM made
+          RETURNING id, name, family_id AS "familyId", is_admin AS "isAdmin"`.execute(db);
+        adult = rows[0]!;
+      }
+      // A retry was let through the first time.
+      if (children.length && !adult.isAdmin && found.family_id === null) throw onlyAdmins();
+      // Kept, so that a computer that lost the answer can still ask which family this was.
+      await sql`UPDATE pairing SET family_id = ${adult.familyId}, expires_at = now() + interval '30 days' WHERE id = ${found.id}`.execute(db);
+      return { adult, name: found.device_name };
+    });
+    const answer = await c.var.services.family(adult.familyId).join({
+      tokenHash: token.toString('base64url'),
+      name,
+      ...system,
+      adult: { id: adult.id, name: adult.name },
+      you,
+      children,
+      known,
+    });
+    if (answer.state === 'changed') {
+      // Not joined after all, so the adult can match again.
+      await sql`UPDATE pairing SET family_id = NULL, expires_at = now() + interval '10 minutes' WHERE token_hash = ${token}`.execute(c.var.db);
+      throw new Refused(409, 'Your family has changed. Match the profiles again.', 'changed');
+    }
+    const { state: _, ...result } = joined(answer);
+    return c.json({ familyId: adult.familyId, ...result });
+  });
+
+  // --- A computer in a family. None of these but a request reads Postgres. ---
+
+  const computer = async (c: Ctx) => {
+    const token = tokenHash(c).toString('base64url');
+    const input = await body(c);
+    return { token, input, familyId: number(input.familyId), family: c.var.services.family(number(input.familyId)) };
+  };
+
+  app.post('/api/computer/sync', async (c) => {
+    const { token, input, family } = await computer(c);
+    const changed: Sync['changed'] = list(input.changed, 100, (value) => {
+      const one = object(value);
+      return { id: number(one.id), ...look(one), lastChangedMs: number(one.lastChangedMs, 0, Number.MAX_SAFE_INTEGER) };
+    });
+    const { state: _, ...answer } = joined(await family.sync(token, { ...systemOf(input), changed }));
+    return c.json(answer);
+  });
+
+  app.post('/api/computer/requests', async (c) => {
+    const { token, input, family, familyId } = await computer(c);
+    const name = nameOf(input.name);
+    const email = input.email === null || input.email === undefined ? null : address(input.email);
+    const answer = joined(await family.request(token, name, email));
+    if (answer.state === 'full') throw new Refused(429, 'An adult has a few requests to answer first.');
+    // The request stands without its email: an admin sees it on their page.
+    if (answer.notify) {
+      const { services } = c.var;
+      const admins = (await adultsOf(c.var.db, familyId)).filter((adult) => adult.isAdmin);
+      await Promise.allSettled(
+        admins.map((to) =>
+          services.email.send(
+            requestEmail({ from: services.emailFrom, origin: services.origin, to: to.email, name, email, computer: answer.computer }),
+          ),
+        ),
+      );
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/openings', async (c) => {
+    const { token, input, family } = await computer(c);
+    const answer = joined(await family.askToOpen(token, number(input.profileId)));
+    if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
+    return c.json({ code: answer.code }, 201);
+  });
+
+  app.post('/api/computer/openings/check', async (c) => {
+    const { token, input, family } = await computer(c);
+    const answer = joined(await family.checkOpening(token, bytes(input.code, 16)));
+    if (answer.state === 'gone') throw new Refused(404, 'That code ran out.', 'ended');
+    return c.json(answer);
+  });
+
+  // --- An adult's phone: joining ---
+
+  const claimedBy = (found: Pairing, userId: string) => {
+    if (found.user_id !== null && found.user_id !== userId)
+      throw new Refused(409, 'That code is already in use. Press Cancel on the computer, then scan the new QR code.', 'taken');
+    return {
+      computer: found.device_name,
+      state: stateOf(found),
+      digits: found.digits !== null && !found.verified ? String(found.digits).padStart(2, '0') : null,
+    };
+  };
+
+  /** Only looks: opening a link starts nothing. */
+  app.get('/api/pairing/:code', async (c) => {
+    const user = await signedIn(c);
+    return c.json(claimedBy(await pairing(c.var.db, Buffer.from(bytes(c.req.param('code'), 32), 'base64url')), user.id));
+  });
+
+  app.post('/api/pairing/:code/claim', async (c) => {
+    const user = await signedIn(c);
+    const token = Buffer.from(bytes(c.req.param('code'), 32), 'base64url');
+    const found = await c.var.db.transaction().execute(async (db) => {
+      const found = await pairing(db, token, true);
+      if (found.user_id !== null) return found;
+      const digits = randomInt(100);
+      await sql`UPDATE pairing SET user_id = ${user.id}, digits = ${digits} WHERE id = ${found.id}`.execute(db);
+      return { ...found, user_id: user.id, digits };
+    });
+    return c.json(claimedBy(found, user.id));
+  });
+
+  // --- An adult's phone: the family ---
+
+  app.get('/api/family', async (c) => {
+    const user = await signedIn(c);
+    const you = await memberOf(c.var.db, user.id);
+    if (!you) return c.json(null);
+    const adults = await adultsOf(c.var.db, you.familyId);
+    const { profiles, computers, requests } = await c.var.services.family(you.familyId).overview(plain(adults));
+    const invitations = you.isAdmin
+      ? (await sql<{ name: string; email: string }>`
+          SELECT name, email FROM invitation WHERE family_id = ${you.familyId} AND expires_at > now() ORDER BY id`.execute(c.var.db)).rows
+      : [];
+    const admins = new Set(adults.filter((adult) => adult.isAdmin).map((adult) => adult.id));
+    return c.json({
+      isAdmin: you.isAdmin,
+      adults: profiles
+        .filter((one) => one.adultId !== null)
+        .map(({ id, name, avatar, color, kidSafe, adultId }) => ({ id, name, avatar, color, kidSafe, you: adultId === you.id, isAdmin: admins.has(adultId!) })),
+      children: profiles
+        .filter((one) => one.isChild)
+        .map(({ id, name, avatar, color, cardCode }) => ({ id, name, avatar, color, cardCode })),
+      computers,
+      requests: you.isAdmin ? requests : [],
+      invitations,
+    });
+  });
+
+  const familyOf = (c: Ctx, one: Member) => c.var.services.family(one.familyId);
+  const done = (c: Ctx, ok: boolean) => {
+    if (!ok) throw new Refused(404, 'That is no longer there.');
+    return c.json({ ok: true });
+  };
+
+  app.post('/api/family/children', async (c) => {
+    const you = await admin(c);
+    return c.json({ id: await familyOf(c, you).addChild(nameOf((await body(c)).name)) }, 201);
+  });
+  app.patch('/api/family/profiles/:id', async (c) => {
+    const you = await member(c);
+    const input = await body(c);
+    if (input.kidSafe !== undefined && typeof input.kidSafe !== 'boolean') throw bad();
+    return done(
+      c,
+      await familyOf(c, you).edit(id(c), {
+        ...(input.name === undefined ? {} : { name: nameOf(input.name) }),
+        ...(input.kidSafe === undefined ? {} : { kidSafe: input.kidSafe }),
+      }),
+    );
+  });
+  app.put('/api/family/children/:id/card', async (c) => done(c, await familyOf(c, await member(c)).setCard(id(c), true)));
+  app.delete('/api/family/children/:id/card', async (c) => done(c, await familyOf(c, await member(c)).setCard(id(c), false)));
+  app.delete('/api/family/children/:id', async (c) => done(c, await familyOf(c, await admin(c)).removeChild(id(c))));
+  app.delete('/api/family/adults/:id', async (c) => {
+    const you = await admin(c);
+    const family = familyOf(c, you);
+    const adultId = (await family.people([])).find((profile) => profile.id === id(c))?.adultId ?? null;
+    if (adultId === null) return done(c, false);
+    if (adultId === you.id) throw new Refused(409, 'You can’t remove yourself. Another admin can.');
+    await c.var.db.transaction().execute(async (db) => {
+      // One at a time, so that two admins removing each other leaves one.
+      await sql`SELECT 1 FROM family WHERE id = ${you.familyId} FOR UPDATE`.execute(db);
+      const { rows } = await sql`SELECT 1 FROM adult WHERE id = ${you.id} AND is_admin`.execute(db);
+      if (!rows.length) throw onlyAdmins();
+      await sql`DELETE FROM adult WHERE id = ${adultId} AND family_id = ${you.familyId}`.execute(db);
+    });
+    // Should this fail, the profile is still listed, and removing it again finishes.
+    return done(c, await family.removeAdult(adultId));
+  });
+  app.delete('/api/family/computers/:id', async (c) => done(c, await familyOf(c, await member(c)).removeComputer(id(c))));
+
+  app.post('/api/family/requests/:id', async (c) => {
+    const you = await admin(c);
+    const { yes } = await body(c);
+    if (typeof yes !== 'boolean') throw bad();
+    const family = familyOf(c, you);
+    const answer = await family.answer(id(c), yes);
+    if (answer.state === 'gone') throw new Refused(409, 'Another admin has answered that.', 'gone');
+    if (answer.state === 'invite') {
+      await invite(c, you, { name: answer.name, email: answer.email, makesAdmin: false });
+      await family.invited(id(c));
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/family/invitations', async (c) => {
+    const you = await admin(c);
+    const input = await body(c);
+    if (typeof input.makesAdmin !== 'boolean') throw bad();
+    await invite(c, you, { name: nameOf(input.name), email: address(input.email), makesAdmin: input.makesAdmin });
+    return c.json({ ok: true }, 201);
+  });
+
+  // --- An adult's phone: an invitation ---
+
+  const invitation = async (db: Db, code: unknown, lock = false) => {
+    const { rows } = await sql<{ id: number; family_id: number; name: string; makes_admin: boolean; by: string }>`
+      SELECT i.id, i.family_id, i.name, i.makes_admin, a.name AS by FROM invitation i JOIN adult a ON a.id = i.invited_by
+      WHERE i.code_hash = ${hash(bytes(code, 32))} AND i.expires_at > now() ${lock ? sql`FOR UPDATE OF i` : sql``}`.execute(db);
+    return rows[0];
+  };
+  const inFamily = () => new Refused(409, 'You are already in a family, and can only be in one.', 'member');
+  const noInvitation = () => new Refused(404, 'That invitation was used, replaced or ran out. Ask for a new one.', 'ended');
+
+  app.post('/api/invitation', async (c) => {
+    const user = await signedIn(c);
+    const { code } = await body(c);
+    if (await memberOf(c.var.db, user.id)) throw inFamily();
+    const found = await invitation(c.var.db, code);
+    if (!found) throw noInvitation();
+    return c.json({ by: found.by, makesAdmin: found.makes_admin, email: user.email });
+  });
+
+  app.post('/api/invitation/accept', async (c) => {
+    const user = await signedIn(c);
+    const { code } = await body(c);
+    const familyId = await c.var.db.transaction().execute(async (db) => {
+      await lockUser(db, user.id);
+      if (await memberOf(db, user.id)) throw inFamily();
+      const found = await invitation(db, code, true);
+      if (!found) throw noInvitation();
+      await sql`INSERT INTO adult (family_id, user_id, name, is_admin) VALUES (${found.family_id}, ${user.id}, ${found.name}, ${found.makes_admin})`.execute(db);
+      await sql`DELETE FROM invitation WHERE id = ${found.id}`.execute(db);
+      return found.family_id;
+    });
+    // Should this fail, their page makes the profile when it next loads.
+    await c.var.services.family(familyId).people(plain(await adultsOf(c.var.db, familyId)));
+    return c.json({ ok: true });
+  });
+
+  // --- An adult's phone: opening their own profile ---
+
+  const opening = async (c: Ctx, approve: boolean) => {
+    const you = await member(c);
+    const found = await familyOf(c, you).opening(you.id, bytes((await body(c)).code, 16), approve);
+    if (!found) throw new Refused(404, 'That code ran out, or is for someone else’s profile.', 'ended');
+    return c.json(found);
+  };
+  app.post('/api/opening', (c) => opening(c, false));
+  app.post('/api/opening/approve', (c) => opening(c, true));
+
+  return app;
+}
+
+/** The paths `familyRoutes` answers. */
+export const FAMILY_PATHS = ['/api/computer/*', '/api/pairing/*', '/api/family/*', '/api/family', '/api/invitation/*', '/api/invitation', '/api/opening/*', '/api/opening'];

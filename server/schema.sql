@@ -60,6 +60,121 @@ CREATE TABLE public.account (
 
 
 --
+-- Name: adult; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.adult (
+    id integer NOT NULL,
+    family_id integer NOT NULL,
+    user_id text NOT NULL,
+    name text NOT NULL,
+    is_admin boolean NOT NULL
+);
+
+
+--
+-- Name: adult_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.adult ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.adult_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: family; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.family (
+    id integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: family_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.family ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.family_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: invitation; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.invitation (
+    id integer NOT NULL,
+    family_id integer NOT NULL,
+    invited_by integer NOT NULL,
+    name text NOT NULL,
+    email text NOT NULL,
+    makes_admin boolean NOT NULL,
+    code_hash bytea NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: invitation_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.invitation ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.invitation_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: pairing; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.pairing (
+    id bigint NOT NULL,
+    token_hash bytea NOT NULL,
+    device_name text NOT NULL,
+    user_id text,
+    digits smallint,
+    verified boolean DEFAULT false NOT NULL,
+    family_id integer,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT pairing_check CHECK (((user_id IS NULL) = (digits IS NULL))),
+    CONSTRAINT pairing_check1 CHECK (((NOT verified) OR (digits IS NOT NULL))),
+    CONSTRAINT pairing_check2 CHECK (((family_id IS NULL) OR verified)),
+    CONSTRAINT pairing_digits_check CHECK (((digits >= 0) AND (digits <= 99)))
+);
+
+
+--
+-- Name: pairing_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.pairing ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.pairing_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: pgmigrations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -196,6 +311,78 @@ ALTER TABLE ONLY public.account
 
 
 --
+-- Name: adult adult_family_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adult
+    ADD CONSTRAINT adult_family_id_id_key UNIQUE (family_id, id);
+
+
+--
+-- Name: adult adult_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adult
+    ADD CONSTRAINT adult_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: adult adult_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adult
+    ADD CONSTRAINT adult_user_id_key UNIQUE (user_id);
+
+
+--
+-- Name: family family_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.family
+    ADD CONSTRAINT family_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: invitation invitation_code_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invitation
+    ADD CONSTRAINT invitation_code_hash_key UNIQUE (code_hash);
+
+
+--
+-- Name: invitation invitation_family_id_email_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invitation
+    ADD CONSTRAINT invitation_family_id_email_key UNIQUE (family_id, email);
+
+
+--
+-- Name: invitation invitation_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invitation
+    ADD CONSTRAINT invitation_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: pairing pairing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pairing
+    ADD CONSTRAINT pairing_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: pairing pairing_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pairing
+    ADD CONSTRAINT pairing_token_hash_key UNIQUE (token_hash);
+
+
+--
 -- Name: pgmigrations pgmigrations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -298,6 +485,20 @@ CREATE INDEX "account_userId_idx" ON public.account USING btree ("userId");
 
 
 --
+-- Name: invitation_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX invitation_expiry ON public.invitation USING btree (expires_at);
+
+
+--
+-- Name: pairing_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX pairing_expiry ON public.pairing USING btree (expires_at);
+
+
+--
 -- Name: pgstencil_auth_limit_expiry; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -338,6 +539,46 @@ CREATE TRIGGER pgstencil_session_policy BEFORE INSERT ON public.session FOR EACH
 
 ALTER TABLE ONLY public.account
     ADD CONSTRAINT "account_userId_fkey" FOREIGN KEY ("userId") REFERENCES public."user"(id) ON DELETE CASCADE;
+
+
+--
+-- Name: adult adult_family_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adult
+    ADD CONSTRAINT adult_family_id_fkey FOREIGN KEY (family_id) REFERENCES public.family(id) ON DELETE CASCADE;
+
+
+--
+-- Name: adult adult_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.adult
+    ADD CONSTRAINT adult_user_id_fkey FOREIGN KEY (user_id) REFERENCES public."user"(id) ON DELETE CASCADE;
+
+
+--
+-- Name: invitation invitation_family_id_invited_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.invitation
+    ADD CONSTRAINT invitation_family_id_invited_by_fkey FOREIGN KEY (family_id, invited_by) REFERENCES public.adult(family_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: pairing pairing_family_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pairing
+    ADD CONSTRAINT pairing_family_id_fkey FOREIGN KEY (family_id) REFERENCES public.family(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pairing pairing_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pairing
+    ADD CONSTRAINT pairing_user_id_fkey FOREIGN KEY (user_id) REFERENCES public."user"(id) ON DELETE CASCADE;
 
 
 --

@@ -1,4 +1,4 @@
 {
-  "migrations": ["node_modules/@pgstencil/auth/better-auth-migrations"],
+  "migrations": ["node_modules/@pgstencil/auth/better-auth-migrations", "migrations"],
   "schema": "schema.sql"
 }
