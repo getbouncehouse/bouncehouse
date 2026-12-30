@@ -5,9 +5,8 @@
   "scripts": {
     "dev": "tsx --env-file-if-exists=.env worker/dev.ts",
     "typecheck": "tsc",
-    "test": "tsc && vitest run",
+    "test": "tsc && node --test scripts/*.test.mjs && vitest run",
     "build": "tsc && vite build && wrangler deploy --dry-run --outdir dist/worker",
-    "deploy": "tsc && vite build && wrangler deploy",
     "db:migrate": "pgstencil migrate --require-database-url",
     "db:status": "pgstencil status --require-database-url",
     "apple-secret": "node scripts/apple-secret.mjs"

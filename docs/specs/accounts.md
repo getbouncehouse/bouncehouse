@@ -28,12 +28,25 @@ Source of truth: `app` in `server/worker/app.ts`; `takeErrand` in `server/src/er
 
 ## Deploying
 
-`pnpm -C server run deploy` builds the page and deploys the Worker by hand; CI only tests. Migrations run first, with `pnpm -C server db:migrate --env-file .env.production`.
+Run the **Server production** workflow from `main`: `gh workflow run server-production.yml --ref main`. It tests, waits for an admin's approval, backs up the database, migrates, deploys, checks what is live, and tags the commit `server/` and the date.
 
-- **Must deploy from an up-to-date `main`.** An older one also withdraws the newest update (`docs/specs/release.md` -> "Update manifest").
+- **Must deploy only by the workflow**, so the newest `server/` tag is what is live.
+- **Must tag only what the live check passed, and never move or delete a tag.** The tag job can be rerun alone.
+- **Never deploy a commit that lacks an earlier deployment**: it would withdraw the newest update (`docs/specs/release.md` -> "Update manifest"). Undo a change by reverting it on `main`.
+- **Must keep each migration working with the Worker before it**, which stays if the deploy fails.
+- **Must encrypt a backup, and restore it from the encrypted copy, before migrating.** It is an artifact of the run for 30 days, which anyone can download, so its key must be post-quantum. It holds Postgres only, not the families' Durable Objects.
+- **Never edit or remove a deployed Durable Object migration** in `server/wrangler.jsonc`.
 - **Never recreate the database under the families' Durable Objects.** Each is named by its family's number in Postgres, and a number given again would open an old family.
 - **Must keep Hyperdrive's query caching off**, or a revoked login keeps working.
 - **Must give migrations Neon's direct connection string**, never the pooled one.
 - **Must replace Apple's client secret before 180 days**: it is a signed token, made by `server/scripts/apple-secret.mjs`, and Apple sign-in stops when it expires. Microsoft's expires too, on the date chosen when it was made.
 
-The Worker's secrets are `AUTH_SECRET`, `POSTMARK_SERVER_TOKEN`, and `<PROVIDER>_CLIENT_ID` and `<PROVIDER>_CLIENT_SECRET` for each provider. A provider's callback is `https://bouncehou.se/api/auth/callback/<provider>`.
+Source of truth: `.github/workflows/server-production.yml`; `preflight` and `smoke` in `server/scripts/production.mjs`; `backup` in `server/scripts/production-backup.mjs`; `recordDeployment` in `server/scripts/production-tag.mjs`.
+
+### One-time setup
+
+- **The Worker's secrets**, set with `wrangler secret put` and never in GitHub: `AUTH_SECRET`, `POSTMARK_SERVER_TOKEN`, and `<PROVIDER>_CLIENT_ID` and `<PROVIDER>_CLIENT_SECRET` for each provider. A provider's callback is `https://bouncehou.se/api/auth/callback/<provider>`.
+- **The Cloudflare account's `workers.dev` name**, `bouncehouse`: Cloudflare refuses a Worker with a Durable Object until the account has one. Nothing is served there.
+- **The `server-production` environment** admits only `main` and needs an admin's approval, which admins can't bypass. Its secrets are `DATABASE_URL`; `CLOUDFLARE_API_TOKEN`, which may edit Workers and the `bouncehou.se` zone's routes, and read Hyperdrive; and `BACKUP_AGE_IDENTITY`, from `age-keygen -pq`. **Must keep that key in a password manager too**: GitHub never shows it again, and no backup opens without it.
+- **The `server-release-tag` environment** admits only `main`. It holds the tagger App's `SERVER_TAG_APP_CLIENT_ID` variable and `SERVER_TAG_APP_PRIVATE_KEY` secret.
+- **The tagger**, a private GitHub App with Contents write, installed on this repository alone. **Must let it past the rule on creating `server/` tags and no other**, and never let GitHub Actions or the bot past any.

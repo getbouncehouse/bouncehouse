@@ -114,6 +114,16 @@ test('only providers with credentials are offered', async () => {
   expect((await parent.post('sign-in/social', { provider: 'facebook' })).ok).toBe(false);
 });
 
+test('what a deploy is checked by: the revision, and a database lookup that needs no login', async () => {
+  const { worker } = await start();
+  const health = await worker.dispatchFetch(`${origin}/api/health`);
+  expect(await health.json()).toEqual({ ok: true, revision: 'a'.repeat(40) });
+  const unknown = await worker.dispatchFetch(`${origin}/api/computer/pairing`, {
+    headers: { authorization: `Bearer ${'a'.repeat(43)}` },
+  });
+  expect(await unknown.json()).toMatchObject({ code: 'ended' });
+});
+
 test('the update manifest is served as deployed, and is missing rather than the page', async () => {
   const path = '/desktop-latest.json';
   const none = await start();
