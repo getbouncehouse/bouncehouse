@@ -53,7 +53,7 @@ The computer sends the family's number and its token, its OS, its version, and e
 - **Must take an adult's own phone to open their profile** on a computer of the family: they scan a QR code and approve, without digits (rationale). An approval works once, within 10 minutes of asking.
 - **Must let only an admin add or delete people**: invite or remove an adult, add or remove a child, and answer a request. A computer another adult joins may match profiles to people, but adds nobody.
 - **Must keep an admin in every family.** An admin removes any adult but themselves.
-- **Must delete a removed adult's profile everywhere**, as a child's, and never let a list of adults read before the removal bring it back. They keep their sign-in, and may join another family.
+- **Must delete a removed adult's profile everywhere**, as a child's, and never let a list of adults read before the removal bring it back. They keep their sign-in, and may join another family. **Never remove the computers they joined.**
 - **Must invite an adult by email.** The adult who starts a family is its admin. An invitation is an emailed link that works once, for 7 days, with any sign-in; a newer one to the same address replaces it, and it is refused for someone who is in a family.
 - **Must show which account will join** before an invitation is accepted.
 - **Must let anyone at a computer of the family ask for a new profile**, a child's with a name or an adult's with a name and an email address. The admins are emailed, and nothing is added or sent to that address before one says yes: then a child's profile is made, and an adult is invited, not as an admin. A request ends after 7 days.
