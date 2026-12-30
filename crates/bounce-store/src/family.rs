@@ -22,7 +22,6 @@ pub struct FamilyProfile {
     pub id: i64,
     pub player_key: [u8; 16],
     pub is_child: bool,
-    pub adult_id: Option<i64>,
     pub kid_safe: bool,
     pub name: String,
     pub card_code: Option<[u8; 16]>,
@@ -91,12 +90,10 @@ impl Store {
             return Err(Error::BadAnswer);
         }
         let tx = self.conn.transaction()?;
-        for profile in crate::profiles(&tx)? {
-            match joined.keep.iter().find(|(here, _)| *here == profile.id) {
-                Some((here, person)) => tx.execute("UPDATE profile SET family_profile_id = ?2 WHERE id = ?1", [here, person])?,
-                None => tx.execute("DELETE FROM profile WHERE id = ?1", [profile.id])?,
-            };
+        for (here, person) in &joined.keep {
+            tx.execute("UPDATE profile SET family_profile_id = ?2 WHERE id = ?1", [here, person])?;
         }
+        // Deletes the rest: they have no number in the family.
         take(&tx, &joined.profiles, &HashMap::new())?;
         tx.execute("UPDATE pane SET profile_id = NULL", [])?;
         tx.execute("DELETE FROM site_tally", [])?;
@@ -120,19 +117,44 @@ impl Store {
 
     /// Takes the server's profiles as they are, removing those it does not
     /// list. Only a look changed here since `sent` was read stays, for the
-    /// next sync to send. True if anything changed.
+    /// next sync to send. True if a profile changed. Writes nothing when nothing
+    /// is new, as at almost every sync.
     pub fn take_profiles(&mut self, name: &str, profiles: &[FamilyProfile], sent: &[FamilyLook]) -> Result<bool> {
         check(profiles)?;
         if self.membership()?.is_none() {
             return Err(Error::BadAnswer);
         }
-        let before = (self.profiles()?, self.device_name()?);
+        if self.device_name()? == name && self.family_profiles()? == as_kept(profiles) {
+            return Ok(false);
+        }
+        let before = self.profiles()?;
         let sent = sent.iter().map(|look| (look.id, look.last_changed_ms)).collect();
         let tx = self.conn.transaction()?;
         take(&tx, profiles, &sent)?;
         tx.execute("UPDATE this_device SET name = ?1", [name])?;
         tx.commit()?;
-        Ok(before != (self.profiles()?, self.device_name()?))
+        Ok(before != self.profiles()?)
+    }
+
+    /// Every profile here in the server's terms, by the family's number.
+    fn family_profiles(&self) -> Result<Vec<FamilyProfile>> {
+        let mut query = self.conn.prepare(
+            "SELECT ifnull(family_profile_id, 0), player_key, is_child, kid_safe, nickname, card_code, avatar, color, last_changed_ms FROM profile ORDER BY 1",
+        )?;
+        let rows = query.query_map([], |r| {
+            Ok(FamilyProfile {
+                id: r.get(0)?,
+                player_key: r.get(1)?,
+                is_child: r.get(2)?,
+                kid_safe: r.get(3)?,
+                name: r.get(4)?,
+                card_code: r.get(5)?,
+                avatar: r.get(6)?,
+                color: r.get(7)?,
+                last_changed_ms: r.get(8)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// An adult removed this computer: everything of the family goes, and it
@@ -205,6 +227,14 @@ fn check(profiles: &[FamilyProfile]) -> Result<()> {
     if ids.len() == profiles.len() && profiles.iter().any(|p| !p.is_child) && profiles.iter().all(sound) { Ok(()) } else { Err(Error::BadAnswer) }
 }
 
+/// The server's profiles as this computer keeps them, by number.
+fn as_kept(profiles: &[FamilyProfile]) -> Vec<FamilyProfile> {
+    let one = |p: &FamilyProfile| FamilyProfile { kid_safe: p.is_child || p.kid_safe, card_code: p.card_code.filter(|_| p.is_child), ..p.clone() };
+    let mut kept: Vec<_> = profiles.iter().map(one).collect();
+    kept.sort_by_key(|p| p.id);
+    kept
+}
+
 /// Makes the family's profiles here be `profiles`. `sent` holds what was last
 /// sent of each look, by the family's number.
 fn take(tx: &Transaction<'_>, profiles: &[FamilyProfile], sent: &HashMap<i64, i64>) -> Result<()> {
@@ -217,16 +247,16 @@ fn take(tx: &Transaction<'_>, profiles: &[FamilyProfile], sent: &HashMap<i64, i6
         tx.execute("DELETE FROM profile WHERE id = ?1", [id])?;
     }
     // A card moves with its code, which two rows may not share even for a moment.
-    tx.execute("UPDATE profile SET card_code = NULL, adult_id = NULL", [])?;
-    for profile in profiles {
+    tx.execute("UPDATE profile SET card_code = NULL", [])?;
+    for profile in &as_kept(profiles) {
         let known = here.iter().find(|(_, family)| *family == Some(profile.id)).map(|(id, _)| *id);
         let id = match known {
             Some(id) => id,
             None => add(tx, profile)?,
         };
         tx.execute(
-            "UPDATE profile SET player_key = ?2, is_child = ?3, adult_id = ?4, kid_safe = ?5, nickname = ?6, card_code = ?7 WHERE id = ?1",
-            params![id, profile.player_key, profile.is_child, profile.adult_id, profile.is_child || profile.kid_safe, profile.name, profile.card_code.filter(|_| profile.is_child)],
+            "UPDATE profile SET player_key = ?2, is_child = ?3, kid_safe = ?4, nickname = ?5, card_code = ?6 WHERE id = ?1",
+            params![id, profile.player_key, profile.is_child, profile.kid_safe, profile.name, profile.card_code],
         )?;
         let changed_ms: i64 = tx.query_row("SELECT last_changed_ms FROM profile WHERE id = ?1", [id], |r| r.get(0))?;
         if sent.get(&profile.id).is_none_or(|sent| *sent == changed_ms) {
@@ -261,7 +291,6 @@ mod tests {
             id,
             player_key: [id as u8; 16],
             is_child,
-            adult_id: (!is_child).then_some(id + 100),
             kid_safe: true,
             name: name.into(),
             card_code: None,
@@ -357,7 +386,9 @@ mod tests {
     fn a_sync_takes_the_servers_profiles_as_they_are() {
         let (mut store, app, ids) = joined();
         let sent = store.looks().unwrap();
+        let writes = store.conn.total_changes();
         assert!(!store.take_profiles("test device", &family(), &sent).unwrap());
+        assert_eq!(store.conn.total_changes(), writes);
         store.set_pane_profile(1, Some(ids[1])).unwrap();
         store.browsing_erased(store.browsing_to_erase().unwrap()[0]).unwrap();
 

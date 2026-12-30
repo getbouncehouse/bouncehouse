@@ -261,12 +261,13 @@ pub fn random_key() -> [u8; 16] {
     *uuid::Uuid::new_v4().as_bytes()
 }
 
-fn color_number(color: &str) -> Result<i64> {
+/// A `#rrggbb` color as the store and the server keep it: `0xRRGGBB`.
+pub fn color_number(color: &str) -> Result<i64> {
     let color = normalize_color(color)?;
     i64::from_str_radix(&color[1..], 16).map_err(|_| Error::BadColor)
 }
 
-fn color_text(color: i64) -> String {
+pub fn color_text(color: i64) -> String {
     format!("#{:06x}", color & 0xff_ffff)
 }
 
@@ -293,15 +294,13 @@ CREATE TABLE profile (
   family_profile_id INTEGER UNIQUE,       -- the family's number for it; NULL until joined
   player_key BLOB NOT NULL UNIQUE,
   is_child INTEGER NOT NULL CHECK (is_child IN (0, 1)),
-  adult_id INTEGER UNIQUE,
   kid_safe INTEGER NOT NULL DEFAULT 1 CHECK (kid_safe IN (0, 1)),
   nickname TEXT NOT NULL,
   card_code BLOB UNIQUE,
   avatar TEXT NOT NULL, color INTEGER NOT NULL,
   last_changed_ms INTEGER NOT NULL,       -- the avatar and color
   CHECK (is_child = 0 OR kid_safe = 1),
-  CHECK (is_child = 1 OR card_code IS NULL),
-  CHECK (is_child = 0 OR adult_id IS NULL)
+  CHECK (is_child = 1 OR card_code IS NULL)
 );
 CREATE TABLE browsing (                   -- cookies and sign-ins on this computer
   id INTEGER PRIMARY KEY,

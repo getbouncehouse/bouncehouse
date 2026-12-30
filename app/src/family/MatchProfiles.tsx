@@ -9,9 +9,10 @@ import { playedText, savesText, timeText } from './hints';
 import { Face } from './screens';
 
 const AVATARS = ['🦊', '🐸', '🐙', '🦉', '🐝', '🐢', '🦄', '🐧', '🐳', '🐻', '🐱', '🐶', '🐼', '🦁', '🐰', '🐲'];
-const COLORS = [['Red', '#e2552d'], ['Orange', '#d18b00'], ['Green', '#2c9a4b'], ['Teal', '#0e8f8f'], ['Blue', '#2d7be2'], ['Purple', '#9b51e0'], ['Pink', '#c2407a'], ['Brown', '#8a5a2b']] as const;
+/** The store's own `COLORS`, so that whoever has one of them sees it picked. */
+const COLORS = [['Red', '#e2552d'], ['Orange', '#e2a52d'], ['Green', '#2da84f'], ['Teal', '#1fa8a8'], ['Blue', '#2d7be2'], ['Purple', '#a24bd6'], ['Pink', '#d6408c'], ['Brown', '#7a6a58']] as const;
 /** The looks children start with, until they are given one or a profile. */
-const LOOKS = [['🐢', '#0e8f8f'], ['🦉', '#d18b00'], ['🐙', '#c2407a'], ['🐝', '#8a5a2b'], ['🐳', '#2d7be2'], ['🐸', '#2c9a4b']] as const;
+const LOOKS = [['🐢', '#1fa8a8'], ['🦉', '#e2a52d'], ['🐙', '#d6408c'], ['🐝', '#7a6a58'], ['🐳', '#2d7be2'], ['🐸', '#2da84f']] as const;
 /** What the server takes for an email address, for the field to check first. */
 const ADDRESS = '[^\\s@<>,;"]+@[^\\s@<>,;"]+\\.[^\\s@<>,;"]+';
 /** How far a press moves before it is a drag. */
@@ -71,12 +72,12 @@ export function MatchProfiles({ you, name, isAdmin, people, profiles, message, s
   ]);
   /** Counts children ever added, so that no two get one key. */
   const added = useRef(start?.children.length ?? 0);
-  // Whose each profile is, by their key; one that is nobody's is to be deleted. A
+  // Whose each profile is, by their key; `NOBODY`'s are to be deleted. A
   // new family's adult starts with the first profile, which was here before them.
   const [owners, setOwners] = useState<Map<number, string>>(() => {
     const key = (whose: Whose) => (whose === 'you' ? (you === null ? 'you' : `known ${you}`) : 'new' in whose ? `new ${whose.new}` : `known ${whose.known}`);
     const keep = start?.keep ?? (you === null && profiles[0] ? [[profiles[0].id, 'you'] as const] : []);
-    return new Map(keep.map(([id, whose]) => [id, key(whose)]));
+    return new Map([...profiles.map(({ id }) => [id, NOBODY] as const), ...keep.map(([id, whose]) => [id, key(whose)] as const)]);
   });
   const [invitations, setInvitations] = useState<Invitee[]>([]);
   /** The profile that was pressed, and goes where the next press is. */
@@ -91,7 +92,7 @@ export function MatchProfiles({ you, name, isAdmin, people, profiles, message, s
   const [adult, setAdult] = useState<Invitee>({ name: '', email: '', makesAdmin: false });
   const [nameless, setNameless] = useState(false);
 
-  const at = (key: string) => profiles.filter(({ id }) => (owners.get(id) ?? NOBODY) === key);
+  const at = (key: string) => profiles.filter(({ id }) => owners.get(id) === key);
   /** Someone new takes the look of the profile they are given, unless they were given one. */
   const looks = (row: Row): Row => {
     const given = row.id === null && !row.picked ? at(row.key)[0] : undefined;
@@ -100,12 +101,10 @@ export function MatchProfiles({ you, name, isAdmin, people, profiles, message, s
   const change = (key: string, to: Partial<Row>) => setRows(rows.map((row) => (row.key === key ? { ...row, ...to } : row)));
 
   function give(id: number, key: string) {
-    const from = owners.get(id);
     const next = new Map(owners);
     // A person has one profile, so one already there trades places.
-    if (key !== NOBODY) for (const there of at(key)) from === undefined ? next.delete(there.id) : next.set(there.id, from);
-    if (key === NOBODY) next.delete(id);
-    else next.set(id, key);
+    if (key !== NOBODY) for (const there of at(key)) next.set(there.id, owners.get(id)!);
+    next.set(id, key);
     setOwners(next);
     setHeld(null);
   }
@@ -151,7 +150,7 @@ export function MatchProfiles({ you, name, isAdmin, people, profiles, message, s
   }
   function removeChild(key: string) {
     setRows(rows.filter((row) => row.key !== key));
-    setOwners(new Map([...owners].filter(([, owner]) => owner !== key)));
+    setOwners(new Map([...owners].map(([id, owner]) => [id, owner === key ? NOBODY : owner])));
   }
   function addAdult() {
     const email = adult.email.trim().toLowerCase();
@@ -179,7 +178,7 @@ export function MatchProfiles({ you, name, isAdmin, people, profiles, message, s
       const now = made(row);
       return was && (was.name !== now.name || was.avatar !== now.avatar || was.color !== now.color) ? [{ id: was.id, ...now }] : [];
     });
-    onFinish?.({ you: adult ? made(adult) : null, children: children.map(made), changed, invitations, keep: [...owners].map(([id, key]) => [id, whose(key)]) });
+    onFinish?.({ you: adult ? made(adult) : null, children: children.map(made), changed, invitations, keep: [...owners].filter(([, key]) => key !== NOBODY).map(([id, key]) => [id, whose(key)]) });
   }
   const doomed = at(NOBODY).length;
   const holding = profiles.find((profile) => profile.id === held);
@@ -205,7 +204,7 @@ export function MatchProfiles({ you, name, isAdmin, people, profiles, message, s
           <HintText profile={profile} now={now} />
         </button>
       ))}
-      {holding && (owners.get(holding.id) ?? NOBODY) !== key && (key === NOBODY || at(key).length === 0) && (
+      {holding && owners.get(holding.id) !== key && (key === NOBODY || at(key).length === 0) && (
         <button type="button" className="put">Put {holding.nickname} here</button>
       )}
       {held === null && at(key).length === 0 && <span className="empty">{key === NOBODY ? 'None' : 'Starts fresh'}</span>}

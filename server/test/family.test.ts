@@ -36,7 +36,7 @@ function computer(server: Server, name = 'Living room PC') {
   return {
     send,
     pair: async () => (await send('POST', 'pairing', { name })).body.code as string,
-    finish: (body: object) => send('POST', 'pairing/finish', { ...system, you: null, children: [], known: [], ...body }),
+    finish: (body: object) => send('POST', 'pairing/finish', { ...system, you: null, children: [], changed: [], invitations: [], known: [], ...body }),
     sync: (familyId: number, changed: unknown[] = []) => send('POST', 'sync', { familyId, ...system, changed }),
   };
 }

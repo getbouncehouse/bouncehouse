@@ -174,7 +174,7 @@ function invitee(value: unknown): Invitee {
   return { name: nameOf(one.name), email: address(one.email), makesAdmin: one.makesAdmin };
 }
 
-/** Sends an invitation, or a new link in place of an earlier one to the same address. */
+/** Sends an invitation, or a new link in place of an earlier one to the same address. One that can't be sent is gone. */
 async function invite(c: Ctx, by: Member, to: Invitee) {
   const { services, db } = c.var;
   if (!(await services.family(by.familyId).mayEmail('invitation')))
@@ -191,6 +191,7 @@ async function invite(c: Ctx, by: Member, to: Invitee) {
       invitationEmail({ from: services.emailFrom, origin: services.origin, to: to.email, by: by.name, code }),
     );
   } catch {
+    await sql`DELETE FROM invitation WHERE family_id = ${by.familyId} AND code_hash = ${hash(code)}`.execute(db);
     throw new Refused(502, 'The email could not be sent. Try again.');
   }
 }
@@ -278,11 +279,11 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const you = input.you === null || input.you === undefined ? null : person(input.you);
     const children = list(input.children, 20, person);
     const known = list(input.known, 100, (one) => number(one));
-    const changed = list(input.changed ?? [], 100, (value) => {
+    const changed = list(input.changed, 100, (value) => {
       const one = object(value);
       return { id: number(one.id), name: nameOf(one.name), ...look(one) };
     });
-    const invitations = list(input.invitations ?? [], 10, invitee);
+    const invitations = list(input.invitations, 10, invitee);
     const keys = [...children, ...(you ? [you] : [])].map((one) => one.playerKey);
     if (new Set(keys).size !== keys.length) throw bad();
     const { adult, name, isRetry } = await c.var.db.transaction().execute(async (db) => {
@@ -324,19 +325,15 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const { state: _, ...result } = joined(answer);
     // The computer has joined whatever happens to these: it hears who to invite again.
     const notInvited: string[] = [];
-    if (adult.isAdmin) {
-      const { rows } = await sql<{ email: string }>`SELECT email FROM invitation WHERE family_id = ${adult.familyId}`.execute(c.var.db);
+    if (invitations.length && adult.isAdmin) {
       const reached = new Set((await adultsOf(c.var.db, adult.familyId)).map((one) => one.email));
-      // Sent the first time, so another email would only end the link in that one.
-      if (isRetry) for (const { email } of rows) reached.add(email);
-      for (const to of invitations.filter(({ email }) => !reached.has(email))) {
-        try {
-          await invite(c, adult, to);
-        } catch {
-          await sql`DELETE FROM invitation WHERE family_id = ${adult.familyId} AND email = ${to.email}`.execute(c.var.db);
-          notInvited.push(to.name);
-        }
+      if (isRetry) {
+        // Sent the first time, so another email would only end the link in that one.
+        const { rows } = await sql<{ email: string }>`SELECT email FROM invitation WHERE family_id = ${adult.familyId}`.execute(c.var.db);
+        for (const { email } of rows) reached.add(email);
       }
+      const send = (to: Invitee) => invite(c, adult, to).catch(() => void notInvited.push(to.name));
+      await Promise.all(invitations.filter(({ email }) => !reached.has(email)).map(send));
     }
     return c.json({ familyId: adult.familyId, ...result, notInvited });
   });

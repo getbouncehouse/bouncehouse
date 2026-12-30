@@ -360,7 +360,7 @@ export const SetUpAFamily: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Finish' }));
     // The child takes the look of the profile they were given.
     await waitFor(() => expect(finished).toHaveBeenCalledWith({
-      you: { name: 'Dana', avatar: '🐻', color: '#9b51e0' },
+      you: { name: 'Dana', avatar: '🐻', color: '#a24bd6' },
       children: [{ name: 'Mia', avatar: frog.avatar, color: frog.color }],
       changed: [],
       invitations: [{ name: 'Alex', email: 'alex@example.com', makesAdmin: false }],

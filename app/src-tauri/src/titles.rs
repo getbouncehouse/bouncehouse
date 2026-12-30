@@ -247,7 +247,7 @@ impl Titles {
         if reply["approved"] == json!(true) {
             return Ok((reply, false));
         }
-        let request = Request { app: app, id: id.into(), name };
+        let request = Request { app, id: id.into(), name };
         let mut requests = lock(&self.requests);
         let changed = requests[pane.index()].as_ref() != Some(&request);
         requests[pane.index()] = Some(request);
@@ -270,9 +270,9 @@ impl Titles {
         }
         let now = Instant::now();
         lock(&self.sessions)[pane.index()] = Some(Session {
-            app: app,
+            app,
             id: id.into(),
-            profile: profile,
+            profile,
             category,
             title_ms: 0,
             category_ms: 0,
@@ -373,7 +373,7 @@ fn refresh<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
 /// Tells a pane's page to stop: its title ran out of time or was disallowed.
 /// Its pane reloads after `GRACE` unless the page stops first.
 fn stop_pane(shared: &Shared, pane: Pane, app: i64) {
-    lock(&shared.titles.stops)[pane.index()] = Some(Stop { app: app, deadline: Instant::now() + GRACE });
+    lock(&shared.titles.stops)[pane.index()] = Some(Stop { app, deadline: Instant::now() + GRACE });
 }
 
 /// The app a pane's page is in.
@@ -738,7 +738,7 @@ mod tests {
         let titles = Titles::default();
         titles.stop_counting(&storage);
         let now = Instant::now();
-        lock(&titles.stops)[Pane::Right.index()] = Some(Stop { app: 9.into(), deadline: now + GRACE });
+        lock(&titles.stops)[Pane::Right.index()] = Some(Stop { app: 9, deadline: now + GRACE });
         assert!(titles.due_stops(now).is_empty());
         let due = titles.due_stops(now + GRACE);
         assert_eq!(due.iter().map(|(pane, stop)| (*pane, stop.app)).collect::<Vec<_>>(), [(Pane::Right, 9)]);

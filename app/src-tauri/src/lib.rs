@@ -647,7 +647,6 @@ async fn add_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared
 }
 
 /// Where the app's own pages are.
-#[cfg(any(windows, target_os = "macos"))]
 fn own_pages<R: Runtime>(app: &AppHandle<R>) -> Option<Url> {
     let built = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
     if tauri::is_dev() { app.config().build.dev_url.clone() } else { built.parse().ok() }
@@ -758,11 +757,11 @@ fn sites_on_screen<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> std::coll
     }
     let split = *lock(&shared.split);
     let urls = lock(&shared.urls).clone();
+    let home = own_pages(app).map(|home| home.origin());
     let site = |pane: Pane| {
         let url = tauri::Url::parse(&urls[pane.index()]).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
         let host = url.host_str()?;
-        // The app's own pages, on Windows.
-        (host != "tauri.localhost").then(|| host.strip_prefix("www.").unwrap_or(host).to_string())
+        (home != Some(url.origin())).then(|| host.strip_prefix("www.").unwrap_or(host).to_string())
     };
     Pane::ALL.into_iter().filter(|pane| split.shows(*pane)).filter_map(|pane| Some((shared.storage.pane_profile(pane)?, site(pane)?))).collect()
 }
@@ -772,7 +771,8 @@ fn sites_on_screen<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> std::coll
 fn join_family<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, joined: &bounce_store::Joined) -> Result<(), String> {
     let _one_at_a_time = lock(&shared.storage.switching);
     lock(&shared.storage.store).join(joined).map_err(|e| e.to_string())?;
-    replace_panes(app, shared, |_| true)
+    replace_panes(app, shared, |_| true);
+    Ok(())
 }
 
 /// Takes the server's profiles. A pane whose profile is gone asks who is
@@ -783,7 +783,7 @@ fn take_profiles<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, name: &st
         return Ok(());
     }
     let was: Vec<Pane> = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane).is_some()).collect();
-    replace_panes(app, shared, |pane| was.contains(&pane) && shared.storage.pane_profile(pane).is_none())?;
+    replace_panes(app, shared, |pane| was.contains(&pane) && shared.storage.pane_profile(pane).is_none());
     shared.storage.install_scripts(app);
     #[cfg(any(windows, target_os = "macos"))]
     for profile in shared.storage.profiles() {
@@ -798,14 +798,18 @@ fn leave_family<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) -> Result<
     let _one_at_a_time = lock(&shared.storage.switching);
     lock(&shared.storage.store).leave().map_err(|e| e.to_string())?;
     *lock(&shared.was_at) = Default::default();
-    replace_panes(app, shared, |_| true)
+    replace_panes(app, shared, |_| true);
+    Ok(())
 }
 
 /// Reads the profiles again, then closes the webview of each pane `stale`
-/// picks and opens it on the profile the pane is on now, if it is on one.
-fn replace_panes<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, stale: impl Fn(Pane) -> bool) -> Result<(), String> {
-    shared.storage.reload(None).map_err(|e| e.to_string())?;
-    let window = app.get_window(WINDOW).ok_or("the window is not open")?;
+/// picks and opens it on the profile the pane is on now, if it is on one. The
+/// store has changed by now, so what goes wrong here is logged, not returned.
+fn replace_panes<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, stale: impl Fn(Pane) -> bool) {
+    if let Err(e) = shared.storage.reload(None) {
+        problems::log(&format!("family: the profiles were not read again: {e}"));
+    }
+    let Some(window) = app.get_window(WINDOW) else { return problems::log("panes: none replaced, as the window is not open") };
     let split = *lock(&shared.split);
     for pane in Pane::ALL.into_iter().filter(|pane| stale(*pane)) {
         if let Some(webview) = app.get_webview(pane.label())
@@ -824,7 +828,6 @@ fn replace_panes<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, stale: im
         load_after_script(app, shared, pane, None);
     }
     notify_toolbar(app, shared);
-    Ok(())
 }
 
 /// Erases the browsing data of profiles that are gone. What won't go yet is

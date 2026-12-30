@@ -77,7 +77,6 @@ pub struct WireProfile {
     avatar: String,
     color: i64,
     is_child: bool,
-    adult_id: Option<i64>,
     kid_safe: bool,
     card_code: Option<String>,
     last_changed_ms: i64,
@@ -93,7 +92,6 @@ fn profiles(wire: Vec<WireProfile>) -> Answer<Vec<FamilyProfile>> {
             id: p.id,
             player_key: decode(&p.player_key)?,
             is_child: p.is_child,
-            adult_id: p.adult_id,
             kid_safe: p.kid_safe,
             name: p.name,
             card_code,
@@ -239,13 +237,7 @@ impl Server {
     }
 
     pub async fn finish(&self, token: &Token, choices: &Choices) -> Answer<Finished> {
-        let mut body = system();
-        body["you"] = json!(choices.you);
-        body["children"] = json!(choices.children);
-        body["changed"] = json!(choices.changed);
-        body["invitations"] = json!(choices.invitations);
-        body["known"] = json!(choices.known);
-        let answer = self.ask(Method::POST, "pairing/finish", token, Some(body)).await?;
+        let answer = self.ask(Method::POST, "pairing/finish", token, Some(with_system(json!(choices)))).await?;
         Ok(Finished {
             membership: Membership { family: field(&answer, "familyId")?, device: field(&answer, "deviceId")? },
             you: field(&answer, "you")?,
@@ -256,10 +248,8 @@ impl Server {
 
     /// Sends each look, and takes this computer's name and every profile.
     pub async fn sync(&self, token: &Token, family: i64, looks: &[FamilyLook]) -> Answer<(String, Vec<FamilyProfile>)> {
-        let mut body = system();
-        body["familyId"] = json!(family);
-        body["changed"] = looks.iter().map(|l| json!({ "id": l.id, "avatar": l.avatar, "color": l.color, "lastChangedMs": l.last_changed_ms })).collect();
-        let answer = self.ask(Method::POST, "sync", token, Some(body)).await?;
+        let changed: Value = looks.iter().map(|l| json!({ "id": l.id, "avatar": l.avatar, "color": l.color, "lastChangedMs": l.last_changed_ms })).collect();
+        let answer = self.ask(Method::POST, "sync", token, Some(with_system(json!({ "familyId": family, "changed": changed })))).await?;
         Ok((field(&answer, "name")?, profiles(field(&answer, "profiles")?)?))
     }
 
@@ -283,8 +273,11 @@ impl Server {
     }
 }
 
-fn system() -> Value {
-    json!({ "os": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH), "version": env!("CARGO_PKG_VERSION") })
+/// `body`, saying what this computer runs.
+fn with_system(mut body: Value) -> Value {
+    body["os"] = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH).into();
+    body["version"] = env!("CARGO_PKG_VERSION").into();
+    body
 }
 
 fn field<T: serde::de::DeserializeOwned>(answer: &Value, name: &str) -> Answer<T> {
