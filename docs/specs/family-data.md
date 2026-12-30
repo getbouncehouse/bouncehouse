@@ -24,7 +24,7 @@ Source of truth: `server/migrations/001_family.sql`; `Family` in `server/worker/
 | The computer shows a QR code | It makes a random 32-byte token, and sends it with its name; the QR code holds the token's SHA-256 hash | `pairing` |
 | An adult scans it and signs in | Two random digits, to the phone | The digits, and whose phone it is |
 | The computer asks for the digits | The digits; back comes who is in the family | That they were right |
-| The adult matches the profiles, on the computer | Who is new, with the OS and version; back come the family's number, the computer's and every profile | A family for an adult who has none, the computer, the new profiles |
+| The adult matches the profiles, on the computer | Who is new, whom the adult changed or invites, with the OS and version; back come the family's number, the computer's and every profile | A family for an adult who has none, the computer, the new profiles |
 
 - **Must end the pairing at the first wrong number.** Two digits are enough only because there is one try (rationale).
 - **Must take a press before a phone that is already signed in shows digits**, so that opening a link starts nothing.
@@ -34,7 +34,9 @@ Source of truth: `server/migrations/001_family.sql`; `Family` in `server/worker/
 - **Never make a family before the adult finishes**, so that giving up leaves an adult free to join another.
 - **Must answer a computer that finishes twice as the first time**, adding nothing, for 30 days: the answer it lost has the family's number.
 - **Must refuse to finish unless the family is exactly the one the adult was shown**, so that they match again. Two computers set up side by side would otherwise add each child twice.
-- **Must give a person new to the family the `player_key`, avatar and color sent for them.** One who has a profile keeps their own.
+- **Must give a person new to the family the `player_key`, avatar and color sent for them.** One who has a profile keeps their own, except a name, avatar or color the adult changed on the way.
+- **Never let an invitation that can't be sent stop a computer joining**: the answer names who to invite again. Asked twice, the server emails nobody twice.
+- **Never name an adult after their email address.** Without a name from their provider, they are asked for one.
 - **Must limit how many pairings one address starts**, since that needs no sign-in.
 
 Source of truth: `server/test/family.test.ts`; `start_joining` in `app/src-tauri/src/family/mod.rs`; the flows, step by step, in `app/stories/Family.stories.tsx`.
@@ -45,7 +47,8 @@ The adult says whose each profile already on the computer was, and the rest are 
 
 - **Must give a person at most one of them**, with its saves and browsing data, a child's too. A new family's adult starts with the oldest profile; every other one starts as to be deleted.
 - **Must tell people and profiles apart by number, never by name**, since two may share one.
-- **Must offer to add a child only to an admin**, which the answer to the digits says.
+- **Must offer to add a child or invite an adult only to an admin**, which the answer to the digits says.
+- **Must let the adult change anyone's name, avatar and color before finishing.** Someone new looks like the profile they are given until a look is picked for them.
 - **Must keep the choices, and the `player_key` made for each new person, until the server has answered**, across a restart too, so that a second try sends the same ones.
 - **Never change or delete anything before the answer**, then do it all in one transaction, and send every pane to "Who's playing?" (`docs/specs/panes.md` -> "Profiles").
 - **Must warn that a child given a profile gets its sign-ins.**
@@ -63,8 +66,9 @@ The computer sends the family's number and its token, its OS, its version, and e
 - **Must tell a computer an adult removed so, however late it asks**, and give one it does not know another answer: only the first erases what is there.
 - **Must write only what differs**, so that a sync with no news costs no write.
 
-On the computer, which syncs at start, after a change, and every minute:
+On the computer, which syncs at start, after a change, when someone signs in or out of a pane, and every minute:
 
+- **Must sync before a profile opens, and wait at most two seconds for it**: a card an adult has just made or replaced counts at once, and with no internet what is here decides.
 - **Must have one sync under way at a time**, and apply only its whole answer: an older answer arriving late would delete a new child's saves.
 - **Must take the server's answer as it is**, except a look changed while it was on its way, and remove a profile it does not list, with its browsing data. A computer in a family never creates one.
 - **Must erase the family only when the server says `removed`**, never for an error, a missing token or no internet: every profile, app, `shared` entry, limit and all browsing data. It starts again with a new profile whose browsing data has a new identifier, since the old one's may still be on disk.
@@ -72,7 +76,7 @@ On the computer, which syncs at start, after a change, and every minute:
 - **Must keep the computer's token in the system's keychain.**
 - **Must keep a development server's families apart from the real one's**: `BOUNCEHOUSE_SERVER` names one, in development builds only, and with it the store and the token go by other names.
 
-Source of truth: `spawn` in `app/src-tauri/src/family/mod.rs`; `take_profiles` in `crates/bounce-store/src/family.rs`; `Server` in `app/src-tauri/src/family/server.rs`.
+Source of truth: `spawn` and `check` in `app/src-tauri/src/family/mod.rs`; `take_profiles` in `crates/bounce-store/src/family.rs`; `Server` in `app/src-tauri/src/family/server.rs`.
 
 ## Adults and new profiles
 

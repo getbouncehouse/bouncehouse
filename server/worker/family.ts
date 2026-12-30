@@ -117,6 +117,8 @@ export interface Join {
   /** The adult's own profile, for one new to the family. */
   you: NewPerson | null;
   children: NewPerson[];
+  /** People the family has, as the adult made them on the way. */
+  changed: (Look & { id: number; name: string })[];
   /** Every profile the adult was shown, and matched against. */
   known: number[];
 }
@@ -187,6 +189,8 @@ export class Family {
         if (known.size !== here.length || here.some((id) => !known.has(id))) return { state: 'changed' };
         this.addAdult(join.adult, join.you);
         for (const child of join.children) this.addProfile(child, null);
+        for (const { id, name, avatar, color } of join.changed)
+          this.rows('UPDATE profile SET nickname = ?, avatar = ?, color = ?, last_changed_ms = ? WHERE id = ?', name, avatar, color, this.now(), id);
         deviceId = this.rows(
           'INSERT INTO device (token_hash, name, os, app_version, seen_ms) VALUES (?, ?, ?, ?, ?) RETURNING id',
           buffer(join.tokenHash), join.name, join.os, join.version, this.hour(),

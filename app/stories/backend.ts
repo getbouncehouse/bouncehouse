@@ -100,7 +100,10 @@ export function mockBackend(backend: Backend) {
           break;
         case 'switch_profile':
           p!.profile = Number(args.profile);
-          break;
+          push();
+          return true;
+        case 'check_family':
+          return;
         case 'leave_profile':
           p!.profile = null;
           break;
@@ -114,7 +117,7 @@ export function mockBackend(backend: Backend) {
           state.family = backend.match ? { joined: false, step: 'match', ...backend.match } : { joined: false, step: 'failed', why: 'wrong', message: 'That is not the number.' };
           break;
         case 'finish_joining':
-          backend.finished?.(args);
+          backend.finished?.(args.chosen as Record<string, unknown>);
           state.family = { joined: true, step: 'none' };
           for (const each of PANES) state[each].profile = null;
           break;

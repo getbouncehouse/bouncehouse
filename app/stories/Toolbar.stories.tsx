@@ -316,7 +316,7 @@ export const AskForAProfile: Story = {
 
 const twoProfiles: Backend['match'] = {
   you: null,
-  name: 'Dana',
+  name: '',
   isAdmin: true,
   people: [],
   profiles: [
@@ -338,13 +338,34 @@ export const SetUpAFamily: Story = {
     await emit('state', household({ family: { joined: false, step: 'digits' } }));
     await userEvent.type(await canvas.findByRole('textbox', { name: 'First digit' }), '4');
     await userEvent.type(canvas.getByRole('textbox', { name: 'Second digit' }), '7');
-    await userEvent.type(await canvas.findByRole('textbox', { name: 'Child’s name' }), 'Mia');
-    await userEvent.click(canvas.getByRole('button', { name: 'Add' }));
+    // The server doesn't know what the adult is called, so they are asked.
+    await userEvent.click(await canvas.findByRole('button', { name: /finish$/ }));
+    await expect(canvas.getByText('Type a name.')).toBeVisible();
+    await userEvent.type(canvas.getByRole('textbox', { name: 'Adult’s name' }), 'Dana');
+    await userEvent.click(canvas.getByRole('button', { name: 'Change how Dana looks' }));
+    await userEvent.click(canvas.getByRole('button', { name: '🐻' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'Purple' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'Change how Dana looks' }));
+    for (const name of ['Leo', 'Mia']) {
+      await userEvent.type(canvas.getByRole('textbox', { name: 'New child’s name' }), name);
+      await userEvent.click(canvas.getByRole('button', { name: 'Add child' }));
+    }
+    await userEvent.click(canvas.getByRole('button', { name: 'Don’t add Leo' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'Invite another adult' }));
+    await userEvent.type(canvas.getByRole('textbox', { name: 'New adult’s name' }), 'Alex');
+    await userEvent.type(canvas.getByRole('textbox', { name: 'New adult’s email' }), 'alex@example.com');
+    await userEvent.click(canvas.getByRole('button', { name: 'Invite' }));
     await userEvent.click(canvas.getByRole('button', { name: /Player 2/ }));
     await userEvent.click(within(canvas.getByRole('group', { name: 'Mia’s profile' })).getByRole('button', { name: 'Put Player 2 here' }));
     await userEvent.click(canvas.getByRole('button', { name: 'Finish' }));
     // The child takes the look of the profile they were given.
-    await waitFor(() => expect(finished).toHaveBeenCalledWith({ children: [{ name: 'Mia', avatar: frog.avatar, color: frog.color }], keep: [[fox.id, 'you'], [frog.id, { new: 0 }]] }));
+    await waitFor(() => expect(finished).toHaveBeenCalledWith({
+      you: { name: 'Dana', avatar: '🐻', color: '#9b51e0' },
+      children: [{ name: 'Mia', avatar: frog.avatar, color: frog.color }],
+      changed: [],
+      invitations: [{ name: 'Alex', email: 'alex@example.com', makesAdmin: false }],
+      keep: [[fox.id, 'you'], [frog.id, { new: 0 }]],
+    }));
     await expect((await canvas.findAllByRole('heading', { name: 'Who’s playing?' }))[0]).toBeVisible();
   },
 };
@@ -358,11 +379,13 @@ export const JoinWithoutAdmin: Story = {
   }),
   play: async ({ canvas }) => {
     await expect(await canvas.findByRole('button', { name: 'Delete 2 profiles and finish' })).toBeVisible();
-    await expect(canvas.queryByRole('textbox', { name: 'Child’s name' })).toBeNull();
+    await expect(canvas.queryByRole('textbox', { name: 'New child’s name' })).toBeNull();
+    await expect(canvas.queryByRole('button', { name: 'Invite another adult' })).toBeNull();
   },
 };
 
 export const WrongNumber: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'failed', why: 'wrong', message: '' } }) }) };
 export const JoiningOffline: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'failed', why: 'offline', message: '' } }) }) };
 export const AlmostThere: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'finishing', waiting: true } }) }) };
+export const InvitationNotSent: Story = { parameters: backend({ state: household({ family: { joined: true, step: 'notInvited', names: ['Alex'] } }) }) };
 export const LeftTheFamily: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'left' } }) }) };

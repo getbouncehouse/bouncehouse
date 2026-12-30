@@ -612,23 +612,27 @@ async fn set_profile<R: Runtime>(
     result
 }
 
-/// Puts a pane on a profile that opens with a click.
+/// Puts a pane on a profile that opens with a click. False: an adult has locked
+/// it with a card since the toolbar last heard.
 #[tauri::command]
-async fn switch_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, profile: i64) -> Result<(), String> {
+async fn switch_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, profile: i64) -> Result<bool, String> {
     let pane = parse_pane(&pane)?;
+    family::check(&app, &shared).await;
     // A locked one opens with a phone or a card, never from here.
     if family::locked(&shared, profile) {
-        return Err("that profile is locked".into());
+        notify_toolbar(&app, &shared);
+        return Ok(false);
     }
     let result = switch_pane(&app, &shared, pane, Some(profile));
     notify_toolbar(&app, &shared);
-    result
+    result.map(|()| true)
 }
 
 /// Ends what a pane is showing, and asks who is playing there.
 #[tauri::command]
 async fn leave_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
     let result = switch_pane(&app, &shared, parse_pane(&pane)?, None);
+    shared.families.changed();
     notify_toolbar(&app, &shared);
     result
 }
@@ -1088,6 +1092,8 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
 }
 
 pub fn run() {
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    native::answer_for_itself();
     problems::install_panic_hook();
     let commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
         get_state,
@@ -1126,6 +1132,7 @@ pub fn run() {
         family::ask_to_open,
         family::cancel_opening,
         family::show_card,
+        family::check_family,
         updates::approve_update,
         updates::restart_to_update
     ]);

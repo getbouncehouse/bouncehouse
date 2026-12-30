@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-family"
+description = "Enables the check_family command without any pre-configured scope."
+commands.allow = ["check_family"]
+
+[[permission]]
+identifier = "deny-check-family"
+description = "Denies the check_family command without any pre-configured scope."
+commands.deny = ["check_family"]

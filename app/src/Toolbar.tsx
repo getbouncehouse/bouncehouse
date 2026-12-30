@@ -114,7 +114,7 @@ function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarS
   const [busy, setBusy] = useState(false);
   useEscape(onClose);
   const current = paneProfile(state, pane);
-  const run = (action: Promise<void>) => {
+  const run = (action: Promise<unknown>) => {
     setBusy(true);
     setError(null);
     void action.catch((e: unknown) => setError(String(e))).finally(() => setBusy(false));

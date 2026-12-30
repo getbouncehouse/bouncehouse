@@ -11,7 +11,7 @@ function family() {
   const one = new Family(nodeStorage(), () => clock.ms);
   const tokenHash = randomCode(32);
   const joined = one.join({
-    tokenHash, name: 'PC', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], known: [],
+    tokenHash, name: 'PC', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], changed: [], known: [],
   });
   if (joined.state !== 'joined') throw new Error(joined.state);
   return { one, clock, tokenHash, you: joined.you };
@@ -60,7 +60,7 @@ test('a removed adult stays removed, though a page that listed them loads late',
   expect(one.overview(both).profiles).toHaveLength(1);
   // Nor does a computer they were joining get in.
   const late = one.join({
-    tokenHash: randomCode(32), name: 'Laptop', os: 'os', version: '1', adult: both[1]!, you: null, children: [], known: [you],
+    tokenHash: randomCode(32), name: 'Laptop', os: 'os', version: '1', adult: both[1]!, you: null, children: [], changed: [], known: [you],
   });
   expect(late).toEqual({ state: 'changed' });
   expect(one.overview([]).computers).toHaveLength(1);
@@ -86,7 +86,7 @@ test('a sync with no news writes nothing, and asking about no family stores noth
   const clock = { ms: 100 * DAY };
   const one = new Family(storage, () => clock.ms);
   const tokenHash = randomCode(32);
-  const joined = one.join({ tokenHash, name: 'PC', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], known: [] });
+  const joined = one.join({ tokenHash, name: 'PC', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], changed: [], known: [] });
   if (joined.state !== 'joined') throw new Error(joined.state);
   const before = changes();
   clock.ms += 60_000;

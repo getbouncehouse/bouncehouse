@@ -47,12 +47,12 @@ const Lock = ({ opens }: { opens: 'phone' | 'card' }) => (
   </span>
 );
 
-export const WhosPlaying = ({ people, error, onPick, onAdd }: { people: ProfileSummary[]; error?: string | null; onPick?: (person: ProfileSummary) => void; onAdd?: () => void }) => (
+export const WhosPlaying = ({ people, error, busy = false, onPick, onAdd }: { people: ProfileSummary[]; error?: string | null; busy?: boolean; onPick?: (person: ProfileSummary) => void; onAdd?: () => void }) => (
   <div className="family center">
     <h3>Who’s playing?</h3>
     <div className="people">
       {people.map((person) => (
-        <button key={person.id} type="button" className="person" onClick={() => onPick?.(person)}>
+        <button key={person.id} type="button" className="person" disabled={busy} onClick={() => onPick?.(person)}>
           <Face {...person} />
           <strong>{person.nickname}</strong>
           {person.opens !== 'click' && <Lock opens={person.opens} />}

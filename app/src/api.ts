@@ -77,11 +77,30 @@ export interface HereProfile {
   sites: [domain: string, ms: number][];
 }
 
-/** A child being added to the family. */
-export interface NewChild {
+/** Someone as the adult made them on the screen. */
+export interface Made {
   name: string;
   avatar: string;
   color: string;
+}
+
+/** An adult to invite by email. */
+export interface Invitee {
+  name: string;
+  email: string;
+  makesAdmin: boolean;
+}
+
+/** All an adult chose as the computer joined. */
+export interface Chosen {
+  /** The adult, if they are new to the family. */
+  you: Made | null;
+  children: Made[];
+  /** People already in the family, who were changed. */
+  changed: (Made & { id: number })[];
+  invitations: Invitee[];
+  /** Whose each profile kept is. The rest are deleted. */
+  keep: [profile: number, whose: Whose][];
 }
 
 /** Whose a profile is: the adult joining, someone in the family already, or a child being added, by their place in the list. */
@@ -91,6 +110,7 @@ export type Whose = 'you' | { known: number } | { new: number };
 export type FamilyState =
   | { step: 'none' | 'starting' | 'digits' | 'left' }
   | { step: 'scan'; url: string }
+  | { step: 'notInvited'; names: string[] }
   | { step: 'checking' | 'finishing'; waiting: boolean }
   | { step: 'match'; you: number | null; name: string; isAdmin: boolean; people: FamilyPerson[]; profiles: HereProfile[]; message: string | null }
   | { step: 'failed'; why: 'ended' | 'wrong' | 'offline' | 'refused'; message: string };
@@ -144,8 +164,8 @@ export const removeApp = (pane: PaneName) => invoke<void>('remove_app', { pane }
 /** Changes the profile a pane is on. */
 export const setProfile = (pane: PaneName, edit: { nickname?: string; color?: string; avatar?: string }) =>
   invoke<void>('set_profile', { pane, ...edit });
-/** Puts a pane on another profile. */
-export const switchProfile = (pane: PaneName, profile: number) => invoke<void>('switch_profile', { pane, profile });
+/** Puts a pane on another profile. False: it takes a card by now. */
+export const switchProfile = (pane: PaneName, profile: number) => invoke<boolean>('switch_profile', { pane, profile });
 /** Makes a profile and puts a pane on it. */
 export const addProfile = (pane: PaneName) => invoke<void>('add_profile', { pane });
 /** Ends what a pane is showing, and asks there who is playing. */
@@ -155,8 +175,9 @@ export const startJoining = () => invoke<void>('start_joining');
 /** Leaves the screens for joining. */
 export const cancelJoining = () => invoke<void>('cancel_joining');
 export const sendDigits = (digits: string) => invoke<void>('send_digits', { digits });
-/** Joins, with whose each profile kept is. The rest are deleted. */
-export const finishJoining = (children: NewChild[], keep: [profile: number, whose: Whose][]) => invoke<void>('finish_joining', { children, keep });
+export const finishJoining = (chosen: Chosen) => invoke<void>('finish_joining', { chosen });
+/** Asks for the family's news now, without waiting for it. */
+export const checkFamily = () => invoke<void>('check_family');
 /** Asks the family's admins for a profile: an adult's has an address. */
 export const requestProfile = (name: string, email: string | null) => invoke<void>('request_profile', { name, email });
 /** Asks for an adult's profile in a pane, which their phone opens. */

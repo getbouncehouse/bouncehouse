@@ -1,8 +1,8 @@
 // A family's computer, from the app's state: the screens for joining one,
 // which cover the panes, and what a pane with nobody in it shows.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  askToOpen, cancelJoining, cancelOpening, finishJoining, requestProfile, sendDigits, showCard, startJoining, switchProfile,
+  askToOpen, cancelJoining, checkFamily, cancelOpening, finishJoining, requestProfile, sendDigits, showCard, startJoining, switchProfile,
   type FamilyState, type PaneName, type ProfileSummary, type ToolbarState,
 } from '../api';
 import { MatchProfiles } from './MatchProfiles';
@@ -31,13 +31,15 @@ export function Joining({ family }: { family: Exclude<FamilyState, { step: 'none
     case 'checking':
       return family.waiting ? <Message title="Almost there" onCancel={cancel}>Waiting for the internet.</Message> : <Message title="Checking the number…" />;
     case 'match':
-      return <MatchProfiles {...family} onFinish={(children, keep) => void finishJoining(children, keep)} onCancel={cancel} />;
+      return <MatchProfiles {...family} onFinish={(chosen) => void finishJoining(chosen)} onCancel={cancel} />;
     case 'finishing':
       return family.waiting ? <Message title="Almost there">Waiting for the internet to finish.</Message> : <Message title="Setting up your family…" />;
     case 'failed': {
       const [title, text, action] = FAILED[family.why];
       return <Message title={title} action={action} onAction={again} onCancel={cancel}>{text ?? family.message}</Message>;
     }
+    case 'notInvited':
+      return <Message title={`We couldn’t email ${new Intl.ListFormat('en').format(family.names)}`} action="Start playing" onAction={cancel}>This computer has joined your family. Invite them again from your phone, at bouncehou.se.</Message>;
     case 'left':
       return <Message title="This computer left the family" action="Start playing" onAction={cancel}>An adult removed it. Everyone’s profiles, saves and sign-ins are gone from it.</Message>;
   }
@@ -57,10 +59,13 @@ export function Empty({ pane, state }: { pane: PaneName; state: ToolbarState }) 
     setAsking(next);
   };
   const who = () => go({ is: 'who' });
-  // The card's owner is gone, or clicks their name now.
+  // The card's owner is gone, or clicks their name now. The news that they got a
+  // card may arrive after the camera is on.
   const card = asking.is === 'card' && state.profiles.some((p) => p.id === asking.person.id && p.opens === 'card');
+  const hadCard = useRef(false);
   useEffect(() => {
-    if (asking.is === 'card' && !card) who();
+    if (asking.is === 'card' && !card && hadCard.current) who();
+    hadCard.current = card;
   }, [asking, card]);
 
   if (opening) {
@@ -102,12 +107,17 @@ export function Empty({ pane, state }: { pane: PaneName; state: ToolbarState }) 
         <WhosPlaying
           people={state.profiles}
           error={error}
+          busy={busy}
           onAdd={() => go({ is: 'kind' })}
           onPick={(person) => {
-            if (person.opens === 'card') return go({ is: 'card', person });
             setError(null);
-            const opened = person.opens === 'phone' ? askToOpen(pane, person.id) : switchProfile(pane, person.id);
-            void opened.catch((e: unknown) => setError(String(e)));
+            if (person.opens !== 'click') void checkFamily();
+            if (person.opens === 'card') return go({ is: 'card', person });
+            if (person.opens === 'phone') return void askToOpen(pane, person.id).catch((e: unknown) => setError(String(e)));
+            setBusy(true);
+            void switchProfile(pane, person.id)
+              .then((opened) => opened || go({ is: 'card', person }), (e: unknown) => setError(String(e)))
+              .finally(() => setBusy(false));
           }}
         />
       );

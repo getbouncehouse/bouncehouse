@@ -1,29 +1,39 @@
-// What an adult sees on a computer as it joins: people on the left, and the
-// profiles already on it, which move between the slots on the right by
-// dragging, or by pressing a profile and then a slot. A profile given to a
-// person keeps its saves and sign-ins; the rest are deleted.
-import { useState } from 'react';
-import type { FamilyPerson, HereProfile, NewChild, Whose } from '../api';
+// What an adult sees on a computer as it joins: people on the left, whose
+// names and looks they can change, and the profiles already on it, which move
+// between the slots on the right by dragging, or by pressing a profile and then
+// a slot. A profile given to a person keeps its saves and sign-ins; the rest
+// are deleted.
+import { useRef, useState, type FormEvent, type PointerEvent as Press } from 'react';
+import type { Chosen, FamilyPerson, HereProfile, Invitee, Made, Whose } from '../api';
 import { playedText, savesText, timeText } from './hints';
 import { Face } from './screens';
 
-/** The looks children start with, until a profile is given to them. */
+const AVATARS = ['🦊', '🐸', '🐙', '🦉', '🐝', '🐢', '🦄', '🐧', '🐳', '🐻', '🐱', '🐶', '🐼', '🦁', '🐰', '🐲'];
+const COLORS = [['Red', '#e2552d'], ['Orange', '#d18b00'], ['Green', '#2c9a4b'], ['Teal', '#0e8f8f'], ['Blue', '#2d7be2'], ['Purple', '#9b51e0'], ['Pink', '#c2407a'], ['Brown', '#8a5a2b']] as const;
+/** The looks children start with, until they are given one or a profile. */
 const LOOKS = [['🐢', '#0e8f8f'], ['🦉', '#d18b00'], ['🐙', '#c2407a'], ['🐝', '#8a5a2b'], ['🐳', '#2d7be2'], ['🐸', '#2c9a4b']] as const;
+/** What the server takes for an email address, for the field to check first. */
+const ADDRESS = '[^\\s@<>,;"]+@[^\\s@<>,;"]+\\.[^\\s@<>,;"]+';
+/** How far a press moves before it is a drag. */
+const DRAG_PX = 5;
+/** The slot of the profiles that are nobody's. */
+const NOBODY = '';
 
 /** Someone a profile can be given to. */
-interface Row {
-  whose: Whose;
-  name: string;
-  avatar: string;
-  color: string;
+interface Row extends Made {
+  /** Tells people apart here: two may share a name. */
+  key: string;
+  /** Their number in the family. None: they are new to it. */
+  id: number | null;
   isChild: boolean;
-  /** Being added to the family, so with no look of their own yet. */
-  isNew: boolean;
+  /** Whether the adult picked their avatar or color here. */
+  picked: boolean;
 }
 
 export interface MatchProps {
   /** The adult's own profile. None: this is a new family, and they are named `name`. */
   you: number | null;
+  /** Empty: nobody has said yet what the adult is called. */
   name: string;
   isAdmin: boolean;
   people: FamilyPerson[];
@@ -33,11 +43,9 @@ export interface MatchProps {
   /** Where a story starts: children already added, and whose each profile is. */
   start?: { children: string[]; keep: [profile: number, whose: Whose][] };
   now?: number;
-  onFinish?: (children: NewChild[], keep: [profile: number, whose: Whose][]) => void;
+  onFinish?: (chosen: Chosen) => void;
   onCancel?: () => void;
 }
-
-const same = (a: Whose | null, b: Whose | null) => JSON.stringify(a) === JSON.stringify(b);
 
 const HintText = ({ profile, now }: { profile: HereProfile; now: number }) => (
   <small>
@@ -46,68 +54,146 @@ const HintText = ({ profile, now }: { profile: HereProfile; now: number }) => (
   </small>
 );
 
+const childRow = (name: string, at: number): Row => {
+  const [avatar, color] = LOOKS[at % LOOKS.length]!;
+  return { key: `new ${at}`, id: null, name, avatar, color, isChild: true, picked: false };
+};
+const submit = (action: () => void) => (event: FormEvent) => {
+  event.preventDefault();
+  action();
+};
+
 export function MatchProfiles({ you, name, isAdmin, people, profiles, message, start, now = Date.now(), onFinish, onCancel }: MatchProps) {
-  const [children, setChildren] = useState<string[]>(start?.children ?? []);
-  // Whose each profile is; one that is nobody's is to be deleted. A new
-  // family's adult starts with the first profile, which was here before them.
-  const [whose, setWhose] = useState<Map<number, Whose>>(() => new Map(start?.keep ?? (you === null && profiles[0] ? [[profiles[0].id, 'you']] : [])));
+  const [rows, setRows] = useState<Row[]>(() => [
+    ...(you === null ? [{ key: 'you', id: null, name, avatar: '🦊', color: '#e2552d', isChild: false, picked: false }] : []),
+    ...people.map((person): Row => ({ ...person, key: `known ${person.id}`, picked: false })),
+    ...(start?.children ?? []).map(childRow),
+  ]);
+  /** Counts children ever added, so that no two get one key. */
+  const added = useRef(start?.children.length ?? 0);
+  // Whose each profile is, by their key; one that is nobody's is to be deleted. A
+  // new family's adult starts with the first profile, which was here before them.
+  const [owners, setOwners] = useState<Map<number, string>>(() => {
+    const key = (whose: Whose) => (whose === 'you' ? (you === null ? 'you' : `known ${you}`) : 'new' in whose ? `new ${whose.new}` : `known ${whose.known}`);
+    const keep = start?.keep ?? (you === null && profiles[0] ? [[profiles[0].id, 'you'] as const] : []);
+    return new Map(keep.map(([id, whose]) => [id, key(whose)]));
+  });
+  const [invitations, setInvitations] = useState<Invitee[]>([]);
+  /** The profile that was pressed, and goes where the next press is. */
   const [held, setHeld] = useState<number | null>(null);
-  const [adding, setAdding] = useState('');
+  const [drag, setDrag] = useState<{ id: number; x: number; y: number; over: string | null } | null>(null);
+  /** Whether the click about to come is only the end of a drag. */
+  const dragged = useRef(false);
+  /** Whose look is being picked. */
+  const [picking, setPicking] = useState<string | null>(null);
+  const [child, setChild] = useState('');
+  const [inviting, setInviting] = useState(false);
+  const [adult, setAdult] = useState<Invitee>({ name: '', email: '', makesAdmin: false });
+  const [nameless, setNameless] = useState(false);
 
-  const look = (at: number) => LOOKS[at % LOOKS.length]!;
-  const rows: Row[] = [
-    ...(you === null ? [{ whose: 'you' as const, name, avatar: '🙂', color: '#8a857d', isChild: false, isNew: true }] : []),
-    ...people.map((person): Row => ({ ...person, whose: person.id === you ? 'you' : { known: person.id }, isNew: false })),
-    ...children.map((child, at): Row => ({ whose: { new: at }, name: child, avatar: look(at)[0], color: look(at)[1], isChild: true, isNew: true })),
-  ];
-  /** The profiles a person has; `null` is nobody, here and below. */
-  const at = (person: Whose | null) => profiles.filter(({ id }) => same(whose.get(id) ?? null, person));
+  const at = (key: string) => profiles.filter(({ id }) => (owners.get(id) ?? NOBODY) === key);
+  /** Someone new takes the look of the profile they are given, unless they were given one. */
+  const looks = (row: Row): Row => {
+    const given = row.id === null && !row.picked ? at(row.key)[0] : undefined;
+    return given ? { ...row, avatar: given.avatar, color: given.color } : row;
+  };
+  const change = (key: string, to: Partial<Row>) => setRows(rows.map((row) => (row.key === key ? { ...row, ...to } : row)));
 
-  function drop(person: Whose | null) {
-    if (held === null) return;
-    const from = whose.get(held);
-    const next = new Map(whose);
+  function give(id: number, key: string) {
+    const from = owners.get(id);
+    const next = new Map(owners);
     // A person has one profile, so one already there trades places.
-    if (person !== null) for (const { id } of at(person)) from === undefined ? next.delete(id) : next.set(id, from);
-    if (person === null) next.delete(held);
-    else next.set(held, person);
-    setWhose(next);
+    if (key !== NOBODY) for (const there of at(key)) from === undefined ? next.delete(there.id) : next.set(there.id, from);
+    if (key === NOBODY) next.delete(id);
+    else next.set(id, key);
+    setOwners(next);
     setHeld(null);
   }
-  function addChild() {
-    const child = adding.trim();
-    if (!child) return;
-    setChildren([...children, child]);
-    setAdding('');
-  }
-  function finish() {
-    const added = rows.filter((row) => row.isNew && row.isChild).map((row): NewChild => {
-      const given = at(row.whose)[0] ?? row;
-      return { name: row.name, avatar: given.avatar, color: given.color };
-    });
-    onFinish?.(added, [...whose]);
-  }
-  const doomed = at(null).length;
-  const holding = profiles.find((profile) => profile.id === held);
 
-  const slot = (person: Whose | null, label: string) => (
-    <div
-      className={held !== null ? 'slot open' : 'slot'}
-      role="group"
-      aria-label={label}
-      onDragOver={(event) => event.preventDefault()}
-      onDrop={(event) => (event.preventDefault(), drop(person))}
-      onClick={() => drop(person)}
-    >
-      {at(person).map((profile) => (
+  /** Follows a press on a profile, in case it becomes a drag. The webview's own dragging never reaches a page in the app. */
+  function press(event: Press, id: number) {
+    if (event.button !== 0) return;
+    const [x, y] = [event.clientX, event.clientY];
+    const ended = new AbortController();
+    const { signal } = ended;
+    let moving = false;
+    const slotAt = (e: PointerEvent) => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-slot]') ?? null;
+    const end = () => {
+      ended.abort();
+      setDrag(null);
+    };
+    window.addEventListener('pointermove', (e) => {
+      if (!moving && Math.hypot(e.clientX - x, e.clientY - y) < DRAG_PX) return;
+      moving = true;
+      dragged.current = true;
+      setHeld(null);
+      const slot = slotAt(e);
+      // Brings one that is half out of the window into it.
+      slot?.scrollIntoView?.({ block: 'nearest' });
+      setDrag({ id, x: e.clientX, y: e.clientY, over: slot?.dataset.slot ?? null });
+    }, { signal });
+    window.addEventListener('pointerup', (e) => {
+      const key = moving ? slotAt(e)?.dataset.slot : undefined;
+      if (key !== undefined) give(id, key);
+      end();
+      setTimeout(() => (dragged.current = false));
+    }, { signal });
+    window.addEventListener('pointercancel', () => {
+      dragged.current = false;
+      end();
+    }, { signal });
+  }
+
+  function addChild() {
+    if (!child.trim()) return;
+    setRows([...rows, childRow(child.trim(), added.current++)]);
+    setChild('');
+  }
+  function removeChild(key: string) {
+    setRows(rows.filter((row) => row.key !== key));
+    setOwners(new Map([...owners].filter(([, owner]) => owner !== key)));
+  }
+  function addAdult() {
+    const email = adult.email.trim().toLowerCase();
+    if (!adult.name.trim() || !email) return;
+    setInvitations([...invitations.filter((one) => one.email !== email), { ...adult, name: adult.name.trim(), email }]);
+    setAdult({ name: '', email: '', makesAdmin: false });
+    setInviting(false);
+  }
+
+  function finish() {
+    if (rows.some((row) => !row.name.trim())) return setNameless(true);
+    const made = (row: Row): Made => {
+      const { avatar, color } = looks(row);
+      return { name: row.name.trim(), avatar, color };
+    };
+    const children = rows.filter((row) => row.id === null && row.isChild);
+    const whose = (key: string): Whose => {
+      const row = rows.find((one) => one.key === key)!;
+      if (row.id !== null) return row.id === you ? 'you' : { known: row.id };
+      return row.isChild ? { new: children.indexOf(row) } : 'you';
+    };
+    const adult = rows.find((row) => row.key === 'you');
+    const changed = rows.flatMap((row) => {
+      const was = people.find((person) => person.id === row.id);
+      const now = made(row);
+      return was && (was.name !== now.name || was.avatar !== now.avatar || was.color !== now.color) ? [{ id: was.id, ...now }] : [];
+    });
+    onFinish?.({ you: adult ? made(adult) : null, children: children.map(made), changed, invitations, keep: [...owners].map(([id, key]) => [id, whose(key)]) });
+  }
+  const doomed = at(NOBODY).length;
+  const holding = profiles.find((profile) => profile.id === held);
+  const moving = drag && profiles.find((profile) => profile.id === drag.id);
+
+  const slot = (key: string, label: string) => (
+    <div className={held !== null || drag ? (drag?.over === key ? 'slot open over' : 'slot open') : 'slot'} role="group" aria-label={label} onClick={() => held !== null && give(held, key)}>
+      {at(key).map((profile) => (
         <button
           key={profile.id}
           type="button"
-          draggable
-          className="profile-card"
+          className={drag?.id === profile.id ? 'profile-card moving' : 'profile-card'}
           aria-pressed={held === profile.id}
-          onDragStart={(event) => (event.dataTransfer?.setData('text/plain', profile.nickname), setHeld(profile.id))}
-          onDragEnd={() => setHeld(null)}
+          onPointerDown={(event) => press(event, profile.id)}
           onClick={(event) => {
             // With another profile in hand, a press here is a press on the slot.
             if (held !== null && held !== profile.id) return;
@@ -119,58 +205,113 @@ export function MatchProfiles({ you, name, isAdmin, people, profiles, message, s
           <HintText profile={profile} now={now} />
         </button>
       ))}
-      {holding && !same(whose.get(holding.id) ?? null, person) && (person === null || at(person).length === 0) && (
+      {holding && (owners.get(holding.id) ?? NOBODY) !== key && (key === NOBODY || at(key).length === 0) && (
         <button type="button" className="put">Put {holding.nickname} here</button>
       )}
-      {held === null && at(person).length === 0 && <span className="empty">{person === null ? 'None' : 'Starts fresh'}</span>}
+      {held === null && at(key).length === 0 && <span className="empty">{key === NOBODY ? 'None' : 'Starts fresh'}</span>}
     </div>
   );
 
   return (
-    <div className="family match">
+    <div
+      className={drag ? 'family match dragging' : 'family match'}
+      onClickCapture={(event) => {
+        if (dragged.current) event.stopPropagation();
+        dragged.current = false;
+      }}
+    >
       <h3>Who has been playing here?</h3>
-      <p>Drag a profile to a person to keep its saves and sign-ins.</p>
+      <p>Drag a profile to a person to keep its saves and sign-ins. Press a face to change it.</p>
       {message && <p className="wrong" role="alert">{message}</p>}
       <div className="match-rows">
         <strong className="column">Your family</strong>
         <strong className="column">Profiles on this computer</strong>
         {rows.map((row) => {
-          // Someone new takes the look of the profile they are given.
-          const given = at(row.whose)[0];
+          const { avatar, color } = looks(row);
+          const called = row.name.trim() || (row.isChild ? 'this child' : 'you');
+          const missing = nameless && !row.name.trim();
           return (
-            <div key={JSON.stringify(row.whose)} className="match-row">
-              <span className="who">
-                <Face {...(row.isNew && given ? given : row)} />
-                <span>
-                  <b>{row.name}</b>
-                  <small>{row.isChild ? 'Child' : 'Adult'}</small>
-                </span>
-              </span>
+            <div key={row.key} className="match-row" data-slot={row.key}>
               <div>
-                {slot(row.whose, `${row.name}’s profile`)}
-                {row.isChild && given && (
+                <span className="who">
+                  <button type="button" className="look" aria-label={`Change how ${called} looks`} aria-expanded={picking === row.key} onClick={() => setPicking(picking === row.key ? null : row.key)}>
+                    <Face avatar={avatar} color={color} />
+                  </button>
+                  <span>
+                    <input className="name" aria-label={row.isChild ? 'Child’s name' : 'Adult’s name'} aria-invalid={missing} placeholder={row.key === 'you' ? 'Your name' : 'Name'} maxLength={40} value={row.name} onChange={(event) => change(row.key, { name: event.target.value })} />
+                    <small>
+                      {row.isChild ? 'Child' : 'Adult'}
+                      {row.isChild && row.id === null && <button type="button" className="undo" aria-label={`Don’t add ${called}`} onClick={() => removeChild(row.key)}>Remove</button>}
+                    </small>
+                    {missing && <small className="wrong" role="alert">Type a name.</small>}
+                  </span>
+                </span>
+                {picking === row.key && (
+                  <div className="looks" role="group" aria-label={`How ${called} looks`}>
+                    {[...new Set([avatar, ...AVATARS])].map((one) => (
+                      <button key={one} type="button" aria-label={one} aria-pressed={one === avatar} onClick={() => change(row.key, { avatar: one, color, picked: true })}>{one}</button>
+                    ))}
+                    <span className="colors">
+                      {COLORS.map(([label, one]) => (
+                        <button key={one} type="button" aria-label={label} aria-pressed={one === color} style={{ background: one }} onClick={() => change(row.key, { avatar, color: one, picked: true })} />
+                      ))}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div>
+                {slot(row.key, `${row.name || 'Your'}${row.name ? '’s' : ''} profile`)}
+                {row.isChild && at(row.key).length > 0 && (
                   <small className="warns">{row.name} will be signed in to every website this profile is. If an adult used it, don’t give it to a child.</small>
                 )}
               </div>
             </div>
           );
         })}
+        {invitations.map((one) => (
+          <div key={one.email} className="match-row">
+            <span className="who">
+              <span className="face invited" aria-hidden="true">✉️</span>
+              <span>
+                <b>{one.name}</b>
+                <small>
+                  {one.makesAdmin ? 'Adult, admin' : 'Adult'}
+                  <button type="button" className="undo" aria-label={`Don’t invite ${one.name}`} onClick={() => setInvitations(invitations.filter((other) => other !== one))}>Remove</button>
+                </small>
+              </span>
+            </span>
+            <small className="invited-at">We’ll email {one.email} when you finish. {one.name}’s profile shows up here once they join.</small>
+          </div>
+        ))}
         {isAdmin && (
-          <div className="match-row">
-            <form className="add-child" onSubmit={(event) => (event.preventDefault(), addChild())}>
-              <input aria-label="Child’s name" placeholder="Child’s name" maxLength={40} value={adding} onChange={(event) => setAdding(event.target.value)} />
-              <button type="submit" className="plain">Add</button>
+          <div className="match-row adding">
+            <form onSubmit={submit(addChild)}>
+              <input aria-label="New child’s name" placeholder="Child’s name" maxLength={40} value={child} onChange={(event) => setChild(event.target.value)} />
+              <button type="submit" className="plain">Add child</button>
             </form>
+            {inviting ? (
+              <form onSubmit={submit(addAdult)}>
+                <input autoFocus required aria-label="New adult’s name" placeholder="Adult’s name" maxLength={40} value={adult.name} onChange={(event) => setAdult({ ...adult, name: event.target.value })} />
+                <input required type="email" pattern={ADDRESS} aria-label="New adult’s email" placeholder="Email" maxLength={254} value={adult.email} onChange={(event) => setAdult({ ...adult, email: event.target.value })} />
+                <label title="Can add and delete accounts.">
+                  <input type="checkbox" checked={adult.makesAdmin} onChange={(event) => setAdult({ ...adult, makesAdmin: event.target.checked })} /> Admin
+                </label>
+                <button type="submit" className="plain">Invite</button>
+                <button type="button" className="plain" onClick={() => setInviting(false)}>Cancel</button>
+              </form>
+            ) : (
+              invitations.length < 10 && <button type="button" className="plain" onClick={() => setInviting(true)}>Invite another adult</button>
+            )}
           </div>
         )}
-        <div className="match-row to-delete">
+        <div className="match-row to-delete" data-slot={NOBODY}>
           <span className="who">
             <span>
               <b>Profiles to delete</b>
               <small>With their saves and sign-ins</small>
             </span>
           </span>
-          {slot(null, 'Profiles to delete')}
+          {slot(NOBODY, 'Profiles to delete')}
         </div>
       </div>
       <span className="answers">
@@ -179,6 +320,9 @@ export function MatchProfiles({ you, name, isAdmin, people, profiles, message, s
           {doomed ? `Delete ${doomed} ${doomed === 1 ? 'profile' : 'profiles'} and finish` : 'Finish'}
         </button>
       </span>
+      {drag && moving && (
+        <span className="profile-card ghost" aria-hidden="true" style={{ left: drag.x, top: drag.y }}>{moving.avatar} {moving.nickname}</span>
+      )}
     </div>
   );
 }

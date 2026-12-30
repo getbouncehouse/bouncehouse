@@ -21,6 +21,7 @@
 .family .people { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .family .person { display: grid; justify-items: center; align-content: start; gap: 5px; width: 84px; padding: 8px 4px; border: 0; border-radius: 10px; background: transparent; }
 .family .person:hover { background: var(--line); }
+.family .person:disabled { opacity: 0.6; }
 .family .person strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .family .lock { display: flex; align-items: center; gap: 4px; font-size: 20px; line-height: 24px; }
 .family .lock svg { width: 23px; height: 23px; }
@@ -39,12 +40,34 @@
 .family.match small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.35; }
 .family .slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 4px; border: 1px dashed var(--line); border-radius: 10px; }
 .family .slot.open { border-color: var(--accent); }
+.family .slot.over { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .family .empty { padding: 0 8px; color: var(--muted); }
-.family .profile-card { min-height: 34px; padding: 6px 12px; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-weight: 600; cursor: grab; }
+.family .profile-card { min-height: 34px; padding: 6px 12px; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-weight: 600; cursor: grab; touch-action: none; user-select: none; }
+.family .profile-card.moving { opacity: 0.35; }
+.family.dragging, .family.dragging * { cursor: grabbing; user-select: none; }
+/* Beside the pointer, not under it. */
+.family .profile-card.ghost { position: fixed; z-index: 1; margin: 6px 0 0 8px; pointer-events: none; box-shadow: 0 4px 14px rgb(0 0 0 / 0.25); }
 .family .profile-card[aria-pressed='true'] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .family .put { height: 34px; padding: 0 10px; border: 0; background: transparent; color: var(--fg); text-decoration: underline; }
-.family .add-child { display: flex; gap: 6px; }
-.family .add-child input { width: 140px; }
+.family .match-row.adding, .family .adding form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.family .match-row.adding { column-gap: 16px; }
+.family .adding input:not([type='checkbox']) { width: 150px; }
+.family .adding input[type='checkbox'] { height: auto; }
+.family .look { display: grid; flex: none; padding: 0; border: 0; border-radius: 50%; background: transparent; }
+.family .look:hover { background: var(--line); }
+.family input.name { width: 158px; height: 28px; margin-left: -7px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; font-weight: 700; }
+.family input.name[aria-invalid='true'] { border-color: var(--danger); }
+.family.match small.wrong { color: var(--danger); }
+.family .undo { margin-left: 8px; padding: 0; border: 0; background: transparent; color: inherit; font-size: inherit; text-decoration: underline; }
+.family .looks { display: grid; grid-template-columns: repeat(6, 32px); gap: 4px; margin-top: 6px; }
+.family .looks button { width: 32px; height: 32px; padding: 0; border: 2px solid transparent; border-radius: 8px; background: transparent; font-size: 18px; }
+.family .looks button:hover { background: var(--line); }
+.family .looks button[aria-pressed='true'] { border-color: var(--accent); }
+.family .looks .colors { display: flex; grid-column: 1 / -1; gap: 6px; }
+.family .looks .colors button { width: 21px; height: 21px; border-radius: 50%; }
+.family .looks .colors button[aria-pressed='true'] { border-color: var(--field); outline: 2px solid var(--fg); }
+.family .face.invited { border-color: var(--line); }
+.family.match .invited-at { align-self: center; }
 .family.match button.delete { border-color: var(--danger); background: var(--danger); color: #fff; font-weight: 600; }
 .family.match .warns { padding: 0 4px; }
 .family .to-delete .slot { background: color-mix(in srgb, var(--danger) 8%, transparent); }

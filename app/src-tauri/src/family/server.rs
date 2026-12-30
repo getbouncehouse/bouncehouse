@@ -115,6 +115,37 @@ pub struct NewPerson {
     pub color: i64,
 }
 
+/// Someone the family has, as the adult made them while joining.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Changed {
+    pub id: i64,
+    pub name: String,
+    pub avatar: String,
+    pub color: i64,
+}
+
+/// An adult to invite by email.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Invitee {
+    pub name: String,
+    pub email: String,
+    pub makes_admin: bool,
+}
+
+/// What an adult chose, kept until the server has answered: asking again
+/// sends the same people with the same keys.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Choices {
+    /// The adult's own profile, if they are new.
+    pub you: Option<NewPerson>,
+    pub children: Vec<NewPerson>,
+    pub changed: Vec<Changed>,
+    pub invitations: Vec<Invitee>,
+    /// Everyone the adult was shown.
+    pub known: Vec<i64>,
+}
+
 /// Who is in the family of the adult whose digits were right.
 #[derive(Clone, Debug)]
 pub struct Verified {
@@ -129,6 +160,8 @@ pub struct Finished {
     pub membership: Membership,
     pub you: i64,
     pub profiles: Vec<FamilyProfile>,
+    /// The names of those whose invitations could not be sent.
+    pub not_invited: Vec<String>,
 }
 
 pub struct Server {
@@ -205,16 +238,19 @@ impl Server {
         Ok(Verified { you: field(&answer, "you")?, name: field(&answer, "name")?, is_admin: field(&answer, "isAdmin")?, profiles: profiles(field(&answer, "profiles")?)? })
     }
 
-    pub async fn finish(&self, token: &Token, you: Option<&NewPerson>, children: &[NewPerson], known: &[i64]) -> Answer<Finished> {
+    pub async fn finish(&self, token: &Token, choices: &Choices) -> Answer<Finished> {
         let mut body = system();
-        body["you"] = json!(you);
-        body["children"] = json!(children);
-        body["known"] = json!(known);
+        body["you"] = json!(choices.you);
+        body["children"] = json!(choices.children);
+        body["changed"] = json!(choices.changed);
+        body["invitations"] = json!(choices.invitations);
+        body["known"] = json!(choices.known);
         let answer = self.ask(Method::POST, "pairing/finish", token, Some(body)).await?;
         Ok(Finished {
             membership: Membership { family: field(&answer, "familyId")?, device: field(&answer, "deviceId")? },
             you: field(&answer, "you")?,
             profiles: profiles(field(&answer, "profiles")?)?,
+            not_invited: field(&answer, "notInvited")?,
         })
     }
 
