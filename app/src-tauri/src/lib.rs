@@ -1051,10 +1051,12 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
     shared.storage.install_scripts(app.handle());
 
     let (w, s) = (window.clone(), shared.clone());
-    window.on_window_event(move |event| {
-        if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
             let _ = apply_layout(&w, &s);
         }
+        WindowEvent::Focused(true) => s.families.came_to_front(),
+        _ => {}
     });
     Ok(())
 }
