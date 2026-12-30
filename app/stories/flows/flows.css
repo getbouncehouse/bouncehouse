@@ -47,8 +47,8 @@ body { margin: 0; background: var(--page); color: var(--page-fg); font: 15px/1.4
 .computer-screen .person { display: grid; justify-items: center; align-content: start; gap: 5px; width: 84px; padding: 8px 4px; border: 0; border-radius: 10px; background: transparent; }
 .computer-screen .person:hover { background: var(--line); }
 .computer-screen .person strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.computer-screen .lock { display: flex; gap: 5px; }
-.computer-screen .lock svg { width: 18px; height: 18px; }
+.computer-screen .lock { display: flex; align-items: center; gap: 4px; font-size: 20px; line-height: 24px; }
+.computer-screen .lock svg { width: 23px; height: 23px; }
 .computer-screen .center:not(:only-child) .person { width: 58px; }
 /* A face, as wide as --size, in its color. */
 .face { flex: none; width: var(--size); height: var(--size); border: calc(var(--size) / 12) solid; border-radius: 50%; font-size: calc(var(--size) * 0.47); line-height: calc(var(--size) * 5 / 6); text-align: center; }
