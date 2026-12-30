@@ -133,7 +133,7 @@ export const AdultOrChild = () => (
 export const NewProfile = ({ name, email }: { name: string; email?: string }) => (
   <div className="center">
     <h3>{email === undefined ? 'New child’s profile' : 'New adult’s profile'}</h3>
-    <p>We’ll email Dana to ask.</p>
+    <p>We’ll email the adults to ask.</p>
     <form className="ask-form">
       <input readOnly aria-label="Name" value={name} />
       {email !== undefined && <input readOnly aria-label="Email" value={email} />}
@@ -249,7 +249,7 @@ export const Invite = ({ name, email }: { name: string; email: string }) => (
       <label className="choice">
         <input type="checkbox" readOnly checked={false} />
         Admin
-        <small>Can invite other adults.</small>
+        <small>Can add and delete new accounts, and change billing details</small>
       </label>
       <button type="button" className="primary">Send invitation</button>
     </form>
@@ -342,9 +342,11 @@ export const Family = ({ people, computers, you, asked = [] }: FamilyProps) => (
         </li>
       ))}
     </ul>
-    <div className="actions">
-      <button type="button" className="secondary">Add a child</button>
-    </div>
+    {people.some((p) => p.name === you && p.admin) && (
+      <div className="actions">
+        <button type="button" className="secondary">Add a child</button>
+      </div>
+    )}
   </>
 );
 

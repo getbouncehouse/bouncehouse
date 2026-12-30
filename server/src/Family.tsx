@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { encode } from 'uqr';
 import {
   acceptInvitation, addChild, answerRequest, approveOpening, claimPairing, getFamily, getInvitation, getOpening, getPairing,
-  invite, removeChild, removeComputer, rename, setCard, setKidSafe, ShownError, type Family, type Pairing,
+  invite, removeAdult, removeChild, removeComputer, rename, setCard, setKidSafe, ShownError, type Family, type Pairing,
 } from './api.ts';
 import { endErrand, type Errand } from './errand.ts';
 
@@ -150,11 +150,11 @@ function YourFamily(shared: Shared) {
   if (view?.on === 'add') return <NameForm {...forms} title="Add a child" button="Add" save={addChild} />;
   if (view?.on === 'child') {
     const child = family.children.find((one) => one.id === view.id);
-    if (child) return <ChildPage key={child.id} {...forms} child={child} />;
+    if (child) return <ChildPage key={child.id} {...forms} child={child} isAdmin={family.isAdmin} />;
   }
   if (view?.on === 'adult') {
     const adult = family.adults.find((one) => one.id === view.id);
-    if (adult) return <AdultPage key={adult.id} {...forms} adult={adult} />;
+    if (adult) return <AdultPage key={adult.id} {...forms} adult={adult} isAdmin={family.isAdmin} />;
   }
   if (view?.on === 'computer') {
     const computer = family.computers.find((one) => one.id === view.id);
@@ -199,7 +199,7 @@ function YourFamily(shared: Shared) {
             <Row key={one.id} person={one} says={[one.cardCode ? 'Shows a card' : 'Clicks their name']} onPress={() => setView({ on: 'child', id: one.id })} />
           ))}
         </ul>
-        <button className="link" onClick={() => setView({ on: 'add' })}>Add a child</button>
+        {family.isAdmin && <button className="link" onClick={() => setView({ on: 'add' })}>Add a child</button>}
       </section>
       <section className="group" aria-label="Computers">
         <h2>Computers</h2>
@@ -278,7 +278,7 @@ function InviteForm({ busy, change, back }: FormProps) {
         <label className="choice">
           <input type="checkbox" checked={makesAdmin} onChange={(event) => setMakesAdmin(event.target.checked)} />
           Admin
-          <small>Can invite other adults, and answers when someone asks for a profile.</small>
+          <small>Can add and delete accounts.</small>
         </label>
         <button className="primary" disabled={busy}>Send invitation</button>
         <button type="button" className="secondary" disabled={busy} onClick={back}>Back</button>
@@ -287,7 +287,14 @@ function InviteForm({ busy, change, back }: FormProps) {
   );
 }
 
-function AdultPage({ adult, ...forms }: FormProps & { adult: Family['adults'][number] }) {
+function AdultPage({ adult, isAdmin, ...forms }: FormProps & { adult: Family['adults'][number]; isAdmin: boolean }) {
+  const [removing, setRemoving] = useState(false);
+  if (removing)
+    return (
+      <Page danger title={`Remove ${adult.name}?`} yes={`Remove ${adult.name}`} busy={forms.busy} onNo={() => setRemoving(false)} onYes={() => forms.change(() => removeAdult(adult.id))}>
+        {adult.name} leaves the family. Their profile, saves and sign-ins are deleted from every computer. This can’t be undone.
+      </Page>
+    );
   return (
     <>
       <NameForm {...forms} title={adult.name} button="Save name" start={adult.name} save={(name) => rename(adult.id, name)} />
@@ -298,11 +305,16 @@ function AdultPage({ adult, ...forms }: FormProps & { adult: Family['adults'][nu
           <small>Blocks adult websites and searches in this profile.</small>
         </label>
       </form>
+      {isAdmin && !adult.you && (
+        <div className="actions">
+          <button className="secondary danger" disabled={forms.busy} onClick={() => setRemoving(true)}>Remove {adult.name}</button>
+        </div>
+      )}
     </>
   );
 }
 
-function ChildPage({ child, busy, change, back }: FormProps & { child: Family['children'][number] }) {
+function ChildPage({ child, isAdmin, busy, change, back }: FormProps & { child: Family['children'][number]; isAdmin: boolean }) {
   const [removing, setRemoving] = useState(false);
   const stay = () => {};
   if (removing)
@@ -330,9 +342,11 @@ function ChildPage({ child, busy, change, back }: FormProps & { child: Family['c
           <p>Now {child.name} clicks their name. Brothers and sisters can click it too.</p>
         </div>
       )}
-      <div className="actions">
-        <button className="secondary danger" disabled={busy} onClick={() => setRemoving(true)}>Remove {child.name}</button>
-      </div>
+      {isAdmin && (
+        <div className="actions">
+          <button className="secondary danger" disabled={busy} onClick={() => setRemoving(true)}>Remove {child.name}</button>
+        </div>
+      )}
     </>
   );
 }

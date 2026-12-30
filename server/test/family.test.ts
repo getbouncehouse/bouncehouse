@@ -90,7 +90,7 @@ test('a computer starts a family: scan, two digits, match', async () => {
   expect((await pc.send('GET', 'pairing')).body).toEqual({ state: 'claimed' });
   expect((await pc.finish({ you: someone('Dana') })).status).toBe(409);
 
-  const right = { you: null, name: 'dana', profiles: [] };
+  const right = { you: null, name: 'dana', isAdmin: true, profiles: [] };
   expect((await pc.send('POST', 'pairing/digits', { digits })).body).toEqual(right);
   expect((await pc.send('POST', 'pairing/digits', { digits })).body).toEqual(right);
   // Until the adult finishes there is no family, so giving up here leaves nothing.
@@ -246,6 +246,57 @@ test('an invited adult joins once, with any sign-in, and an adult is in one fami
   expect((await phone(alex, 'POST', '/api/family/invitations', { name: 'Eve', email: 'eve@example.test', makesAdmin: true })).status).toBe(403);
 });
 
+/** Alex joins Dana's family. */
+async function joinedBy(server: Server, dana: Browser, makesAdmin: boolean, login?: Browser) {
+  expect((await phone(dana, 'POST', '/api/family/invitations', { name: 'Alex', email: 'alex@example.test', makesAdmin })).status).toBe(201);
+  const { TextBody } = server.mails.at(-1)!;
+  const alex = login ?? (await signedIn(server, 'alex@example.test'));
+  expect((await phone(alex, 'POST', '/api/invitation/accept', { code: linkIn(TextBody) })).status).toBe(200);
+  const { adults } = (await phone(dana, 'GET', '/api/family')).body;
+  return { alex, alexId: adults.find((one: { name: string }) => one.name === 'Alex').id as number };
+}
+
+test('only an admin adds or deletes people', async () => {
+  const server = await start();
+  const { dana, danaId, miaId } = await family(server);
+  const { alex, alexId } = await joinedBy(server, dana, false);
+  expect((await phone(alex, 'POST', '/api/family/children', { name: 'Leo' })).status).toBe(403);
+  expect((await phone(alex, 'DELETE', `/api/family/children/${miaId}`)).status).toBe(403);
+  expect((await phone(alex, 'DELETE', `/api/family/adults/${danaId}`)).status).toBe(403);
+  // Nor by joining a computer, which Alex may otherwise do.
+  const { pc, answer } = await verified(server, alex, 'Alex’s laptop');
+  expect(answer.isAdmin).toBe(false);
+  const known = [danaId, miaId, alexId];
+  expect((await pc.finish({ known, children: [someone('Leo')] })).body.code).toBe('admin');
+  expect((await pc.finish({ known })).status).toBe(200);
+  expect((await phone(dana, 'POST', '/api/family/children', { name: 'Leo' })).status).toBe(201);
+});
+
+test('a removed adult loses their profile and the family, and can be invited again', async () => {
+  const server = await start();
+  const { dana, pc, familyId, danaId, miaId } = await family(server);
+  const { alex, alexId } = await joinedBy(server, dana, false);
+  expect((await phone(dana, 'DELETE', `/api/family/adults/${danaId}`)).status).toBe(409);
+  expect((await phone(dana, 'DELETE', `/api/family/adults/${miaId}`)).status).toBe(404);
+  expect((await phone(dana, 'DELETE', `/api/family/adults/${alexId}`)).status).toBe(200);
+  expect((await phone(alex, 'GET', '/api/family')).body).toBeNull();
+  expect((await pc.sync(familyId)).body.profiles).toMatchObject([{ name: 'Dana' }, { name: 'Mia' }]);
+  await joinedBy(server, dana, false, alex);
+});
+
+test('two admins removing each other leaves one', async () => {
+  const server = await start();
+  const { dana, danaId } = await family(server);
+  const { alex, alexId } = await joinedBy(server, dana, true);
+  const answers = await Promise.all([
+    phone(dana, 'DELETE', `/api/family/adults/${alexId}`),
+    phone(alex, 'DELETE', `/api/family/adults/${danaId}`),
+  ]);
+  expect(answers.filter((answer) => answer.status === 200)).toHaveLength(1);
+  const left = (await phone(answers[0]!.status === 200 ? dana : alex, 'GET', '/api/family')).body;
+  expect(left).toMatchObject({ isAdmin: true, adults: [{ you: true }] });
+});
+
 test('an adult whose profile was never made gets it when a page loads', async () => {
   const server = await start();
   const { dana } = await family(server);
@@ -261,7 +312,7 @@ test('a child asks for profiles, and only an admin answers', async () => {
   const { dana, pc, familyId } = await family(server);
   const ask = (name: string, email?: string) => pc.send('POST', 'requests', { familyId, name, email });
   const before = server.mails.length;
-  expect((await ask('Leo')).body).toEqual({ asked: ['Dana'] });
+  expect((await ask('Leo')).body).toEqual({ ok: true });
   await ask('Leo');
   await ask('Alex', 'alex@example.test');
   // One email for each request, and none to the address a child typed.

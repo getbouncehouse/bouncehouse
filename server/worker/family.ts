@@ -304,6 +304,11 @@ export class Family {
     return this.write(() => this.rows('DELETE FROM profile WHERE id = ? AND is_child = 1 RETURNING id', id).length > 0);
   }
 
+  /** After Postgres has let them go, or their next page would make it again. */
+  removeAdult(adultId: number): boolean {
+    return this.write(() => this.rows('DELETE FROM profile WHERE adult_id = ? RETURNING id', adultId).length > 0);
+  }
+
   /** Its row stays, so that the computer can be told to erase itself however late it asks. */
   removeComputer(id: number): boolean {
     return this.write(() => {

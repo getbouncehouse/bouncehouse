@@ -51,7 +51,10 @@ The computer sends the family's number and its token, its OS, its version, and e
 ## Adults and new profiles
 
 - **Must take an adult's own phone to open their profile** on a computer of the family: they scan a QR code and approve, without digits (rationale). An approval works once, within 10 minutes of asking.
-- **Must let only an admin invite an adult.** The adult who starts a family is its admin. An invitation is an emailed link that works once, for 7 days, with any sign-in; a newer one to the same address replaces it, and it is refused for someone who is in a family.
+- **Must let only an admin add or delete people**: invite or remove an adult, add or remove a child, and answer a request. A computer another adult joins may match profiles to people, but adds nobody.
+- **Must keep an admin in every family.** An admin removes any adult but themselves.
+- **Must delete a removed adult's profile everywhere**, as a child's. They keep their sign-in, and may join another family.
+- **Must invite an adult by email.** The adult who starts a family is its admin. An invitation is an emailed link that works once, for 7 days, with any sign-in; a newer one to the same address replaces it, and it is refused for someone who is in a family.
 - **Must show which account will join** before an invitation is accepted.
 - **Must let anyone at a computer of the family ask for a new profile**, a child's with a name or an adult's with a name and an email address. The admins are emailed, and nothing is added or sent to that address before one says yes: then a child's profile is made, and an adult is invited, not as an admin. A request ends after 7 days.
 - **Must let the first admin's answer stand.**
@@ -174,6 +177,7 @@ Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
 
 - **Must give a person at most one of them**, with its saves and browsing data, a child's too. A new family's adult starts with the pilot profile; every other one starts as to be deleted.
 - **Must tell people and profiles apart by number, never by name**, since two may share one.
+- **Must offer to add a child only to an admin**, which the answer to the digits says.
 - **Must keep the choices, and the `player_key` made for each new person, until the server has answered**, so that a second try sends the same ones.
 - **Never change or delete anything before the answer**, then do it all in one transaction, and send every pane to "Who's playing?".
 - **Must warn that a child given a profile gets its sign-ins.**
@@ -383,7 +387,8 @@ CREATE TABLE pass (
 
 ### Undecided
 
-- **How an adult leaves a family, or an admin removes one or makes one an admin**, after they have joined.
+- **How an adult leaves a family by themselves, or becomes an admin** after they have joined.
+- **Billing**, whose details only an admin changes.
 - **Whether rules go in the event log**, as the table there assumes, or sync whole, as profiles do.
 - **How rules for every child and for one child combine.** Proposed: allowed sites add up, and a child's own limit replaces the shared one.
 - **A computer with no camera**, for a child with a card. Proposed: the adult's phone scans the computer's screen, and the adult taps who is playing.

@@ -110,6 +110,7 @@ export const rename = (id: number, name: string) => send('PATCH', `family/profil
 export const setKidSafe = (id: number, kidSafe: boolean) => send('PATCH', `family/profiles/${id}`, { kidSafe });
 export const setCard = (id: number, wanted: boolean) => send(wanted ? 'PUT' : 'DELETE', `family/children/${id}/card`);
 export const removeChild = (id: number) => send('DELETE', `family/children/${id}`);
+export const removeAdult = (id: number) => send('DELETE', `family/adults/${id}`);
 export const removeComputer = (id: number) => send('DELETE', `family/computers/${id}`);
 export const answerRequest = (id: number, yes: boolean) => send('POST', `family/requests/${id}`, { yes });
 export const invite = (name: string, email: string, makesAdmin: boolean) => send('POST', 'family/invitations', { name, email, makesAdmin });

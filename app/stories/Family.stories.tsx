@@ -362,7 +362,7 @@ export const InviteAnAdult: Story = {
     steps: [
       {
         title: 'Send it',
-        text: 'Only an admin can invite. Dana can make Alex one too.',
+        text: 'Only an admin can add or delete people. Dana can make Alex one too.',
         screens: <Phone name={DANAS}><Invite name="Alex" email="alex@example.com" /></Phone>,
         sent: [['Phone', 'Server', 'a name, an address, and whether they are an admin'], ['Server', 'Phone', 'an email to Alex, with a link']],
         stored: [['Postgres', '+ invitation, for 7 days']],
@@ -421,7 +421,7 @@ export const AddANewProfile: Story = {
       {
         title: 'Wait for an admin',
         text: 'Nothing is added yet. Everyone else can go on playing.',
-        screens: <Computer name={PC} screens={1}><Message title="We asked Dana" action="OK">Leo’s profile shows up here once Dana says yes.</Message></Computer>,
+        screens: <Computer name={PC} screens={1}><Message title="We asked the adults" action="OK">Leo’s profile shows up here once one of them says yes.</Message></Computer>,
       },
       {
         title: 'An admin answers',

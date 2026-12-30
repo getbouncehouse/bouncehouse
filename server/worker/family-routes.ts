@@ -123,9 +123,10 @@ async function member(c: Ctx): Promise<Member> {
   if (!found) throw new Refused(404, 'You are not in a family yet.');
   return found;
 }
+const onlyAdmins = () => new Refused(403, 'Only an admin of the family can do that.', 'admin');
 async function admin(c: Ctx): Promise<Member> {
   const found = await member(c);
-  if (!found.isAdmin) throw new Refused(403, 'Only an admin of the family can do that.');
+  if (!found.isAdmin) throw onlyAdmins();
   return found;
 }
 async function adultsOf(db: Db, familyId: number) {
@@ -252,9 +253,9 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     if (!claimed) throw new Refused(403, 'That’s not the number. Show a new QR code and scan it again.', 'wrong');
     const { rows } = await sql<{ id: string; email: string }>`SELECT id, email FROM "user" WHERE id = ${claimed.user_id}`.execute(c.var.db);
     const you = await memberOf(c.var.db, claimed.user_id!);
-    if (!you) return c.json({ you: null, name: await firstName(c.var.db, rows[0]!), profiles: [] });
+    if (!you) return c.json({ you: null, name: await firstName(c.var.db, rows[0]!), isAdmin: true, profiles: [] });
     const profiles = await c.var.services.family(you.familyId).people(plain(await adultsOf(c.var.db, you.familyId)));
-    return c.json({ you: profiles.find((profile) => profile.adultId === you.id)!.id, name: you.name, profiles });
+    return c.json({ you: profiles.find((profile) => profile.adultId === you.id)!.id, name: you.name, isAdmin: you.isAdmin, profiles });
   });
 
   app.post('/api/computer/pairing/finish', async (c) => {
@@ -281,6 +282,8 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
           RETURNING id, name, family_id AS "familyId", is_admin AS "isAdmin"`.execute(db);
         adult = rows[0]!;
       }
+      // A retry was let through the first time.
+      if (children.length && !adult.isAdmin && found.family_id === null) throw onlyAdmins();
       // Kept, so that a computer that lost the answer can still ask which family this was.
       await sql`UPDATE pairing SET family_id = ${adult.familyId}, expires_at = now() + interval '30 days' WHERE id = ${found.id}`.execute(db);
       return { adult, name: found.device_name };
@@ -327,10 +330,10 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const email = input.email === null || input.email === undefined ? null : address(input.email);
     const answer = joined(await family.request(token, name, email));
     if (answer.state === 'full') throw new Refused(429, 'An adult has a few requests to answer first.');
-    const admins = (await adultsOf(c.var.db, familyId)).filter((adult) => adult.isAdmin);
-    const { services } = c.var;
     // The request stands without its email: an admin sees it on their page.
-    if (answer.notify)
+    if (answer.notify) {
+      const { services } = c.var;
+      const admins = (await adultsOf(c.var.db, familyId)).filter((adult) => adult.isAdmin);
       await Promise.allSettled(
         admins.map((to) =>
           services.email.send(
@@ -338,7 +341,8 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
           ),
         ),
       );
-    return c.json({ asked: admins.map((adult) => adult.name) });
+    }
+    return c.json({ ok: true });
   });
 
   app.post('/api/computer/openings', async (c) => {
@@ -420,7 +424,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
   };
 
   app.post('/api/family/children', async (c) => {
-    const you = await member(c);
+    const you = await admin(c);
     return c.json({ id: await familyOf(c, you).addChild(nameOf((await body(c)).name)) }, 201);
   });
   app.patch('/api/family/profiles/:id', async (c) => {
@@ -437,7 +441,23 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
   });
   app.put('/api/family/children/:id/card', async (c) => done(c, await familyOf(c, await member(c)).setCard(id(c), true)));
   app.delete('/api/family/children/:id/card', async (c) => done(c, await familyOf(c, await member(c)).setCard(id(c), false)));
-  app.delete('/api/family/children/:id', async (c) => done(c, await familyOf(c, await member(c)).removeChild(id(c))));
+  app.delete('/api/family/children/:id', async (c) => done(c, await familyOf(c, await admin(c)).removeChild(id(c))));
+  app.delete('/api/family/adults/:id', async (c) => {
+    const you = await admin(c);
+    const family = familyOf(c, you);
+    const adultId = (await family.people([])).find((profile) => profile.id === id(c))?.adultId ?? null;
+    if (adultId === null) return done(c, false);
+    if (adultId === you.id) throw new Refused(409, 'You can’t remove yourself. Another admin can.');
+    await c.var.db.transaction().execute(async (db) => {
+      // One at a time, so that two admins removing each other leaves one.
+      await sql`SELECT 1 FROM family WHERE id = ${you.familyId} FOR UPDATE`.execute(db);
+      const { rows } = await sql`SELECT 1 FROM adult WHERE id = ${you.id} AND is_admin`.execute(db);
+      if (!rows.length) throw onlyAdmins();
+      await sql`DELETE FROM adult WHERE id = ${adultId} AND family_id = ${you.familyId}`.execute(db);
+    });
+    // Should this fail, the profile is still listed, and removing it again finishes.
+    return done(c, await family.removeAdult(adultId));
+  });
   app.delete('/api/family/computers/:id', async (c) => done(c, await familyOf(c, await member(c)).removeComputer(id(c))));
 
   app.post('/api/family/requests/:id', async (c) => {
