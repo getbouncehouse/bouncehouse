@@ -103,7 +103,7 @@ export const WhosPlaying = ({ people }: { people: Person[] }) => (
         <button key={person.name} type="button" className="person">
           <Avatar person={person} />
           <strong>{person.name}</strong>
-          {(person.adult || person.card) && <small>{person.adult ? '🔒 Phone' : '🪪 Card'}</small>}
+          {(person.adult || person.card) && <small>{person.adult ? '🔒 Phone' : 'QR'}</small>}
         </button>
       ))}
     </div>
