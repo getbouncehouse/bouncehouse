@@ -13,7 +13,7 @@ A document of an app (see "Apps") has `window.bounce`:
 | `player.id` | 32 hex digits. Stable for one profile in one app, different in every other app, and never an ID the store keeps. |
 | `player.color` | The profile's color, as `#rrggbb` in lowercase. |
 | `player.avatar` | The profile's avatar: exactly one grapheme cluster. |
-| `storage`, `shared` | This profile's entries for this app, and the household's. Each has the five methods below. |
+| `storage`, `shared` | This profile's entries for this app, and the computer's. Each has the five methods below. |
 | `get(key)` | Resolves to the value, or `undefined` when the key has none. |
 | `set(key, value)` | Resolves once the value is durable on this device. Rejects, writing nothing, with a `DOMException` named `QuotaExceededError` over a size limit, or a `TypeError` for a bad key or value. |
 | `delete(key)` | Resolves whether or not the key had a value. |
@@ -30,15 +30,15 @@ A document of an app (see "Apps") has `window.bounce`:
 - **Must reject every call with an `Error` once the document's URL is outside its app's scope**, as after `history.pushState`.
 - **Must keep `sdk/bounce.js` to this table**: outside Bounce House it defines the same object over `localStorage` with one placeholder player, and where `bounce` already exists it does nothing. `sdk/README.md` describes the API to a page's author.
 
-`player.id` is a hash of the household's, the profile's and the app's IDs, and of nothing kept per device. **family-data** changes what it is made of.
+**Must make `player.id` from the profile's and the app's `player_key` alone** (rationale), 16 random bytes each, so that joining a family changes no player.
 
 Source of truth: `install` in `app/src-tauri/shim/bounce.js`; `player_id` in `crates/bounce-store/src/lib.rs`; `area` in `sdk/bounce.js`. `app/storagetest.html` exercises every member in a pane.
 
 ## Apps
 
-An **app** is a page added to the household: a title, an app ID (a UUID) and a **URL scope**, which is an origin plus a path prefix that starts and ends with `/`. A URL is in a scope when its scheme, host and port are the origin's and its path starts with the prefix.
+An **app** is a page added to the computer: a title, a number and a **URL scope**, which is an origin plus a path prefix that starts and ends with `/`. A URL is in a scope when its scheme, host and port are the origin's and its path starts with the prefix.
 
-- **Must namespace storage by app ID, never by origin.** Removing an app and adding its page again makes a new app, with empty storage and new player IDs.
+- **Must namespace storage by app, never by origin.** Removing an app and adding its page again makes a new app, with empty storage and new player IDs.
 - **Never let two apps have the same URL scope.** Where scopes nest, the longest path prefix wins.
 - **Must delete an app's entries when the app is removed**: values, deletions and prior versions.
 - **Must apply an added or removed app without a restart**: every pane's next document sees it, and a pane showing a page in that app's scope reloads.
@@ -48,7 +48,7 @@ A page becomes an app by an **offer**: a top-level document outside every app ca
 
 - **Must add an app only for a page that offered, in the pane it offered from, while that pane still shows a page in the offered scope.** Nothing else adds one: not a page, and not the toolbar by itself.
 - **Must take the app's scope and title in Rust**, the scope from the origin and directory of the pane's URL and the title from its document; an offer carries nothing (rationale).
-- **Must make allowing and stopping household-wide**: one answer covers every profile, and stopping removes the app.
+- **Must make allowing and stopping computer-wide**: one answer covers every profile, and stopping removes the app.
 - **Must say, wherever the toolbar asks, that the page will see each player's avatar and color and nothing else about them, and that the answer is a parent's.** Nothing checks that a parent answered (**storage-next**).
 - **Never copy what `sdk/bounce.js` kept in `localStorage` into the app's entries** (rationale).
 
@@ -56,14 +56,14 @@ Source of truth: `resolve` in `crates/bounce-store/src/scope.rs`; `add_app` and 
 
 ## Entries
 
-An **entry** is one stored value, addressed by app, scope (`storage` or `shared`), owner (a profile, or the household) and key.
+An **entry** is one stored value, addressed by app, scope (`storage` or `shared`), owner (a profile, or everyone on the computer) and key.
 
 | Part | Rule |
 |---|---|
 | Key | A string of 1 to 256 UTF-8 bytes, with no lone surrogate. |
 | Value | Anything `JSON.stringify` writes, kept as that text, or a `Uint8Array`. It comes back as the same kind. Another typed array or an `ArrayBuffer` is a bad value. |
 | Size | 1,048,576 bytes a value. 5 × 1,048,576 bytes per profile per app in `storage`, and per app in `shared`, counting the keys and values of entries that have a value. |
-| Metadata | Modified time, the writing device's ID, and whether it is a deletion. |
+| Metadata | Modified time, the writing device's number, none before it joined a family, and whether it is a deletion. |
 
 - **Must check keys, values and sizes in the store**, whatever the shim already refused: a page can send a call without it.
 - **Never count a deletion or a prior version against a quota.**
@@ -75,28 +75,30 @@ Source of truth: `set` in `crates/bounce-store/src/lib.rs`; `push_change` in `ap
 
 ## Local store
 
-One SQLite database the app owns, `store/household.sqlite3` in its local data directory, beside the webview profiles and inside none.
+One SQLite database the app owns, `store/store.sqlite3` in its local data directory, beside the webview profiles and inside none.
 
 | Record | Holds |
 |---|---|
-| Household | Its ID. Created at first launch. |
-| Device | Its ID and name, each profile's browsing-data identifier, and each pane's profile. |
-| Profile | Its household-wide ID, nickname, color, avatar, parent or kid role, and whether kid safe is on (`docs/specs/kid-safe.md` -> "Which profiles"). |
-| App | Its ID, title and URL scope. |
+| Device | Its name, the split, the default category, and in a family the family's number and its own. While it joins, what the adult chose. |
+| Profile | Its number here and the family's for it, `player_key`, nickname, color, avatar, whether it is a child's, a child's card, and whether kid safe is on (`docs/specs/kid-safe.md` -> "Which profiles"). |
+| Browsing data | The identifier a profile's webviews use, which outlives the profile until it is erased. |
+| Pane | The profile it is on, or none. |
+| Site tally | Time each profile had a site open (`docs/specs/family-data.md` -> "Matching the profiles"). |
+| App | Its number, `player_key`, title and URL scope. |
 | Entry | The current value or deletion, with its metadata. |
 | Prior version | The last five values an entry had on this device. |
 | Title, play time, categories | `docs/specs/titles.md` -> "Records". |
 
-- **Must keep a profile's household-wide ID separate from its browsing-data identifier** (`docs/specs/panes.md` -> "Profiles"), which only this device's record holds.
+- **Never send a browsing-data identifier off the computer** (`docs/specs/panes.md` -> "Profiles").
 - **Never store an entry in a webview profile.**
 - **Never show an app a prior version.** Nothing reads them yet (**storage-next**).
 - **Must accept any single grapheme cluster as an avatar**, including one this system cannot draw, and reject anything longer or empty.
-- **Must create the pilot profile with the store, and any other profile only when a person adds one** (`docs/specs/panes.md` -> "Profiles").
+- **Must create the pilot profile with the store, and any other profile only when a person adds one** (`docs/specs/panes.md` -> "Profiles") or a family has it.
 - **Must give a new profile a nickname, a color and an avatar that no profile has yet, while the built-in ones last**: `Player N`, and the first unused of `COLORS` and of `AVATARS`, which are single emoji of Unicode 9 or older (rationale).
-- **Must run on a store in memory when the household store won't open, and leave the file as it was** (rationale): every pane on the pilot profile and no apps, so no page has `bounce` and `sdk/bounce.js` keeps its entries in `localStorage`; no page is offered, and adding an app or a profile or changing one is refused with an error that says saving is off. Nothing outlives the run. The toolbar says so (`docs/specs/startup.md` -> "Degraded start").
+- **Must run on a store in memory when the store won't open, and leave the file as it was** (rationale): every pane on the pilot profile and no apps, so no page has `bounce` and `sdk/bounce.js` keeps its entries in `localStorage`; no page is offered, and adding an app or a profile or changing one is refused with an error that says saving is off. Nothing outlives the run. The toolbar says so (`docs/specs/startup.md` -> "Degraded start").
 - **Must accept as a nickname 1 to 40 characters, trimmed.** The toolbar's profile bar edits a profile's nickname, color and avatar.
 
-The household's, the profiles' and the apps' IDs are random UUIDs, never derived from this device. **family-data** replaces them.
+**Must leave a store of another version as it was, and open none of it** (`AGENTS.md` -> "Compatibility").
 
 Source of truth: `Store` in `crates/bounce-store/src/lib.rs`; `Storage` in `app/src-tauri/src/storage.rs`.
 
@@ -121,12 +123,12 @@ Source of truth: `call` in `app/src-tauri/src/storage.rs`; `DocumentScript` in `
 **Scope: storage-next** — near-term, in order:
 
 1. **Run it on macOS.** Nothing in "Bridge" has run on WKWebView; check it there with `app/storagetest.html` before a release.
-2. **A parent gate**: a parent's approval on their phone, which the toolbar waits for before it allows or stops an app. It needs a joined computer, the first step of **family-data**.
+2. **A parent gate**: a parent's approval on their phone, which the toolbar waits for before it allows or stops an app. It needs a computer in a family.
 3. **Parent settings** in place of the toolbar's profile bar: an app's title and scope, a profile's role, an avatar picker whose emoji Windows 10 and macOS 14 both draw.
 4. **Prior versions for a parent**: restore and export.
-5. **Sync** between the devices of a household ("Syncing entries"), with the third step of **family-data**.
+5. **Sync** between the devices of a family ("Syncing entries"), with the second step of **family-data**.
 6. **A window a page opens** is a top-level document of its own: decide whether it has `bounce` once `docs/specs/panes.md` settles where it opens.
-7. **A catalog of apps we host**, each with an ID we assign, the same in every household, and added without a page's offer.
+7. **A catalog of apps we host**, each with an ID we assign, the same in every family, and added without a page's offer.
 
 ### Syncing entries
 

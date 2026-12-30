@@ -341,7 +341,7 @@ export class Family {
     });
   }
 
-  /** The computer's side. `open` is said once. */
+  /** What the computer hears. `open` is said once. */
   checkOpening(tokenHash: string, code: string): { state: 'waiting' } | { state: 'open'; profileId: number } | { state: 'gone' } | NotJoined {
     return this.asDevice(tokenHash, (device) => {
       this.sweep();

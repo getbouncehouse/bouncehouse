@@ -121,7 +121,7 @@ export interface ToolbarState extends Record<PaneName, PaneState> {
   screens: boolean;
   /** The category of an app without its own, and each category's daily limit. */
   categories: { default: Category; limits: Record<Category, number | null> };
-  /** False while the household store could not be opened: nothing is kept. */
+  /** False while the store could not be opened: nothing is kept. */
   saving: boolean;
   /** What isn't working, oldest first. */
   problems: Problem[];

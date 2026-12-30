@@ -130,6 +130,17 @@ fn lock_adults(store: &mut Store) -> Result<(), Error> {
     Ok(())
 }
 
+/// What this computer is called in its own settings: what an adult sees it
+/// listed as on their phone.
+fn computer_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    let name = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output().ok().and_then(|o| String::from_utf8(o.stdout).ok());
+    #[cfg(not(target_os = "macos"))]
+    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok();
+    // The server takes 40 characters.
+    name.map(|name| name.trim().chars().take(40).collect::<String>()).filter(|name| !name.is_empty())
+}
+
 /// What a person sees when they ask to keep something while saving is off.
 const NOT_SAVING: &str = "saving is off: Bounce House couldn't open its saved data, so this can't be kept";
 
@@ -137,7 +148,7 @@ impl Storage {
     /// The store at `path`. On an error the file is as it was:
     /// nothing here deletes, moves or rewrites one that would not open.
     pub fn open(path: &Path) -> Result<Storage, String> {
-        let device = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "This computer".into());
+        let device = computer_name().unwrap_or_else(|| "This computer".into());
         let failed = |e: Error| format!("{e} ({})", path.display());
         let mut store = Store::open(path, &device).map_err(failed)?;
         lock_adults(&mut store).map_err(failed)?;

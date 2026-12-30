@@ -4,6 +4,8 @@
 
 mod server;
 
+pub use server::kept_as;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -199,7 +201,7 @@ impl Families {
 }
 
 fn keychain() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYCHAIN.0, KEYCHAIN.1).map_err(|e| format!("the keychain: {e}"))
+    keyring::Entry::new(KEYCHAIN.0, &kept_as(KEYCHAIN.1)).map_err(|e| format!("the keychain: {e}"))
 }
 
 /// One server for the run.

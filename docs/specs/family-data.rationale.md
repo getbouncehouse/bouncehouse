@@ -18,10 +18,10 @@ The first draft showed one six-digit code on both screens and asked whether they
 
 The family was once made when the digits were typed. An adult who then gave up was left in an empty family, and could accept no invitation.
 
-## The computer's side
+## Matching the profiles
 
 The first draft made every profile on a joining computer an adult's, since an adult may have signed in to something in any of them. Children then lost their saves, and each computer left another "Player 1" in the family. Matching asks the one person who knows. Copying saves alone to a child, and leaving the sign-ins behind, was drafted and dropped: a game that saves inside its website would seem to lose its progress.
 
-A profile's `browsing` row outlives it so that browsing data still on disk, after a crash or while a pane has it open, is not forgotten.
+## Syncing profiles
 
-`player.id` used to need the family's ID, so a new family had to take the ID its first computer had made for itself, and a computer joining an existing family changed all its players' IDs and moved its `shared` entries. A random `player_key` on the profile and on the app gives the same promises to a page, and joining moves nothing.
+A profile's `browsing` row outlives it so that browsing data still on disk, after a crash or while a pane has it open, is not forgotten. Measured on macOS 27.3, 2026-12: WebKit refused to erase a removed child's data right after their pane closed, and did it a minute later.

@@ -41,6 +41,8 @@ const SCREENS: &str = "screens";
 /// panel, which closes it, and then asks to open it: not this soon.
 const SCREENS_REOPEN: Duration = Duration::from_millis(250);
 const WINDOW: &str = "main";
+/// How long erasing one profile's browsing data may take.
+const ERASE_WAIT: Duration = Duration::from_secs(10);
 /// How often an open panel is checked for the keyboard.
 #[cfg(target_os = "macos")]
 const PANEL_CHECK: Duration = Duration::from_millis(100);
@@ -826,7 +828,9 @@ fn replace_panes<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, stale: im
 async fn erase_browsing<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
     let left = lock(&shared.storage.store).browsing_to_erase().unwrap_or_default();
     for id in left {
-        match native::erase_browsing(app, id).await {
+        // Syncing waits for this, so a webview engine that never answers must not hold it.
+        let erased = tokio::time::timeout(ERASE_WAIT, native::erase_browsing(app, id)).await;
+        match erased.unwrap_or_else(|_| Err("no answer".into())) {
             Ok(()) => {
                 if let Err(e) = lock(&shared.storage.store).browsing_erased(id) {
                     problems::log(&format!("family: {e}"));
@@ -1060,7 +1064,7 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
         let dir = dir.join("store");
         forced("store")?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{e} ({})", dir.display()))?;
-        storage::Storage::open(&dir.join("store.sqlite3"))
+        storage::Storage::open(&dir.join(family::kept_as("store.sqlite3")))
     });
     let shared = Arc::new(match opened {
         Ok(storage) => Shared::new(storage),

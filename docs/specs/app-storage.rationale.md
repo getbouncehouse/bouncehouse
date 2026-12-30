@@ -4,6 +4,8 @@ Everything measured here was measured on Windows 11 with WebView2 runtime 159.0.
 
 ## The bounce object
 
+`player.id` used to need the family's ID, so a new family had to take the ID its first computer had made for itself, and a computer joining an existing family changed all its players' IDs and moved its `shared` entries. A random `player_key` on the profile and on the app gives the same promises to a page, and joining moves nothing.
+
 A page's first script must be able to read `bounce.player` without waiting, so the object cannot arrive by message after load. It arrives in the document-start script itself: the script carries, for every app, the scope, the pane's token and the pane's player, and picks the app by the document's own URL. Measured: a script tag at the top of the page's body saw `typeof bounce === "object"` and the right `player.id`, before and after a restart of the app.
 
 A property that is neither writable nor configurable is the only kind a page cannot replace, and it has a cost a page's author meets: a classic script that declares a top-level `let bounce` or `const bounce` is a `SyntaxError`. `sdk/bounce.js` defines the same kind of property so the error shows up in any browser, and `sdk/README.md` says so.

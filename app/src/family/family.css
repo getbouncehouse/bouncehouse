@@ -1,5 +1,5 @@
 /* A family's computer: joining, and "Who's playing?". */
-.home { flex: 1; min-height: 0; background: var(--field); }
+.home { flex: 1; min-height: 0; background: var(--field); box-shadow: inset 0 0 0 1px var(--line); }
 /* Joining has the whole window under the title bar. */
 .cover { grid-row: 3; min-height: 0; overflow: auto; background: var(--field); }
 .family :focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }

@@ -20,7 +20,7 @@ pnpm build       # build an installer for this machine
 | `app/src-tauri` | `pnpm dev` and `pnpm build` go through the Tauri CLI. On macOS 27 with Xcode's `ld-27200` they can fail to load proc macros (`docs/specs/build.md` -> "Targets", rationale); `cargo build -p bouncehouse --features tauri/custom-protocol` after `pnpm -C app build` gives a runnable `target/debug/bouncehouse`. |
 | `scripts` | The release script's tests skip on Windows; run them on macOS or Linux. |
 | `crates/*` | No Tauri; test with recorded input sequences, and the store against an in-memory database. |
-| `server` | `pnpm -C server dev` serves sign-in at `http://localhost:8790` and prints the emailed codes. It and `pnpm -C server test` need Docker, for Postgres. The root `pnpm test` leaves it out. Every email it sends has a story in `app/stories/Emails.stories.tsx`. |
+| `server` | `pnpm -C server dev` serves sign-in at `http://localhost:8790` and prints the emailed codes; `BOUNCEHOUSE_SERVER=http://localhost:8790 pnpm dev` runs the app against it, and prints what each QR code opens. It and `pnpm -C server test` need Docker, for Postgres. The root `pnpm test` leaves it out. Every email it sends has a story in `app/stories/Emails.stories.tsx`. |
 | `sdk` | Its tests are in `app/test`, which loads `sdk/bounce.js` into jsdom. |
 
 ## Architecture
@@ -28,9 +28,9 @@ pnpm build       # build an installer for this machine
 - **`crates/bounce-core/`** — Panes, their layout, and what the address bar accepts. No platform code.
 - **`crates/bounce-input/`** — The gamepad router: pad state, routes, per-pane indices and snapshots. Independent of Tauri and of the device reader.
 - **`crates/bounce-kidsafe/`** — Kid safe: its rules, the family filter, and the proxy that applies them. No Tauri.
-- **`crates/bounce-store/`** — The local store behind `window.bounce`: household, profiles, each pane's profile, apps and their entries in SQLite, with the limits and URL scopes. No Tauri.
+- **`crates/bounce-store/`** — The local store behind `window.bounce`: the family it is in, profiles, each pane's profile, apps and their entries in SQLite, with the limits and URL scopes. No Tauri.
 - **`app/`** — The trusted toolbar and screens panel (`app/src/`), the controller-check page panes open on (`app/padtest.html`), the page in place of a blocked site (`app/blocked.html`) and the storage check (`app/storagetest.html`).
-  - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, the problem report and its native message box, the updater, kid safe's proxy, and the scripts panes run: `shim/gamepad.js`, `shim/pointer.js` and `shim/bounce.js`.
+  - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, joining and syncing a family, the problem report and its native message box, the updater, kid safe's proxy, and the scripts panes run: `shim/gamepad.js`, `shim/pointer.js` and `shim/bounce.js`.
 - **`retro/`** — The retro player: a static site that plays a player's own game files on emulator cores, which `pnpm -C retro cores` fetches.
 - **`server/`** — Parent accounts and families: the pages an adult's phone opens (`server/src/`), and the Cloudflare Worker and per-family Durable Object behind them (`server/worker/`).
 - **`sdk/`** — What a page's author takes: `bounce.js`, which defines `bounce` outside Bounce House, its types, and the API in half a page.
@@ -54,7 +54,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 - **`docs/specs/titles.md`** — `bounce.titles`: allowing an app's titles one by one, candy and veggies, daily play time, and stopping a page whose time is up.
 - **`docs/specs/retro.md`** — The retro player: its cores and their licenses, games and saves, controllers.
 - **`docs/specs/accounts.md`** — Parent sign-in at `bouncehou.se`: one account per address, what may share the address, and deploying. Read before adding a route.
-- **`docs/specs/family-data.md`** — Families: who is in one, joining a computer, syncing profiles, adults and invitations; and ahead, the computer's side, history and limits. Read before changing the local store or the server's tables.
+- **`docs/specs/family-data.md`** — Families: who is in one, joining a computer, syncing profiles, adults and invitations; and ahead, history and limits. Read before changing the local store or the server's tables.
 - **`docs/specs/build.md`** — Targets and minimum OS versions, what CI runs and produces, and the identifiers a release must keep.
 - **`docs/specs/release.md`** — The release checklist, signing, the update manifest, and how an installed app updates itself.
 

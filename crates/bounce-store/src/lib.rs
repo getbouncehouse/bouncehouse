@@ -412,6 +412,8 @@ impl Store {
         } else if version != VERSION {
             return Err(Error::OtherVersion(version));
         }
+        // In a family it is called what an adult's phone calls it.
+        conn.execute("UPDATE this_device SET name = ?1 WHERE family_id IS NULL AND joining IS NULL", [device_name])?;
         Ok(Store { conn })
     }
 

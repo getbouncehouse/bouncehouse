@@ -136,10 +136,23 @@ pub struct Server {
     http: reqwest::Client,
 }
 
+/// The other place a development build was told to look.
+fn elsewhere() -> Option<String> {
+    std::env::var(SERVER_VAR).ok().filter(|_| cfg!(debug_assertions))
+}
+
+/// What is kept for the server in use, by a name that says which: a computer
+/// in a family on a development server keeps nothing where the real one looks.
+pub fn kept_as(name: &str) -> String {
+    match elsewhere() {
+        None => name.into(),
+        Some(origin) => format!("{}-{name}", origin.replace(|c: char| !c.is_ascii_alphanumeric(), "-")),
+    }
+}
+
 impl Server {
     pub fn new() -> Result<Server, String> {
-        let origin = std::env::var(SERVER_VAR).ok().filter(|_| cfg!(debug_assertions)).unwrap_or_else(|| SERVER.into());
-        Server::at(origin)
+        Server::at(elsewhere().unwrap_or_else(|| SERVER.into()))
     }
 
     pub fn at(origin: String) -> Result<Server, String> {
@@ -152,7 +165,12 @@ impl Server {
 
     /// The page a QR code opens on a phone. A browser sends nobody what follows `#`.
     fn page(&self, kind: &str, code: &str) -> String {
-        format!("{}/{kind}#{code}", self.origin)
+        let page = format!("{}/{kind}#{code}", self.origin);
+        // A phone can't open a server on this computer, but a browser here can.
+        if elsewhere().is_some() {
+            println!("The QR code opens {page}");
+        }
+        page
     }
 
     async fn ask(&self, method: Method, path: &str, token: &Token, body: Option<Value>) -> Answer<Value> {
