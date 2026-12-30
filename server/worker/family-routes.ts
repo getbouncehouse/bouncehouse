@@ -255,7 +255,10 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const you = await memberOf(c.var.db, claimed.user_id!);
     if (!you) return c.json({ you: null, name: await firstName(c.var.db, rows[0]!), isAdmin: true, profiles: [] });
     const profiles = await c.var.services.family(you.familyId).people(plain(await adultsOf(c.var.db, you.familyId)));
-    return c.json({ you: profiles.find((profile) => profile.adultId === you.id)!.id, name: you.name, isAdmin: you.isAdmin, profiles });
+    const yours = profiles.find((profile) => profile.adultId === you.id);
+    // Removed since Postgres was read. Asked again, it says so too.
+    if (!yours) throw new Refused(409, 'Your family has changed. Try again.', 'changed');
+    return c.json({ you: yours.id, name: you.name, isAdmin: you.isAdmin, profiles });
   });
 
   app.post('/api/computer/pairing/finish', async (c) => {

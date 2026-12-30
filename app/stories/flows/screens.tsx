@@ -95,6 +95,25 @@ export const Playing = ({ person }: { person: Person }) => (
   </div>
 );
 
+const ICONS = {
+  lock: <><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>,
+  phone: <><rect x="6" y="2" width="12" height="20" rx="2.5" /><path d="M11 18.5h2" /></>,
+  qr: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><path d="M14 14h3v3M21 14v.01M14 21v-.01M18 21h3v-3" /></>,
+};
+const Icon = ({ name }: { name: keyof typeof ICONS }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {ICONS[name]}
+  </svg>
+);
+
+/** That a profile is locked, and what opens it. */
+const Lock = ({ opens }: { opens: 'phone' | 'qr' }) => (
+  <span className="lock" role="img" aria-label={opens === 'phone' ? 'Locked: opens with a phone' : 'Locked: opens with a QR code'}>
+    <Icon name="lock" />
+    <Icon name={opens} />
+  </span>
+);
+
 export const WhosPlaying = ({ people }: { people: Person[] }) => (
   <div className="center">
     <h3>Who’s playing?</h3>
@@ -103,7 +122,7 @@ export const WhosPlaying = ({ people }: { people: Person[] }) => (
         <button key={person.name} type="button" className="person">
           <Avatar person={person} />
           <strong>{person.name}</strong>
-          {(person.adult || person.card) && <small>{person.adult ? '🔒 Phone' : 'QR'}</small>}
+          {(person.adult || person.card) && <Lock opens={person.adult ? 'phone' : 'qr'} />}
         </button>
       ))}
     </div>

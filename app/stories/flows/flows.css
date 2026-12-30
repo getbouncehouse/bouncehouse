@@ -47,7 +47,8 @@ body { margin: 0; background: var(--page); color: var(--page-fg); font: 15px/1.4
 .computer-screen .person { display: grid; justify-items: center; align-content: start; gap: 5px; width: 84px; padding: 8px 4px; border: 0; border-radius: 10px; background: transparent; }
 .computer-screen .person:hover { background: var(--line); }
 .computer-screen .person strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.computer-screen .person small { color: var(--muted); font-size: 11px; }
+.computer-screen .lock { display: flex; gap: 5px; }
+.computer-screen .lock svg { width: 18px; height: 18px; }
 .computer-screen .center:not(:only-child) .person { width: 58px; }
 /* A face, as wide as --size, in its color. */
 .face { flex: none; width: var(--size); height: var(--size); border: calc(var(--size) / 12) solid; border-radius: 50%; font-size: calc(var(--size) * 0.47); line-height: calc(var(--size) * 5 / 6); text-align: center; }
@@ -80,7 +81,6 @@ body { margin: 0; background: var(--page); color: var(--page-fg); font: 15px/1.4
 .computer-screen .window-buttons button { width: 34px; }
 .computer-screen .center:not(:only-child) .people { gap: 2px; }
 .computer-screen .center:not(:only-child) .person strong { font-size: 12px; white-space: nowrap; }
-.computer-screen .person small { white-space: nowrap; }
 
 /* The two digits, on the phone and as typed on the computer. */
 .phone-screen .two-digits { margin: 20px 0; color: var(--ink); font-size: 88px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: 0.06em; }

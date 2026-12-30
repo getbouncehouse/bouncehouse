@@ -51,6 +51,23 @@ test('an approved adult can be tried again but not refused, until invited', () =
   expect(one.answer(id, true)).toEqual({ state: 'gone' });
 });
 
+test('a removed adult stays removed, though a page that listed them loads late', () => {
+  const { one, you } = family();
+  const both = [{ id: 1, name: 'Dana' }, { id: 2, name: 'Alex' }];
+  expect(one.people(both)).toHaveLength(2);
+  expect(one.removeAdult(2)).toBe(true);
+  expect(one.people(both).map((profile) => profile.name)).toEqual(['Dana']);
+  expect(one.overview(both).profiles).toHaveLength(1);
+  // Nor does a computer they were joining get in.
+  const late = one.join({
+    tokenHash: randomCode(32), name: 'Laptop', os: 'os', version: '1', adult: both[1]!, you: null, children: [], known: [you],
+  });
+  expect(late).toEqual({ state: 'changed' });
+  expect(one.overview([]).computers).toHaveLength(1);
+  // Invited again, they are a new adult.
+  expect(one.people([both[0]!, { id: 3, name: 'Alex' }])).toHaveLength(2);
+});
+
 test('an approval to open a profile ends after 10 minutes', () => {
   const { one, clock, tokenHash, you } = family();
   const asked = one.askToOpen(tokenHash, you);

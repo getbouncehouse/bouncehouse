@@ -325,7 +325,7 @@ export const OpenAnAdultsProfile: Story = {
     steps: [
       {
         title: 'Pick it',
-        text: 'Adults’ profiles have a lock. Anyone can press one.',
+        text: 'A lock and a phone: Dana’s phone opens it. Sam’s has a lock and a QR code, for Sam’s card. Mia’s has no lock.',
         screens: <Computer name={PC} screens={1}><WhosPlaying people={family} /></Computer>,
       },
       {

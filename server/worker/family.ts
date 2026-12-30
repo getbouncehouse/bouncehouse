@@ -26,6 +26,8 @@ CREATE TABLE profile (
   CHECK (is_child = 1 OR card_code IS NULL),
   CHECK (is_child = (adult_id IS NULL))
 );
+-- Adults who were removed, by their number in Postgres, which is never used again.
+CREATE TABLE removed_adult (id INTEGER PRIMARY KEY);
 CREATE TABLE device (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   token_hash BLOB NOT NULL UNIQUE,
@@ -140,7 +142,10 @@ export class Family {
     this.exists = this.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profile'").length > 0;
   }
 
-  /** Gives each adult Postgres lists a profile, so one a lost write left without gets theirs. */
+  /**
+   * Gives each adult Postgres lists a profile, so one a lost write left without
+   * gets theirs. The list may be older than a removal, which stands.
+   */
   people(adults: Adult[]): Profile[] {
     return this.write(() => {
       for (const adult of adults) this.addAdult(adult, null);
@@ -175,6 +180,7 @@ export class Family {
       if (known?.removed) return { state: 'removed' };
       let deviceId = known?.id;
       if (deviceId === undefined) {
+        if (this.isRemoved(join.adult.id)) return { state: 'changed' };
         // Someone gone has no profile to keep, and someone new may be a child this would add twice.
         const here = this.profiles().map((profile) => profile.id);
         const known = new Set(join.known);
@@ -306,7 +312,10 @@ export class Family {
 
   /** After Postgres has let them go, or their next page would make it again. */
   removeAdult(adultId: number): boolean {
-    return this.write(() => this.rows('DELETE FROM profile WHERE adult_id = ? RETURNING id', adultId).length > 0);
+    return this.write(() => {
+      this.rows('INSERT INTO removed_adult (id) VALUES (?) ON CONFLICT DO NOTHING', adultId);
+      return this.rows('DELETE FROM profile WHERE adult_id = ? RETURNING id', adultId).length > 0;
+    });
   }
 
   /** Its row stays, so that the computer can be told to erase itself however late it asks. */
@@ -413,8 +422,12 @@ export class Family {
     )[0]!.id as number;
   }
 
+  private isRemoved(adultId: number) {
+    return this.rows('SELECT 1 FROM removed_adult WHERE id = ?', adultId).length > 0;
+  }
+
   private addAdult(adult: Adult, you: NewPerson | null) {
-    if (this.rows('SELECT 1 FROM profile WHERE adult_id = ?', adult.id).length) return;
+    if (this.isRemoved(adult.id) || this.rows('SELECT 1 FROM profile WHERE adult_id = ?', adult.id).length) return;
     const taken = this.profiles().length;
     this.addProfile(
       you ?? {
