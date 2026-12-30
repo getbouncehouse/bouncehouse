@@ -2,9 +2,12 @@
 // (backend.ts): what a parent sees and answers. Stories that open a prompt
 // click through to it, as a parent would.
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
-import { expect, waitFor, within } from 'storybook/test';
+import { emit } from '@tauri-apps/api/event';
+import { expect, fn, waitFor, within } from 'storybook/test';
+import type { ProfileSummary, ToolbarState } from '../src/api';
 import { Toolbar } from '../src/Toolbar';
 import toolbarCss from '../src/toolbar.css?inline';
+import familyCss from '../src/family/family.css?inline';
 import { mockBackend, type Backend } from './backend';
 import { pagesCss } from './pages';
 import { fox, frog, game, household, pane, problem, retro, unicorn } from './fixtures';
@@ -20,7 +23,7 @@ const meta = {
   title: 'Toolbar',
   component: Toolbar,
   decorators: [inWindow],
-  parameters: { pageCss: toolbarCss + pagesCss },
+  parameters: { pageCss: toolbarCss + familyCss + pagesCss },
   loaders: [({ parameters }) => mockBackend(parameters.backend as Backend)],
 } satisfies Meta<typeof Toolbar>;
 
@@ -70,7 +73,7 @@ export const ControllerAsMouse: Story = {
   },
 };
 
-export const OnePlayerInBothPanes: Story = { parameters: backend({ state: household({ left: pane('fox'), right: pane('fox') }) }) };
+export const OnePlayerInBothPanes: Story = { parameters: backend({ state: household({ left: pane(fox.id), right: pane(fox.id) }) }) };
 
 export const PickingAPlayer: Story = {
   parameters: backend({ state: household({ profiles: [fox, frog, unicorn] }) }),
@@ -97,14 +100,14 @@ export const PickingColorsInARow: Story = {
 export const LongAddresses: Story = {
   parameters: backend({
     state: household({
-      left: pane('fox', { url: 'https://www.example.com/a/very/long/path/that/keeps/going/until/it/cannot/fit/in/the/address/bar?with=query' }),
-      right: pane('frog', { url: 'https://kids.example.org/' }),
+      left: pane(fox.id, { url: 'https://www.example.com/a/very/long/path/that/keeps/going/until/it/cannot/fit/in/the/address/bar?with=query' }),
+      right: pane(frog.id, { url: 'https://kids.example.org/' }),
     }),
   }),
 };
 
 export const NarrowWindow: Story = {
-  parameters: { ...backend({ state: household({ left: retro('fox', { playing: game('Concentration Room', null) }), right: pane('frog') }) }), windowWidth: 760 },
+  parameters: { ...backend({ state: household({ left: retro(fox.id, { playing: game('Concentration Room', null) }), right: pane(frog.id) }) }), windowWidth: 760 },
 };
 
 export const AddressError: Story = {
@@ -119,7 +122,7 @@ export const AddressError: Story = {
 // --- Saving ---------------------------------------------------------------
 
 export const PageAsksToSave: Story = {
-  parameters: backend({ state: household({ left: pane('fox', { url: 'https://game.example/', offered: true, origin: 'https://game.example' }) }), pageTitle: 'Tiny Tank' }),
+  parameters: backend({ state: household({ left: pane(fox.id, { url: 'https://game.example/', offered: true, origin: 'https://game.example' }) }), pageTitle: 'Tiny Tank' }),
 };
 
 export const AllowingSaving: Story = {
@@ -130,10 +133,10 @@ export const AllowingSaving: Story = {
   },
 };
 
-export const SavingCandyByDefault: Story = { parameters: backend({ state: household({ left: retro('fox') }) }) };
+export const SavingCandyByDefault: Story = { parameters: backend({ state: household({ left: retro(fox.id) }) }) };
 
 export const SavingVeggiesPicked: Story = {
-  parameters: backend({ state: household({ left: retro('fox', { app: 'Math Garden', category: { own: 'veggies', inherited: 'candy' } }) }) }),
+  parameters: backend({ state: household({ left: retro(fox.id, { app: 'Math Garden', category: { own: 'veggies', inherited: 'candy' } }) }) }),
 };
 
 /** The 💾 chip's bar: the app's category, the household default and the category's limit. */
@@ -147,7 +150,7 @@ export const AppCategoryAndLimits: Story = {
 
 // --- Games: allowing, playing, time -----------------------------------------
 
-const waiting: Backend = { state: household({ left: retro('fox', { request: 'Concentration Room' }) }) };
+const waiting: Backend = { state: household({ left: retro(fox.id, { request: 'Concentration Room' }) }) };
 
 export const GameWaitingForAParent: Story = { parameters: backend(waiting) };
 
@@ -160,25 +163,25 @@ export const AllowingAGame: Story = {
 };
 
 export const PlayingCandyByDefault: Story = {
-  parameters: backend({ state: household({ left: retro('fox', { playing: game('Concentration Room', null) }) }), played: { left: { title: 10, category: 22 } } }),
+  parameters: backend({ state: household({ left: retro(fox.id, { playing: game('Concentration Room', null) }) }), played: { left: { title: 10, category: 22 } } }),
 };
 
 export const PlayingVeggiesNoLimit: Story = {
-  parameters: backend({ state: household({ left: retro('fox', { playing: game('Number Munch', 'veggies') }) }) }),
+  parameters: backend({ state: household({ left: retro(fox.id, { playing: game('Number Munch', 'veggies') }) }) }),
 };
 
 /** Its own 20 minutes run out before candy's hour does. */
 export const PlayingWithItsOwnLimit: Story = {
-  parameters: backend({ state: household({ left: retro('fox', { playing: game('Concentration Room', null, 20 * 60_000) }) }), played: { left: { title: 15, category: 30 } } }),
+  parameters: backend({ state: household({ left: retro(fox.id, { playing: game('Concentration Room', null, 20 * 60_000) }) }), played: { left: { title: 15, category: 30 } } }),
 };
 
 export const UnderAMinuteLeft: Story = {
-  parameters: backend({ state: household({ left: retro('fox', { playing: game('Concentration Room', null) }) }), played: { left: { title: 59, category: 59.5 } } }),
+  parameters: backend({ state: household({ left: retro(fox.id, { playing: game('Concentration Room', null) }) }), played: { left: { title: 59, category: 59.5 } } }),
 };
 
 export const BothPanesPlaying: Story = {
   parameters: backend({
-    state: household({ left: retro('fox', { playing: game('Concentration Room', null) }), right: retro('frog', { playing: game('Number Munch', 'veggies') }) }),
+    state: household({ left: retro(fox.id, { playing: game('Concentration Room', null) }), right: retro(frog.id, { playing: game('Number Munch', 'veggies') }) }),
     played: { left: { title: 5, category: 45 } },
   }),
 };
@@ -229,7 +232,7 @@ export const NotSaving: Story = { parameters: backend({ state: household({ savin
 
 /** A pane's own profile failed to open, so it is on a temporary one: the ring is dashed. */
 export const TemporaryPlayer: Story = {
-  parameters: backend({ state: household({ left: pane('fox', { temporary: true }), problems: [profileOpen] }) }),
+  parameters: backend({ state: household({ left: pane(fox.id, { temporary: true }), problems: [profileOpen] }) }),
   play: async ({ canvas }) => {
     await expect(await canvas.findByRole('button', { name: 'left pane player: Player 1, temporary' })).toBeVisible();
   },
@@ -244,7 +247,7 @@ export const ControllersOff: Story = {
 
 /** The report a parent opens from the notice: each problem, where to search, and details to paste. */
 export const ShowingAGrownUp: Story = {
-  parameters: backend({ state: household({ saving: false, left: pane('fox', { temporary: true }), problems: [storeOpen, profileOpen] }) }),
+  parameters: backend({ state: household({ saving: false, left: pane(fox.id, { temporary: true }), problems: [storeOpen, profileOpen] }) }),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole('button', { name: /Show a grown-up/ }));
     await expect(canvas.getByRole('dialog', { name: 'What isn’t working' })).toBeVisible();
@@ -253,3 +256,113 @@ export const ShowingAGrownUp: Story = {
     await expect(await canvas.findByRole('button', { name: 'Copied' })).toBeVisible();
   },
 };
+
+// --- A family --------------------------------------------------------------
+
+const dana: ProfileSummary = { ...fox, nickname: 'Dana', opens: 'phone' };
+const family = [dana, { ...frog, opens: 'card' as const }, unicorn];
+const joined = (over: Partial<ToolbarState> = {}) => household({ profiles: family, left: pane(null), right: pane(unicorn.id), family: { joined: true, step: 'none' }, ...over });
+
+/** One pane asks who is playing; the other goes on. */
+export const WhosPlaying: Story = { parameters: backend({ state: joined() }) };
+
+export const WhosPlayingInFour: Story = { parameters: backend({ state: joined({ split: 'cols4', right: pane(null), third: pane(null), fourth: pane(null) }) }) };
+
+/** A child with no lock is in with one press, and out again from their bar. */
+export const ClickYourName: Story = {
+  parameters: backend({ state: joined({ split: 'one' }) }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Mia' }));
+    await userEvent.click(await canvas.findByRole('button', { name: /player: Mia/ }));
+    // An adult names a child, on their phone.
+    await expect(canvas.queryByRole('textbox', { name: 'Nickname' })).toBeNull();
+    await userEvent.click(canvas.getByRole('button', { name: 'Someone else is playing' }));
+    await expect(await canvas.findByRole('heading', { name: 'Who’s playing?' })).toBeVisible();
+  },
+};
+
+export const OpenAnAdult: Story = {
+  parameters: backend({ state: joined() }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: /Dana/ }));
+    await expect(await canvas.findByRole('heading', { name: 'Open Dana’s profile' })).toBeVisible();
+    await expect(canvas.getByRole('img', { name: 'QR code' })).toBeVisible();
+  },
+};
+
+export const AnAdultSaidNo: Story = {
+  parameters: backend({ state: joined({ left: pane(null, { opening: { profile: dana.id, url: null, error: 'Can’t reach Bounce House. Check the internet, then try again.' } }) }) }),
+};
+
+/** Where there is no camera, as in a story's test. */
+export const NoCamera: Story = {
+  parameters: backend({ state: joined() }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: /Sam/ }));
+    await expect(await canvas.findByRole('heading', { name: 'Hold up Sam’s card' })).toBeVisible();
+  },
+};
+
+export const AskForAProfile: Story = {
+  parameters: backend({ state: joined() }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: '+ Add new profile' }));
+    await userEvent.click(canvas.getByRole('button', { name: /A child/ }));
+    await userEvent.type(canvas.getByRole('textbox', { name: 'Name' }), 'Leo');
+    await userEvent.click(canvas.getByRole('button', { name: 'Ask' }));
+    await expect(await canvas.findByText('Leo’s profile shows up here once one of them says yes.')).toBeVisible();
+  },
+};
+
+const twoProfiles: Backend['match'] = {
+  you: null,
+  name: 'Dana',
+  isAdmin: true,
+  people: [],
+  profiles: [
+    { ...fox, playedMs: Date.now(), saves: 3, sites: [] },
+    { ...frog, nickname: 'Player 2', playedMs: Date.now(), saves: 0, sites: [['poki.com', 130 * 60_000]] },
+  ],
+  message: null,
+};
+const finished = fn();
+
+/** From the title bar's button to "Who's playing?", as an adult would. */
+export const SetUpAFamily: Story = {
+  parameters: backend({ state: household(), match: twoProfiles, finished }),
+  play: async ({ canvas, userEvent }) => {
+    finished.mockClear();
+    await userEvent.click(await canvas.findByRole('button', { name: 'Set up family' }));
+    await expect(await canvas.findByRole('img', { name: 'QR code' })).toBeVisible();
+    // The phone scanned it.
+    await emit('state', household({ family: { joined: false, step: 'digits' } }));
+    await userEvent.type(await canvas.findByRole('textbox', { name: 'First digit' }), '4');
+    await userEvent.type(canvas.getByRole('textbox', { name: 'Second digit' }), '7');
+    await userEvent.type(await canvas.findByRole('textbox', { name: 'Child’s name' }), 'Mia');
+    await userEvent.click(canvas.getByRole('button', { name: 'Add' }));
+    await userEvent.click(canvas.getByRole('button', { name: /Player 2/ }));
+    await userEvent.click(within(canvas.getByRole('group', { name: 'Mia’s profile' })).getByRole('button', { name: 'Put Player 2 here' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'Finish' }));
+    // The child takes the look of the profile they were given.
+    await waitFor(() => expect(finished).toHaveBeenCalledWith({ children: [{ name: 'Mia', avatar: frog.avatar, color: frog.color }], keep: [[fox.id, 'you'], [frog.id, { new: 0 }]] }));
+    await expect((await canvas.findAllByRole('heading', { name: 'Who’s playing?' }))[0]).toBeVisible();
+  },
+};
+
+/** An adult who isn't an admin adds nobody, and nobody's profile starts as theirs. */
+export const JoinWithoutAdmin: Story = {
+  parameters: backend({
+    state: household({
+      family: { joined: false, step: 'match', ...twoProfiles, you: 7, name: 'Alex', isAdmin: false, people: [{ id: 7, name: 'Alex', avatar: '🐻', color: '#8a5a2b', isChild: false }, { id: 8, name: 'Mia', avatar: '🦄', color: '#9b51e0', isChild: true }], message: 'Your family changed. Match the profiles again.' },
+    }),
+  }),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('button', { name: 'Delete 2 profiles and finish' })).toBeVisible();
+    await expect(canvas.queryByRole('textbox', { name: 'Child’s name' })).toBeNull();
+  },
+};
+
+export const WrongNumber: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'failed', why: 'wrong', message: '' } }) }) };
+export const JoiningOffline: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'failed', why: 'offline', message: '' } }) }) };
+export const AlmostThere: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'finishing', waiting: true } }) }) };
+export const LeftTheFamily: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'left' } }) }) };

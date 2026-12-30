@@ -16,6 +16,10 @@ export interface Backend {
   pageTitle?: string;
   /** Commands that fail, with the message the toolbar shows. */
   failures?: Record<string, string>;
+  /** What the right two digits are answered with. Without it, they are wrong. */
+  match?: Omit<Extract<ToolbarState['family'], { step: 'match' }>, 'step' | 'joined'>;
+  /** Hears what Finish sent. */
+  finished?: (args: Record<string, unknown>) => void;
 }
 
 const effective = (choice: CategoryChoice): Category => choice.own ?? choice.inherited;
@@ -95,10 +99,35 @@ export function mockBackend(backend: Backend) {
           Object.assign(p!, { app: null, category: null, request: null, playing: null });
           break;
         case 'switch_profile':
-          p!.profile = String(args.profile);
+          p!.profile = Number(args.profile);
           break;
+        case 'leave_profile':
+          p!.profile = null;
+          break;
+        case 'start_joining':
+          state.family = { joined: false, step: 'scan', url: 'https://bouncehou.se/join#a-code' };
+          break;
+        case 'cancel_joining':
+          state.family = { joined: state.family.joined, step: 'none' };
+          break;
+        case 'send_digits':
+          state.family = backend.match ? { joined: false, step: 'match', ...backend.match } : { joined: false, step: 'failed', why: 'wrong', message: 'That is not the number.' };
+          break;
+        case 'finish_joining':
+          backend.finished?.(args);
+          state.family = { joined: true, step: 'none' };
+          for (const each of PANES) state[each].profile = null;
+          break;
+        case 'ask_to_open':
+          p!.opening = { profile: Number(args.profile), url: 'https://bouncehou.se/open#a-code', error: null };
+          break;
+        case 'cancel_opening':
+          p!.opening = null;
+          break;
+        case 'request_profile':
+          return;
         case 'add_profile': {
-          const added: ProfileSummary = { id: `new-${nextProfile}`, nickname: `Player ${state.profiles.length + 1}`, color: '#2c9a4b', avatar: '🐢' };
+          const added: ProfileSummary = { id: 100 + nextProfile, nickname: `Player ${state.profiles.length + 1}`, color: '#2c9a4b', avatar: '🐢', opens: 'click' };
           nextProfile += 1;
           state.profiles.push(added);
           p!.profile = added.id;

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ask-to-open"
+description = "Enables the ask_to_open command without any pre-configured scope."
+commands.allow = ["ask_to_open"]
+
+[[permission]]
+identifier = "deny-ask-to-open"
+description = "Denies the ask_to_open command without any pre-configured scope."
+commands.deny = ["ask_to_open"]

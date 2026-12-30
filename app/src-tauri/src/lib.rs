@@ -4,6 +4,7 @@
 //! docs/specs/startup.md.
 
 mod alert;
+mod family;
 mod gamepad;
 #[cfg(any(windows, target_os = "macos"))]
 mod kidsafe;
@@ -21,7 +22,7 @@ use bounce_core::{Layout, Pane, Split};
 use bounce_input::{Changed, PadId, PadSummary, Pointer, Route, Router};
 use problems::{Code, Problem, forced, lock};
 use serde::Serialize;
-use tauri::webview::{PageLoadEvent, Webview, WebviewBuilder};
+use tauri::webview::{PageLoadEvent, PermissionKind, PermissionResponse, Webview, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, Runtime, State, Url, WebviewUrl, WindowEvent};
 
@@ -62,6 +63,7 @@ pub struct Shared {
     storage: storage::Storage,
     titles: titles::Titles,
     updates: updates::Updates,
+    families: family::Families,
     /// What isn't working this run: one per code and pane.
     problems: Mutex<Vec<Problem>>,
     /// Each pane open on a temporary profile in place of its own.
@@ -93,6 +95,7 @@ impl Shared {
             storage,
             titles: titles::Titles::default(),
             updates: updates::Updates::default(),
+            families: family::Families::default(),
             problems: Mutex::new(Vec::new()),
             temporary: Mutex::default(),
             report_open: AtomicBool::new(false),
@@ -142,6 +145,8 @@ struct PaneState {
     titles: titles::PaneTitles,
     /// Whether this pane is on a temporary profile, its own having failed to open.
     temporary: bool,
+    /// The adult's profile this pane, with nobody in it, is asking to open.
+    opening: Option<family::Opening>,
 }
 
 /// What the toolbar shows.
@@ -166,6 +171,7 @@ struct ToolbarState {
     problems: Vec<Problem>,
     /// A newer version of the app, once a check has found one.
     update: Option<updates::Summary>,
+    family: family::Summary,
 }
 
 fn toolbar_state(shared: &Shared) -> ToolbarState {
@@ -176,13 +182,13 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
         let url = urls[pane.index()].clone();
         let app = shared.storage.app_at(&url);
         let titles = shared.titles.pane_summary(&shared.storage, pane, app);
-        PaneState { summary: shared.storage.pane_summary(pane, &url), titles, url, temporary: temporary[pane.index()] }
+        PaneState { summary: shared.storage.pane_summary(pane, &url), titles, url, temporary: temporary[pane.index()], opening: shared.families.opening(pane) }
     };
     let [left, right, third, fourth] = Pane::ALL.map(state);
     let problems = lock(&shared.problems).clone();
     let categories = titles::categories(&shared.storage);
     let (split, screens) = (lock(&shared.split).name(), lock(&shared.screens).0);
-    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, third, fourth, split, screens, categories, saving: shared.storage.saving, problems, update: shared.updates.summary() }
+    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, third, fourth, split, screens, categories, saving: shared.storage.saving, problems, update: shared.updates.summary(), family: shared.families.summary(shared.storage.joined()) }
 }
 
 /// Tell the toolbar, and only the toolbar, what changed.
@@ -299,7 +305,14 @@ async fn close_screens<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shar
 /// What every webview of the app is built from, on one of the app's own
 /// pages: on Windows all must have the one proxy (`kidsafe::Proxies::address`).
 fn webview_builder<R: Runtime>(shared: &Shared, label: &str, page: &str) -> WebviewBuilder<R> {
-    let builder = WebviewBuilder::new(label, WebviewUrl::App(page.into()));
+    // Only the toolbar sees through the camera, to read a child's card. A Mac
+    // asks for the whole app at once, so a page in a pane is told no there.
+    let trusted = label == TOOLBAR;
+    let builder = WebviewBuilder::new(label, WebviewUrl::App(page.into())).on_permission_request(move |_, kind| match kind {
+        PermissionKind::Camera if trusted => PermissionResponse::Allow,
+        PermissionKind::Camera | PermissionKind::Microphone if cfg!(target_os = "macos") => PermissionResponse::Deny,
+        _ => PermissionResponse::Default,
+    });
     #[cfg(windows)]
     let builder = builder.proxy_url(shared.proxies.address());
     #[cfg(not(windows))]
@@ -592,6 +605,7 @@ async fn set_profile<R: Runtime>(
 ) -> Result<(), String> {
     let edit = bounce_store::ProfileEdit { nickname: nickname.as_deref(), color: color.as_deref(), avatar: avatar.as_deref() };
     let result = storage::set_profile(&app, &shared.storage, parse_pane(&pane)?, edit);
+    shared.families.changed();
     notify_toolbar(&app, &shared);
     result
 }
@@ -601,7 +615,7 @@ async fn set_profile<R: Runtime>(
 async fn switch_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, profile: i64) -> Result<(), String> {
     let pane = parse_pane(&pane)?;
     // A locked one opens with a phone or a card, never from here.
-    if shared.storage.profiles().iter().any(|p| p.id == profile && p.opens != storage::Opens::Click) {
+    if family::locked(&shared, profile) {
         return Err("that profile is locked".into());
     }
     let result = switch_pane(&app, &shared, pane, Some(profile));
@@ -718,8 +732,109 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
         open_pane_or_temporary(&window, shared, pane);
     }
     storage.pane_replaced(pane);
+    family::stop_opening(shared, pane);
     load_after_script(app, shared, pane, url);
     switched.map_err(|e| format!("that profile could not be opened: {e}"))
+}
+
+/// Hides the panes while the toolbar's page has the whole window for joining a family.
+fn cover_panes<R: Runtime>(app: &AppHandle<R>, cover: bool) {
+    for webview in Pane::ALL.into_iter().filter_map(|pane| app.get_webview(pane.label())) {
+        let _ = if cover { webview.hide() } else { webview.show() };
+    }
+}
+
+/// The profiles in the open panes of a window someone is at, each with the
+/// site it has open. One in two panes on one site is there once.
+fn sites_on_screen<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> std::collections::BTreeSet<(i64, String)> {
+    if !app.get_window(WINDOW).is_some_and(|w| w.is_focused().unwrap_or(false)) {
+        return Default::default();
+    }
+    let split = *lock(&shared.split);
+    let urls = lock(&shared.urls).clone();
+    let site = |pane: Pane| {
+        let url = tauri::Url::parse(&urls[pane.index()]).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
+        let host = url.host_str()?;
+        // The app's own pages, on Windows.
+        (host != "tauri.localhost").then(|| host.strip_prefix("www.").unwrap_or(host).to_string())
+    };
+    Pane::ALL.into_iter().filter(|pane| split.shows(*pane)).filter_map(|pane| Some((shared.storage.pane_profile(pane)?, site(pane)?))).collect()
+}
+
+/// Takes the family the server put this computer in. Every pane then asks who
+/// is playing, and no page of a profile that was deleted stays open.
+fn join_family<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, joined: &bounce_store::Joined) -> Result<(), String> {
+    let _one_at_a_time = lock(&shared.storage.switching);
+    lock(&shared.storage.store).join(joined).map_err(|e| e.to_string())?;
+    replace_panes(app, shared, |_| true)
+}
+
+/// Takes the server's profiles. A pane whose profile is gone asks who is
+/// playing; the other pages go on, and see a new look when they next load.
+fn take_profiles<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, name: &str, profiles: &[bounce_store::FamilyProfile], sent: &[bounce_store::FamilyLook]) -> Result<(), String> {
+    let _one_at_a_time = lock(&shared.storage.switching);
+    if !lock(&shared.storage.store).take_profiles(name, profiles, sent).map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let was: Vec<Pane> = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane).is_some()).collect();
+    replace_panes(app, shared, |pane| was.contains(&pane) && shared.storage.pane_profile(pane).is_none())?;
+    shared.storage.install_scripts(app);
+    #[cfg(any(windows, target_os = "macos"))]
+    for profile in shared.storage.profiles() {
+        shared.proxies.set(profile.id, shared.storage.kid_safe(profile.id));
+    }
+    notify_toolbar(app, shared);
+    Ok(())
+}
+
+/// An adult removed this computer: nothing of the family stays on it.
+fn leave_family<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) -> Result<(), String> {
+    let _one_at_a_time = lock(&shared.storage.switching);
+    lock(&shared.storage.store).leave().map_err(|e| e.to_string())?;
+    *lock(&shared.was_at) = Default::default();
+    replace_panes(app, shared, |_| true)
+}
+
+/// Reads the profiles again, then closes the webview of each pane `stale`
+/// picks and opens it on the profile the pane is on now, if it is on one.
+fn replace_panes<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, stale: impl Fn(Pane) -> bool) -> Result<(), String> {
+    shared.storage.reload(None).map_err(|e| e.to_string())?;
+    let window = app.get_window(WINDOW).ok_or("the window is not open")?;
+    let split = *lock(&shared.split);
+    for pane in Pane::ALL.into_iter().filter(|pane| stale(*pane)) {
+        if let Some(webview) = app.get_webview(pane.label())
+            && let Err(e) = webview.close()
+        {
+            problems::log(&format!("panes: the {pane} pane did not close: {e}"));
+        }
+        lock(&shared.was_at)[pane.index()] = None;
+        shared.page_gone(pane);
+        shared.pane_opened(pane, false);
+        if split.shows(pane) {
+            open_pane_or_temporary(&window, shared, pane);
+        }
+        shared.storage.pane_replaced(pane);
+        family::stop_opening(shared, pane);
+        load_after_script(app, shared, pane, None);
+    }
+    notify_toolbar(app, shared);
+    Ok(())
+}
+
+/// Erases the browsing data of profiles that are gone. What won't go yet is
+/// tried again after the next sync, and the next time the app starts.
+async fn erase_browsing<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
+    let left = lock(&shared.storage.store).browsing_to_erase().unwrap_or_default();
+    for id in left {
+        match native::erase_browsing(app, id).await {
+            Ok(()) => {
+                if let Err(e) = lock(&shared.storage.store).browsing_erased(id) {
+                    problems::log(&format!("family: {e}"));
+                }
+            }
+            Err(e) => problems::log(&format!("family: a deleted profile's browsing data is still on disk: {e}")),
+        }
+    }
 }
 
 /// Where the window's size puts everything now.
@@ -748,6 +863,7 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = profile;
     let builder = webview_builder(shared, pane.label(), START_PAGE);
+    let covered = shared.families.covers();
     #[cfg(windows)]
     let (opening, temporary) = (shared.clone(), shared.storage.temporary_browsing(profile));
     let shared = shared.clone();
@@ -793,6 +909,9 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
         }
     };
     let webview = window.add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width, rect.height)).map_err(|e| e.to_string())?;
+    if covered {
+        let _ = webview.hide();
+    }
     #[cfg(windows)]
     if let Ok(login) = login {
         native::sign_in(&webview, login.realm, login.pass)?;
@@ -960,6 +1079,7 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
     }
     gamepad::spawn(app.handle().clone(), shared.clone());
     titles::spawn(app.handle().clone(), shared.clone());
+    family::spawn(app.handle().clone(), shared.clone());
     updates::spawn(app.handle().clone(), shared);
 }
 
@@ -994,6 +1114,14 @@ pub fn run() {
         set_split,
         open_issue_search,
         copy_details,
+        family::start_joining,
+        family::cancel_joining,
+        family::send_digits,
+        family::finish_joining,
+        family::request_profile,
+        family::ask_to_open,
+        family::cancel_opening,
+        family::show_card,
         updates::approve_update,
         updates::restart_to_update
     ]);

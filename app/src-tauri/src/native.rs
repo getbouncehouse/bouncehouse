@@ -97,6 +97,18 @@ pub fn sign_in<R: Runtime>(webview: &Webview<R>, realm: String, pass: String) ->
     ask(webview, move |platform| imp::sign_in(platform, realm, pass))?.map_err(|e| e.to_string())
 }
 
+/// Erases what one profile's pages kept on this computer. It fails while a
+/// webview is still on the profile.
+#[cfg(any(windows, target_os = "macos"))]
+pub async fn erase_browsing<R: Runtime>(app: &tauri::AppHandle<R>, id: [u8; 16]) -> Result<(), String> {
+    app.remove_profile(id).await.map_err(|e| e.to_string())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub async fn erase_browsing<R: Runtime>(_: &tauri::AppHandle<R>, _: [u8; 16]) -> Result<(), String> {
+    Ok(())
+}
+
 /// The title of the document a webview shows, if it has one.
 pub fn document_title<R: Runtime>(webview: &Webview<R>) -> Option<String> {
     ask(webview, imp::title).ok()?.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())

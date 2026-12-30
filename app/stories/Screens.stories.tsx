@@ -127,23 +127,23 @@ export const Four: Story = {
 };
 
 export const FourStripsOnWindows: Story = {
-  args: { platform: 'windows', split: 'cols4', over: { left: retro('fox', { playing: game('Concentration Room', null) }) } },
+  args: { platform: 'windows', split: 'cols4', over: { left: retro(fox.id, { playing: game('Concentration Room', null) }) } },
 };
 
 /** As narrow as the window goes. */
-export const FourInANarrowWindow: Story = { args: { split: 'grid', width: 640, over: { third: retro('unicorn', { playing: game('Concentration Room', null) }) } } };
+export const FourInANarrowWindow: Story = { args: { split: 'grid', width: 640, over: { third: retro(unicorn.id, { playing: game('Concentration Room', null) }) } } };
 
 /** The narrowest a pane gets: a page that asks for a parent still shows. */
 export const FourStripsInANarrowWindow: Story = {
   args: {
     split: 'cols4',
     width: 640,
-    over: { left: retro('fox', { playing: game('Concentration Room', null) }), right: retro('frog', { request: 'Tiny Tank' }) },
+    over: { left: retro(fox.id, { playing: game('Concentration Room', null) }), right: retro(frog.id, { request: 'Tiny Tank' }) },
   },
 };
 
 /** The small panes at the right: one touches the top, the other doesn't. */
-export const ThreeWithABigOne: Story = { args: { split: 'big-left', over: { third: pane('unicorn', { url: 'https://game.example/', offered: true, origin: 'https://game.example' }) } } };
+export const ThreeWithABigOne: Story = { args: { split: 'big-left', over: { third: pane(unicorn.id, { url: 'https://game.example/', offered: true, origin: 'https://game.example' }) } } };
 
 /** Opened from a bar along the bottom, the players go above it. */
 export const PickingAPlayerAtTheBottom: Story = {
@@ -171,7 +171,7 @@ export const ClosingAPaneWithItsPlayersOpen: Story = {
 
 /** A question asked in the bar of the pane it is about. */
 export const AQuestionAtTheBottom: Story = {
-  args: { split: 'grid', over: { fourth: retro('robot', { request: 'Concentration Room' }) } },
+  args: { split: 'grid', over: { fourth: retro(robot.id, { request: 'Concentration Room' }) } },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole('button', { name: /Wants/ }));
     await expect(within(canvas.getByRole('region', { name: 'Screen 4' })).getByRole('alertdialog')).toBeVisible();

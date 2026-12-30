@@ -1,0 +1,64 @@
+/* A family's computer: joining, and "Who's playing?". */
+.home { flex: 1; min-height: 0; background: var(--field); }
+/* Joining has the whole window under the title bar. */
+.cover { grid-row: 3; min-height: 0; overflow: auto; background: var(--field); }
+.family :focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
+.family .answers { display: flex; gap: 8px; }
+.family.match .answers { align-self: flex-end; }
+.family.match { max-width: 820px; margin: 0 auto; }
+.who { --size: 38px; }
+.family .qr.waiting { width: 168px; height: 168px; background: var(--line); }
+/* As a mirror, so a card moves the way the hand does. */
+.family .camera { width: min(320px, 100%); aspect-ratio: 4 / 3; border-radius: 10px; background: #000; object-fit: cover; transform: scaleX(-1); }
+.family.center { height: 100%; display: grid; align-content: safe center; justify-items: center; gap: 12px; padding: 14px; overflow: auto; text-align: center; }
+.family.center h3 { margin: 0; font-size: 18px; }
+.family.center p { margin: 0; max-width: 34ch; color: var(--muted); line-height: 1.4; }
+.family button.plain { height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
+.family button.strong { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.family form input { min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--fg); font: inherit; }
+.family .scan { display: flex; align-items: center; gap: 20px; text-align: left; }
+.family .scan > div { display: grid; gap: 8px; justify-items: start; }
+.family .people { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.family .person { display: grid; justify-items: center; align-content: start; gap: 5px; width: 84px; padding: 8px 4px; border: 0; border-radius: 10px; background: transparent; }
+.family .person:hover { background: var(--line); }
+.family .person strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.family .lock { display: flex; align-items: center; gap: 4px; font-size: 20px; line-height: 24px; }
+.family .lock svg { width: 23px; height: 23px; }
+.face { flex: none; width: var(--size); height: var(--size); border: calc(var(--size) / 12) solid; border-radius: 50%; font-size: calc(var(--size) * 0.47); line-height: calc(var(--size) * 5 / 6); text-align: center; }
+.person { --size: 48px; }
+.qr { flex: none; display: block; padding: 8px; border-radius: 8px; background: #fff; color: #000; }
+.family .digits { display: flex; gap: 10px; }
+.family .digits input { width: 56px; height: 68px; padding: 0; border: 2px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); font: 700 38px/1 system-ui, sans-serif; text-align: center; }
+.family.match { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 20px 24px; overflow: auto; font-size: 14px; }
+.family.match h3 { margin: 0; font-size: 20px; }
+.family.match > p { margin: 0; color: var(--muted); }
+.family .match-rows { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-self: stretch; column-gap: 16px; margin: 6px 0; }
+.family .column { padding-bottom: 6px; color: var(--muted); font-size: 12px; }
+.family .match-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; padding: 8px 0; border-top: 1px solid var(--line); }
+.family .who { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.family.match small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.35; }
+.family .slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 4px; border: 1px dashed var(--line); border-radius: 10px; }
+.family .slot.open { border-color: var(--accent); }
+.family .empty { padding: 0 8px; color: var(--muted); }
+.family .profile-card { min-height: 34px; padding: 6px 12px; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-weight: 600; cursor: grab; }
+.family .profile-card[aria-pressed='true'] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.family .put { height: 34px; padding: 0 10px; border: 0; background: transparent; color: var(--fg); text-decoration: underline; }
+.family .add-child { display: flex; gap: 6px; }
+.family .add-child input { width: 140px; }
+.family.match button.delete { border-color: var(--danger); background: var(--danger); color: #fff; font-weight: 600; }
+.family.match .warns { padding: 0 4px; }
+.family .to-delete .slot { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.family .profile-card small span { display: block; }
+.family .profile-card[aria-pressed='true'] small { color: inherit; }
+.family .add-profile { padding: 5px 12px; border: 1px dashed var(--muted); border-radius: 15px; background: transparent; font-size: 12px; }
+.family .add-profile:hover { background: var(--line); }
+.family .branches { display: flex; gap: 10px; }
+.family .branches button { display: grid; gap: 4px; width: 160px; padding: 16px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.family .branches button:hover { background: var(--line); }
+.family .branches strong { font-size: 15px; }
+.family .branches small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.family .ask-form { display: grid; gap: 8px; width: 260px; }
+.family .ask-form span { display: flex; justify-content: flex-end; gap: 8px; }
+.family p.wrong { color: var(--danger); }
+/* A narrow pane, as with four side by side. */
+@container (max-width: 360px) { .family .scan { flex-direction: column; text-align: center; } .family .scan > div { justify-items: center; } .family .branches { flex-direction: column; } .family .person { width: 72px; } }

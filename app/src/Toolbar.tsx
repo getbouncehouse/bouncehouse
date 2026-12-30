@@ -3,6 +3,7 @@ import { displayAddress } from './address';
 import { chipTitle, nicknameEdit, paneProfile, panesOn, sharesProfile } from './profiles';
 import { ISSUES, TEMPORARY_TITLE, copyText, noticeTitle, padsHint, problemTitle } from './report';
 import { barAtBottom, numbered, openPanes, paneLetter, paneText, paneTitle, splitOf, thePane } from './split';
+import { Empty, Joining } from './family/Family';
 import { Titlebar, thisPlatform, type Platform } from './Titlebar';
 import {
   addApp,
@@ -29,6 +30,8 @@ import {
   setRoute,
   showReport,
   switchProfile,
+  leaveProfile,
+  startJoining,
   type Category,
   type CategoryChoice,
   type PadSummary,
@@ -128,6 +131,11 @@ function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarS
   }, [pane, current?.id, current?.color]);
   return (
     <section className="panel profiles" role="dialog" aria-label={`${paneText(state.split, pane)} player`}>
+      {state.family.joined ? (
+        <button type="button" disabled={busy} title="This page closes, and the pane asks who is playing" onClick={() => run(leaveProfile(pane))}>
+          Someone else is playing
+        </button>
+      ) : (
       <div className="profile-list" role="group" aria-label="Players">
         {state.profiles.map((profile) => (
           <button
@@ -153,6 +161,7 @@ function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarS
           ＋ Add a player
         </button>
       </div>
+      )}
       {error ? (
         <span className="prompt-error" title={error}>
           {error}
@@ -160,16 +169,19 @@ function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarS
       ) : (
         current && (
           <span className="profile-edit" key={current.id}>
-            <EditField
-              className="nickname-field"
-              label="Nickname"
-              title="Nickname"
-              value={current.nickname}
-              onSave={(draft) => {
-                const nickname = nicknameEdit(draft, current.nickname);
-                if (nickname !== null) run(setProfile(pane, { nickname }));
-              }}
-            />
+            {/* In a family, an adult changes a name on their phone. */}
+            {!state.family.joined && (
+              <EditField
+                className="nickname-field"
+                label="Nickname"
+                title="Nickname"
+                value={current.nickname}
+                onSave={(draft) => {
+                  const nickname = nicknameEdit(draft, current.nickname);
+                  if (nickname !== null) run(setProfile(pane, { nickname }));
+                }}
+              />
+            )}
             <EditField
               className="avatar-field"
               label="Avatar"
@@ -682,15 +694,19 @@ function PaneBar({ pane, state, opened, onOpen }: { pane: PaneName; state: Toolb
   return (
     <div ref={bar} className={`bar${isOpen ? ' open' : ''}`} style={{ borderColor: profile?.color }}>
       <div className="bar-row">
-        <AddressBar
-          pane={pane}
-          split={state.split}
-          state={state[pane]}
-          profile={profile}
-          shared={sharesProfile(state, pane)}
-          onPrompt={onOpen}
-          onProfiles={() => toggle('player')}
-        />
+        {state[pane].profile === null ? (
+          <span className="address">{numbered(state.split) && <strong className="number">{paneLetter(state.split, pane)}</strong>}</span>
+        ) : (
+          <AddressBar
+            pane={pane}
+            split={state.split}
+            state={state[pane]}
+            profile={profile}
+            shared={sharesProfile(state, pane)}
+            onPrompt={onOpen}
+            onProfiles={() => toggle('player')}
+          />
+        )}
         <PadsButton pane={pane} state={state} open={opened === 'pads'} onOpen={() => toggle('pads')} />
       </div>
       {opened === 'player' && <PlayerPanel pane={pane} state={state} onClose={close} />}
@@ -725,6 +741,11 @@ export function Toolbar({ platform = thisPlatform() }: { platform?: Platform }) 
   return (
     <div className="app">
       <Titlebar state={state} platform={platform}>
+        {state && state.saving && !state.family.joined && state.family.step === 'none' && (
+          <button type="button" className="update" title="Profiles for each of you, on every computer. An adult sets it up with their phone." onClick={() => void startJoining().catch(() => {})}>
+            Set up family
+          </button>
+        )}
         {state && problems.length > 0 && (
           <button type="button" className="notice" title={noticeTitle(problems, state.split)} onClick={() => setReporting(true)}>
             ⚠ Show a grown-up
@@ -732,7 +753,12 @@ export function Toolbar({ platform = thisPlatform() }: { platform?: Platform }) 
         )}
       </Titlebar>
       {state && reporting && problems.length > 0 && <ReportBar problems={problems} split={state.split} onClose={doneReporting} />}
-      <div className="parts">
+      {state && state.family.step !== 'none' && (
+        <div className="cover">
+          <Joining family={state.family} />
+        </div>
+      )}
+      <div className="parts" hidden={state !== null && state.family.step !== 'none'}>
         {state &&
           splitOf(state.split).panes.map((box, i) => {
             const pane = openPanes(state.split)[i];
@@ -758,10 +784,20 @@ interface PartProps {
 /** A pane's part of the window: its bar, and the room its webview covers. */
 function Part({ pane, state, opened, setOpen, atBottom, style }: PartProps) {
   const onOpen = useCallback((what: Opened | null) => setOpen(what && { pane, what }), [pane, setOpen]);
+  const nobody = state[pane].profile === null;
+  useEffect(() => {
+    if (nobody && opened === 'player') onOpen(null);
+  }, [nobody, opened, onOpen]);
   return (
     <section className={`part${atBottom ? ' at-bottom' : ''}`} aria-label={paneTitle(state.split, pane)} style={style}>
       <PaneBar pane={pane} state={state} opened={opened} onOpen={onOpen} />
-      <div className="page" />
+      {nobody ? (
+        <div className="home">
+          <Empty key={pane} pane={pane} state={state} />
+        </div>
+      ) : (
+        <div className="page" />
+      )}
     </section>
   );
 }

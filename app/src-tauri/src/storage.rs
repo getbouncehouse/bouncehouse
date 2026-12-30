@@ -213,6 +213,16 @@ impl Storage {
         read(&self.directory).profiles.iter().find(|p| p.id == id).cloned().ok_or_else(|| Error::NoSuchProfile.to_string())
     }
 
+    /// This computer's number for a profile the family calls `id`.
+    pub fn by_family_id(&self, id: i64) -> Option<i64> {
+        read(&self.directory).profiles.iter().find(|p| p.family_id == Some(id)).map(|p| p.id)
+    }
+
+    /// The child whose card holds `code`.
+    pub fn by_card(&self, code: &[u8; 16]) -> Option<i64> {
+        read(&self.directory).profiles.iter().find(|p| p.card_code.as_ref() == Some(code)).map(|p| p.id)
+    }
+
     /// The bytes that name a profile's browsing data on this computer.
     pub fn browsing(&self, profile: i64) -> Result<[u8; 16], String> {
         self.profile(profile).map(|p| p.browsing_id)
@@ -279,6 +289,11 @@ impl Storage {
         if let Err(e) = self.reload(Some(pane)) {
             crate::problems::log(&format!("storage: {e}"));
         }
+    }
+
+    /// Whether this computer is in a family.
+    pub fn joined(&self) -> bool {
+        lock(&self.store).membership().is_ok_and(|m| m.is_some())
     }
 
     /// Every profile, oldest first, as the toolbar shows them.
