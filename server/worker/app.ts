@@ -14,6 +14,8 @@ export interface Env extends BetterAuthWorkerBindings {
   EMAIL_FROM: string;
   POSTMARK_SERVER_TOKEN: string;
   FAMILIES: FamilyNamespace;
+  /** The commit deployed, set by .github/workflows/server-production.yml. */
+  BUILD_SHA?: string;
   /** Counts the pairings an address starts. */
   PAIRINGS: { limit(of: { key: string }): Promise<{ success: boolean }> };
 }
@@ -72,7 +74,7 @@ app.use('*', async (c, next) => {
 app.all('/api/auth/*', (c) => auth.fetch(c.req.raw, c.env, c.executionCtx));
 app.get('/api/providers', (c) => auth.fetch(c.req.raw, c.env, c.executionCtx));
 for (const path of FAMILY_PATHS) app.all(path, (c) => families.fetch(c.req.raw, c.env, c.executionCtx));
-app.get('/api/health', (c) => c.json({ ok: true }));
+app.get('/api/health', (c) => c.json({ ok: true, revision: c.env.BUILD_SHA }));
 app.all('/api/*', (c) => c.json({ message: 'Not found.' }, 404));
 // What installed apps ask for updates. An address with no file gets the page, which is no manifest.
 app.get('/desktop-latest.json', async (c) => {

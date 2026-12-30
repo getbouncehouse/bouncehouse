@@ -1,0 +1,109 @@
+# Deploys the sign-in server to https://bouncehou.se from main, by hand: tests,
+# waits for approval, migrates, deploys, checks what is live, and tags it
+# `server/YYYY-MM-DD` (docs/specs/accounts.md -> "Deploying").
+name: Server production
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C server test
+      - run: pnpm -C server build
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: server-production
+      url: https://bouncehou.se
+    outputs:
+      verified-at: ${{ steps.live.outputs.verified-at }}
+      deployment-id: ${{ steps.live.outputs.deployment-id }}
+    env:
+      BUILD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # With every tag, for preflight to refuse a commit older than what is live.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          # No cache where there are credentials: another ref's run could have written it.
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C server build
+      - name: Check the commit, the database and the Worker's secrets
+        run: node server/scripts/production.mjs preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Migrate the database
+        run: pnpm -C server db:migrate
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Deploy the Worker
+        run: pnpm -C server exec wrangler deploy --var "BUILD_SHA:$BUILD_SHA"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Check what is live
+        id: live
+        run: |
+          node server/scripts/production.mjs smoke
+          echo "verified-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "deployment-id=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  tag:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: server-release-tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      # The tag rulesets refuse GITHUB_TOKEN. They let this App create `server/` tags, and nothing else.
+      - name: Mint the tagger App's token
+        id: tagger
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.SERVER_TAG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SERVER_TAG_APP_PRIVATE_KEY }}
+          owner: getbouncehouse
+          repositories: bouncehouse
+          permission-contents: write
+      - name: Tag the deployment
+        run: node server/scripts/production-tag.mjs
+        env:
+          GH_TOKEN: ${{ steps.tagger.outputs.token }}
+          BUILD_SHA: ${{ github.sha }}
+          VERIFIED_AT: ${{ needs.deploy.outputs.verified-at }}
+          DEPLOYMENT_ID: ${{ needs.deploy.outputs.deployment-id }}
