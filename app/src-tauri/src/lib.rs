@@ -160,7 +160,7 @@ struct ToolbarState {
     /// Whether the panel that picks a split is open.
     screens: bool,
     categories: titles::Categories,
-    /// False while the household store could not be opened.
+    /// False while the store could not be opened.
     saving: bool,
     /// What isn't working, oldest first.
     problems: Vec<Problem>,
@@ -175,7 +175,7 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
     let state = |pane: Pane| {
         let url = urls[pane.index()].clone();
         let app = shared.storage.app_at(&url);
-        let titles = shared.titles.pane_summary(&shared.storage, pane, app.as_deref());
+        let titles = shared.titles.pane_summary(&shared.storage, pane, app);
         PaneState { summary: shared.storage.pane_summary(pane, &url), titles, url, temporary: temporary[pane.index()] }
     };
     let [left, right, third, fourth] = Pane::ALL.map(state);
@@ -396,8 +396,7 @@ fn change_split<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, split: Spl
         if app.get_webview(pane.label()).is_some() {
             continue;
         }
-        let browsing = shared.storage.pane_browsing(pane).map(|(_, browsing)| browsing);
-        open_pane_or_temporary(&window, shared, pane, browsing);
+        open_pane_or_temporary(&window, shared, pane);
         shared.storage.pane_replaced(pane);
         let url = lock(&shared.was_at)[pane.index()].take();
         load_after_script(app, shared, pane, url);
@@ -597,10 +596,23 @@ async fn set_profile<R: Runtime>(
     result
 }
 
-/// Puts a pane on a profile that exists.
+/// Puts a pane on a profile that opens with a click.
 #[tauri::command]
-async fn switch_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, profile: String) -> Result<(), String> {
-    let result = switch_pane(&app, &shared, parse_pane(&pane)?, &profile);
+async fn switch_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, profile: i64) -> Result<(), String> {
+    let pane = parse_pane(&pane)?;
+    // A locked one opens with a phone or a card, never from here.
+    if shared.storage.profiles().iter().any(|p| p.id == profile && p.opens != storage::Opens::Click) {
+        return Err("that profile is locked".into());
+    }
+    let result = switch_pane(&app, &shared, pane, Some(profile));
+    notify_toolbar(&app, &shared);
+    result
+}
+
+/// Ends what a pane is showing, and asks who is playing there.
+#[tauri::command]
+async fn leave_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+    let result = switch_pane(&app, &shared, parse_pane(&pane)?, None);
     notify_toolbar(&app, &shared);
     result
 }
@@ -609,7 +621,7 @@ async fn switch_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Sha
 #[tauri::command]
 async fn add_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
     let pane = parse_pane(&pane)?;
-    let result = shared.storage.add_profile().and_then(|profile| switch_pane(&app, &shared, pane, &profile));
+    let result = shared.storage.add_profile().and_then(|profile| switch_pane(&app, &shared, pane, Some(profile)));
     notify_toolbar(&app, &shared);
     result
 }
@@ -624,9 +636,9 @@ fn own_pages<R: Runtime>(app: &AppHandle<R>) -> Option<Url> {
 /// Shows the page that says so in each pane on `profile` that is opening
 /// `host` itself. A part of a page that is blocked is only left out.
 #[cfg(any(windows, target_os = "macos"))]
-fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, profile: &str, host: &str, why: bounce_kidsafe::Why) {
+fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, profile: i64, host: &str, why: bounce_kidsafe::Why) {
     let Some(home) = own_pages(app) else { return };
-    for pane in Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane) == profile) {
+    for pane in Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane) == Some(profile)) {
         let Some(webview) = app.get_webview(pane.label()) else { continue };
         // While a page is opening, its address is a WKWebView's already.
         #[cfg(target_os = "macos")]
@@ -644,12 +656,12 @@ fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, profile: &str, 
 /// Turns kid safe on or off for a profile, at once in every pane on it: its
 /// open connections end and its pages load again. Refused for a kid.
 #[tauri::command]
-async fn set_kid_safe<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, profile: String, on: bool) -> Result<(), String> {
-    shared.storage.set_kid_safe(&profile, on)?;
+async fn set_kid_safe<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, profile: i64, on: bool) -> Result<(), String> {
+    shared.storage.set_kid_safe(profile, on)?;
     #[cfg(any(windows, target_os = "macos"))]
     {
-        shared.proxies.set(&profile, shared.storage.kid_safe(&profile));
-        let on_it = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane) == profile);
+        shared.proxies.set(profile, shared.storage.kid_safe(profile));
+        let on_it = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane) == Some(profile));
         for webview in on_it.filter_map(|pane| app.get_webview(pane.label())) {
             reload(&app, &webview)?;
         }
@@ -665,15 +677,17 @@ async fn set_kid_safe<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Share
 /// and the toolbar are not touched. If the profile cannot be opened or
 /// recorded the pane goes back on the one it had, or failing that on a
 /// temporary one, and the caller hears why. A pane on a temporary profile,
-/// or with no webview, tries its own again when it is picked.
-fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane, profile: &str) -> Result<(), String> {
+/// or with no webview, tries its own again when it is picked. On no profile
+/// it has no webview, and the toolbar's page asks there who is playing. A
+/// page never goes from one profile to another through that.
+fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane, profile: Option<i64>) -> Result<(), String> {
     let storage = &shared.storage;
     let _one_at_a_time = lock(&storage.switching);
     if !lock(&shared.split).shows(pane) {
         return Err("that pane is not open".into());
     }
     let old = storage.pane_profile(pane);
-    let browsing = storage.browsing(profile)?;
+    let browsing = profile.map(|profile| storage.browsing(profile).map(|browsing| (profile, browsing))).transpose()?;
     let open = app.get_webview(pane.label());
     if old == profile && !lock(&shared.temporary)[pane.index()] && open.is_some() {
         return Ok(());
@@ -690,7 +704,10 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
     shared.page_gone(pane);
     let switched = forced(&format!("profile-{pane}"))
         .and_then(|()| forced(&format!("pane-{pane}")))
-        .and_then(|()| open_pane(&window, shared, pane, profile, Some(browsing)).map(drop))
+        .and_then(|()| match browsing {
+            Some((profile, browsing)) => open_pane(&window, shared, pane, profile, Some(browsing)).map(drop),
+            None => Ok(()),
+        })
         .and_then(|()| storage.assign(pane, profile));
     if switched.is_ok() {
         shared.pane_opened(pane, false);
@@ -698,7 +715,7 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
         if let Err(e) = close() {
             problems::log(&format!("panes: the {pane} pane's new webview did not close: {e}"));
         }
-        open_pane_or_temporary(&window, shared, pane, storage.browsing(&old));
+        open_pane_or_temporary(&window, shared, pane);
     }
     storage.pane_replaced(pane);
     load_after_script(app, shared, pane, url);
@@ -716,13 +733,13 @@ fn layout<R: Runtime>(window: &tauri::Window<R>, shared: &Shared) -> tauri::Resu
 
 /// Opens a pane's webview for `profile`, on the browsing data `browsing`
 /// names, or on a temporary profile that keeps nothing, showing the start page.
-fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane, profile: &str, browsing: Option<[u8; 16]>) -> Result<Webview<R>, String> {
+fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane, profile: i64, browsing: Option<[u8; 16]>) -> Result<Webview<R>, String> {
     forced("webview")?;
     let rect = layout(window, shared).map_err(|e| e.to_string())?.pane(pane);
     #[cfg(any(windows, target_os = "macos"))]
     let (proxy, login) = {
-        let (app, on, owner) = (window.app_handle().clone(), shared.clone(), profile.to_string());
-        shared.proxies.for_pane(profile, shared.storage.kid_safe(profile), move |host, why| show_blocked(&app, &on, &owner, host, why))
+        let (app, on, owner) = (window.app_handle().clone(), shared.clone(), profile);
+        shared.proxies.for_pane(profile, shared.storage.kid_safe(profile), move |host, why| show_blocked(&app, &on, owner, host, why))
     };
     #[cfg(any(windows, target_os = "macos"))]
     if let Err(e) = &login {
@@ -732,7 +749,7 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
     let _ = profile;
     let builder = webview_builder(shared, pane.label(), START_PAGE);
     #[cfg(windows)]
-    let opening = shared.clone();
+    let (opening, temporary) = (shared.clone(), shared.storage.temporary_browsing(profile));
     let shared = shared.clone();
     let builder = builder
         .initialization_script_for_all_frames(GAMEPAD_SHIM)
@@ -771,7 +788,7 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
             // InPrivate webviews with no name share one sign-in to the proxy,
             // so one profile's pane would get another's setting.
             #[cfg(windows)]
-            let builder = builder.profile_identifier(storage::Storage::temporary_browsing(profile)?);
+            let builder = builder.profile_identifier(temporary?);
             builder
         }
     };
@@ -785,13 +802,14 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
 
 /// Opens a pane on its profile's browsing data or, when that fails, on a
 /// temporary profile, never on another profile; records which, and the
-/// problem. The profile's data is not touched. False if neither opened.
-fn open_pane_or_temporary<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane, browsing: Result<[u8; 16], String>) -> bool {
-    let profile = shared.storage.pane_profile(pane);
-    let own = browsing.and_then(|browsing| {
+/// problem. The profile's data is not touched. False if neither opened, or
+/// the pane is on no profile.
+fn open_pane_or_temporary<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane) -> bool {
+    let Some(profile) = shared.storage.pane_profile(pane) else { return false };
+    let own = shared.storage.browsing(profile).and_then(|browsing| {
         forced(&format!("profile-{pane}"))?;
         forced(&format!("pane-{pane}"))?;
-        open_pane(window, shared, pane, &profile, Some(browsing))
+        open_pane(window, shared, pane, profile, Some(browsing))
     });
     let error = match own {
         Ok(_) => {
@@ -803,7 +821,7 @@ fn open_pane_or_temporary<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Sh
     if let Some(half_open) = window.get_webview(pane.label()) {
         let _ = half_open.close();
     }
-    match forced(&format!("pane-{pane}")).and_then(|()| open_pane(window, shared, pane, &profile, None)) {
+    match forced(&format!("pane-{pane}")).and_then(|()| open_pane(window, shared, pane, profile, None)) {
         Ok(_) => {
             shared.pane_opened(pane, true);
             shared.report(Problem::new(Code::ProfileOpen, Some(pane), &error));
@@ -867,8 +885,7 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
     lock(&shared.router).set_open(split.open());
     let mut opened = 0;
     for pane in Pane::ALL.into_iter().filter(|pane| split.shows(*pane)) {
-        let browsing = shared.storage.pane_browsing(pane).map(|(_, browsing)| browsing);
-        opened += usize::from(open_pane_or_temporary(&window, shared, pane, browsing));
+        opened += usize::from(open_pane_or_temporary(&window, shared, pane));
     }
     if let Err(e) = toolbar {
         if opened == 0 {
@@ -912,7 +929,7 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
     Ok(())
 }
 
-/// Opens the household store, or a store in memory that keeps nothing when
+/// Opens the store, or a store in memory that keeps nothing when
 /// it won't open; then the window; then the controller reader.
 fn setup<R: Runtime>(app: &tauri::App<R>) {
     let data = app.path().app_local_data_dir().map_err(|e| format!("no data directory: {e}"));
@@ -924,7 +941,7 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
         let dir = dir.join("store");
         forced("store")?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{e} ({})", dir.display()))?;
-        storage::Storage::open(&dir.join("household.sqlite3"))
+        storage::Storage::open(&dir.join("store.sqlite3"))
     });
     let shared = Arc::new(match opened {
         Ok(storage) => Shared::new(storage),
@@ -960,6 +977,7 @@ pub fn run() {
         set_profile,
         switch_profile,
         add_profile,
+        leave_profile,
         set_kid_safe,
         allow_title,
         dismiss_title,
