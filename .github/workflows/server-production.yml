@@ -1,0 +1,132 @@
+# Deploys the sign-in server to https://bouncehou.se from main, by hand: tests,
+# waits for approval, backs up, migrates, deploys, checks what is live, and tags it
+# `server/YYYY-MM-DD` (docs/specs/accounts.md -> "Deploying").
+name: Server production
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C server test
+      - run: pnpm -C server build
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: server-production
+      url: https://bouncehou.se
+    outputs:
+      verified-at: ${{ steps.live.outputs.verified-at }}
+      deployment-id: ${{ steps.live.outputs.deployment-id }}
+    env:
+      BUILD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # With every tag, for preflight to refuse a commit older than what is live.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          # No cache where there are credentials: another ref's run could have written it.
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C server build
+      - name: Check the commit, the database and the Worker's secrets
+        run: node server/scripts/production.mjs preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # Checked by hash. Ubuntu's own is too old for post-quantum keys.
+      - name: Install age
+        env:
+          AGE_VERSION: 1.3.2
+          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
+        run: |
+          set -euo pipefail
+          tarball="$RUNNER_TEMP/age.tar.gz"
+          curl -fsSL -o "$tarball" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "$AGE_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball" -C "$RUNNER_TEMP" age/age age/age-keygen
+      - name: Back up the database, and restore the backup to check it
+        run: PATH="$RUNNER_TEMP/age:$PATH" node server/scripts/production-backup.mjs
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_AGE_IDENTITY: ${{ secrets.BACKUP_AGE_IDENTITY }}
+      # Public, as the repository is: only the encrypted archive.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: server/dist/backup/*.age
+          if-no-files-found: error
+          retention-days: 30
+      - name: Migrate the database
+        run: pnpm -C server db:migrate
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Deploy the Worker
+        run: pnpm -C server exec wrangler deploy --var "BUILD_SHA:$BUILD_SHA"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Check what is live
+        id: live
+        run: |
+          node server/scripts/production.mjs smoke
+          echo "verified-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "deployment-id=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  tag:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: server-release-tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      # The tag rulesets refuse GITHUB_TOKEN. They let this App create `server/` tags, and nothing else.
+      - name: Mint the tagger App's token
+        id: tagger
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.SERVER_TAG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SERVER_TAG_APP_PRIVATE_KEY }}
+          owner: getbouncehouse
+          repositories: bouncehouse
+          permission-contents: write
+      - name: Tag the deployment
+        run: node server/scripts/production-tag.mjs
+        env:
+          GH_TOKEN: ${{ steps.tagger.outputs.token }}
+          BUILD_SHA: ${{ github.sha }}
+          VERIFIED_AT: ${{ needs.deploy.outputs.verified-at }}
+          DEPLOYMENT_ID: ${{ needs.deploy.outputs.deployment-id }}

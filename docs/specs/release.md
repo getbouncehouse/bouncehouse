@@ -26,7 +26,7 @@ Source of truth: `RELEASE_FNAMES` in `scripts/sign-and-deploy.sh`.
 4. **Release**: plug in the PIV key and run `./scripts/sign-and-deploy.sh all X.Y.Z`. It tries every key and secret, tags the commit, waits for the build, then signs and publishes.
 5. **Try the download** on each OS: no warning.
 6. **Merge `desktop-latest.json`**, now in `server/public/`, to `main`.
-7. **Offer the update**: deploy the server (`docs/specs/accounts.md` -> "Deploying"). Installed apps see nothing before.
+7. **Offer the update**: run the **Server production** workflow (`docs/specs/accounts.md` -> "Deploying"). Installed apps see nothing before.
 8. **Update** the previous version on each OS.
 
 Rerun a failed stage by its subcommand (`./scripts/sign-and-deploy.sh --help`), or everything after the build by `resume`.
@@ -35,7 +35,7 @@ Rerun a failed stage by its subcommand (`./scripts/sign-and-deploy.sh --help`), 
 
 - **The Mac**: `brew install gh jsign makensis`, `xcode-select --install`, `gh auth login`, and the Developer ID certificate in its keychain.
 - **The updater key**: `pnpm -C app exec tauri signer generate -w ~/.tauri/bouncehouse.key`, with the `.pub` file's text as `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`. **Must back up the key and its password**: without them no installed app can be updated again.
-- **The repository**: a ruleset that lets only admins create or update tags, immutable releases, and a `release-attest` environment that admits only `v*` tags, with no secrets and no reviewer.
+- **The repository**: a ruleset that lets only admins create or update tags, `server/` ones aside (`docs/specs/accounts.md` -> "One-time setup"), immutable releases, and a `release-attest` environment that admits only `v*` tags, with no secrets and no reviewer.
 
 The script asks for each secret, or takes it from the environment: `APPLE_SIGN_PASS`, `EV_SIGN_PIN`, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
