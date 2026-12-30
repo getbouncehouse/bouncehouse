@@ -1,5 +1,5 @@
 # Deploys the sign-in server to https://bouncehou.se from main, by hand: tests,
-# waits for approval, migrates, deploys, checks what is live, and tags it
+# waits for approval, backs up, migrates, deploys, checks what is live, and tags it
 # `server/YYYY-MM-DD` (docs/specs/accounts.md -> "Deploying").
 name: Server production
 
@@ -62,6 +62,29 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # Checked by hash. Ubuntu's own is too old for post-quantum keys.
+      - name: Install age
+        env:
+          AGE_VERSION: 1.3.2
+          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
+        run: |
+          set -euo pipefail
+          tarball="$RUNNER_TEMP/age.tar.gz"
+          curl -fsSL -o "$tarball" "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          echo "$AGE_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball" -C "$RUNNER_TEMP" age/age age/age-keygen
+      - name: Back up the database, and restore the backup to check it
+        run: PATH="$RUNNER_TEMP/age:$PATH" node server/scripts/production-backup.mjs
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_AGE_IDENTITY: ${{ secrets.BACKUP_AGE_IDENTITY }}
+      # Public, as the repository is: only the encrypted archive.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: server/dist/backup/*.age
+          if-no-files-found: error
+          retention-days: 30
       - name: Migrate the database
         run: pnpm -C server db:migrate
         env:

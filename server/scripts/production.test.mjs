@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { nextTag, productionDay, recordDeployment } from './production-tag.mjs';
 import { checkDatabase, checkNotOlder, checkSecrets, smoke } from './production.mjs';
@@ -86,4 +90,36 @@ test('the live check fails for another revision, database or manifest', async ()
   const missing = () => Response.json({ message: 'Not found.' }, { status: 404 });
   await assert.rejects(check({ '/api/computer/pairing': missing }), /database/);
   await assert.rejects(check({ '/desktop-latest.json': () => Response.json({ version: '1.2.2' }) }), /manifest/);
+});
+
+// Stand-ins for the tools: `docker` fails, so a run that gets past the key stops at the dump.
+test('a key that is not post-quantum is refused before anything is dumped', { skip: process.platform === 'win32' }, () => {
+  const folder = mkdtempSync(join(tmpdir(), 'backup-test-'));
+  const run = (identity) => {
+    writeFileSync(join(folder, 'log'), '');
+    const { status, stderr } = spawnSync(process.execPath, [new URL('./production-backup.mjs', import.meta.url).pathname], {
+      env: { PATH: `${folder}:/usr/bin:/bin`, DATABASE_URL: 'postgres://owner:secret@db.invalid/house', BACKUP_AGE_IDENTITY: identity },
+      encoding: 'utf8',
+    });
+    assert.equal(status, 1);
+    assert.doesNotMatch(stderr, /secret|db\.invalid/);
+    return { stderr, docker: readFileSync(join(folder, 'log'), 'utf8') };
+  };
+  try {
+    for (const [name, body] of [
+      ['age-keygen', 'read -r key < "$2"\ncase "$key" in AGE-SECRET-KEY-PQ-1*) echo age1pq1one ;; *) echo age1one ;; esac'],
+      ['docker', `echo "$*" >> '${join(folder, 'log')}'\nexit 1`],
+    ]) {
+      writeFileSync(join(folder, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(folder, name), 0o755);
+    }
+    const ordinary = run('AGE-SECRET-KEY-1ONE');
+    assert.match(ordinary.stderr, /post-quantum/);
+    assert.doesNotMatch(ordinary.docker, /pg_dump/);
+    const good = run('AGE-SECRET-KEY-PQ-1ONE');
+    assert.match(good.stderr, /the dump failed/);
+    assert.match(good.docker, /pg_dump/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
