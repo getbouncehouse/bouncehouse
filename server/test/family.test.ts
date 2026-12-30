@@ -36,7 +36,7 @@ function computer(server: Server, name = 'Living room PC') {
   return {
     send,
     pair: async () => (await send('POST', 'pairing', { name })).body.code as string,
-    finish: (body: object) => send('POST', 'pairing/finish', { ...system, you: null, children: [], known: [], ...body }),
+    finish: (body: object) => send('POST', 'pairing/finish', { ...system, you: null, children: [], changed: [], invitations: [], known: [], ...body }),
     sync: (familyId: number, changed: unknown[] = []) => send('POST', 'sync', { familyId, ...system, changed }),
   };
 }
@@ -90,7 +90,7 @@ test('a computer starts a family: scan, two digits, match', async () => {
   expect((await pc.send('GET', 'pairing')).body).toEqual({ state: 'claimed' });
   expect((await pc.finish({ you: someone('Dana') })).status).toBe(409);
 
-  const right = { you: null, name: 'dana', isAdmin: true, profiles: [] };
+  const right = { you: null, name: '', isAdmin: true, profiles: [] };
   expect((await pc.send('POST', 'pairing/digits', { digits })).body).toEqual(right);
   expect((await pc.send('POST', 'pairing/digits', { digits })).body).toEqual(right);
   // Until the adult finishes there is no family, so giving up here leaves nothing.
@@ -123,6 +123,27 @@ test('a computer that lost the answer to Finish asks again, and nothing is added
   const again = await pc.finish(finish);
   expect(again.body).toEqual(first.body);
   expect((await phone(dana, 'GET', '/api/family')).body.computers).toHaveLength(1);
+});
+
+test('an adult renames people and invites another on the way in, once', async () => {
+  const server = await start();
+  const { dana, danaId, miaId } = await family(server);
+  const { pc } = await verified(server, dana, 'Kitchen laptop');
+  const alex = { name: 'Alex', email: 'Alex@example.test', makesAdmin: true };
+  const finish = {
+    known: [danaId, miaId],
+    changed: [{ id: miaId, name: 'Mimi', avatar: '🐳', color: 5 }],
+    invitations: [alex, { name: 'Dana', email: 'dana@example.test', makesAdmin: false }],
+  };
+  const before = server.mails.length;
+  const first = await pc.finish(finish);
+  expect(first.body).toMatchObject({ notInvited: [], profiles: [{ name: 'Dana' }, { id: miaId, name: 'Mimi', avatar: '🐳', color: 5 }] });
+  expect((await pc.finish(finish)).body).toEqual(first.body);
+  // Nobody who is in the family already is invited, and nobody twice.
+  expect(server.mails.slice(before).map((mail) => mail.To)).toEqual(['alex@example.test']);
+  const code = linkIn(server.mails.at(-1)!.TextBody);
+  const login = await signedIn(server, 'alex@example.test');
+  expect((await phone(login, 'POST', '/api/invitation', { code })).body).toMatchObject({ by: 'Dana', makesAdmin: true });
 });
 
 test('one wrong number ends the pairing', async () => {
@@ -268,6 +289,7 @@ test('only an admin adds or deletes people', async () => {
   expect(answer.isAdmin).toBe(false);
   const known = [danaId, miaId, alexId];
   expect((await pc.finish({ known, children: [someone('Leo')] })).body.code).toBe('admin');
+  expect((await pc.finish({ known, invitations: [{ name: 'Eve', email: 'eve@example.test', makesAdmin: false }] })).body.code).toBe('admin');
   expect((await pc.finish({ known })).status).toBe(200);
   expect((await phone(dana, 'POST', '/api/family/children', { name: 'Leo' })).status).toBe(201);
 });

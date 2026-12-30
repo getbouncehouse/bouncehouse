@@ -1,9 +1,10 @@
-//! The local store behind `window.bounce`: the household, this device, the
-//! profiles, the apps and their entries, in one SQLite database the shell
-//! owns. No Tauri and no webview: the app crate stamps who is calling and
+//! The local store: this computer, its profiles, the family it may be in, and
+//! the apps and entries behind `window.bounce`, in one SQLite database the
+//! shell owns. No Tauri and no webview: the app crate stamps who is calling and
 //! carries values to and from pages.
 
 mod categories;
+mod family;
 mod json;
 mod scope;
 mod titles;
@@ -17,6 +18,7 @@ use sha2::{Digest, Sha256};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub use categories::{Category, Choice};
+pub use family::{FamilyLook, FamilyProfile, Hint, Joined, Membership};
 pub use scope::{UrlScope, resolve};
 pub use titles::{MAX_TITLE_ID_BYTES, MAX_TITLE_NAME_CHARS, Title, check_title_id, normalize_title_name};
 
@@ -32,11 +34,9 @@ pub const PRIOR_VERSIONS: usize = 5;
 pub const MAX_NICKNAME_CHARS: usize = 40;
 
 /// The pilot profile's browsing-data identifier: the one profile a new
-/// install has. Never change it, or the one below: each names browsing data
-/// already on disk, and a new value loses every login and save made there.
-pub const PILOT_BROWSING_ID: &str = "9b1d6a1e6c554a4e9b546c0b4e8f1a01";
-/// The right pane's profile in a store from before profiles were chosen.
-const LEGACY_RIGHT_BROWSING_ID: &str = "9b1d6a1e6c554a4e9b546c0b4e8f1a02";
+/// install has. Never change it: it names browsing data already on disk, and
+/// a new value loses every login and save made there.
+pub const PILOT_BROWSING_ID: [u8; 16] = [0x9b, 0x1d, 0x6a, 0x1e, 0x6c, 0x55, 0x4a, 0x4e, 0x9b, 0x54, 0x6c, 0x0b, 0x4e, 0x8f, 0x1a, 0x01];
 
 /// What a new profile's avatar is picked from: emoji from Unicode 9 or
 /// older, which Windows 10 and macOS 14 both draw.
@@ -66,8 +66,14 @@ pub enum Error {
     BadTitle,
     NoSuchTitle,
     BadLimit,
-    /// Kid safe cannot be turned off for a kid.
+    /// Kid safe cannot be turned off for a child.
     KidStaysSafe,
+    /// In a family, an adult's phone changes this, not a computer.
+    OnThePhone,
+    /// A store some other version of the app made.
+    OtherVersion(i64),
+    /// The server's answer is not one this app understands.
+    BadAnswer,
     Db(rusqlite::Error),
 }
 
@@ -86,7 +92,10 @@ impl fmt::Display for Error {
             Error::BadTitle => write!(f, "a title ID is 1 to {MAX_TITLE_ID_BYTES} bytes and a name 1 to {MAX_TITLE_NAME_CHARS} characters"),
             Error::NoSuchTitle => f.write_str("no such title"),
             Error::BadLimit => f.write_str("a daily limit cannot be negative"),
-            Error::KidStaysSafe => f.write_str("kid safe stays on for a kid"),
+            Error::KidStaysSafe => f.write_str("kid safe stays on for a child"),
+            Error::OnThePhone => f.write_str("an adult changes this on their phone, at bouncehou.se"),
+            Error::OtherVersion(version) => write!(f, "another version of Bounce House made this store (version {version})"),
+            Error::BadAnswer => f.write_str("the server's answer made no sense"),
             Error::Db(e) => write!(f, "the store failed: {e}"),
         }
     }
@@ -133,52 +142,54 @@ impl Value {
     }
 }
 
-/// Whose entries: one profile's (`bounce.storage`) or the household's (`bounce.shared`).
+/// Whose entries: one profile's (`bounce.storage`) or everyone's on this computer (`bounce.shared`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Owner<'a> {
-    Profile(&'a str),
-    Household,
+pub enum Owner {
+    Profile(i64),
+    Shared,
 }
 
-/// One owner's entries in one app.
-#[derive(Clone, Copy, Debug)]
-pub struct Slot<'a> {
-    pub app: &'a str,
-    pub owner: Owner<'a>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    Parent,
-    Kid,
-}
-
-impl Role {
-    fn as_str(self) -> &'static str {
+impl Owner {
+    /// What `entry.profile_id` holds, with 0 for the NULL of a shared entry.
+    fn column(self) -> i64 {
         match self {
-            Role::Parent => "parent",
-            Role::Kid => "kid",
+            Owner::Profile(id) => id,
+            Owner::Shared => 0,
         }
     }
 }
 
+/// One owner's entries in one app.
+#[derive(Clone, Copy, Debug)]
+pub struct Slot {
+    pub app: i64,
+    pub owner: Owner,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
-    /// The household-wide ID. Never the browsing-data identifier.
-    pub id: String,
-    /// What names this profile's browsing data on this device.
-    pub browsing_id: String,
+    /// This computer's number for it.
+    pub id: i64,
+    /// The family's number for it, once this computer has joined one.
+    pub family_id: Option<i64>,
+    /// What `player_id` is made from: the same on every computer of the family.
+    pub player_key: [u8; 16],
+    /// What names this profile's browsing data on this computer.
+    pub browsing_id: [u8; 16],
     pub nickname: String,
     pub color: String,
     pub avatar: String,
-    pub role: Role,
-    /// Whether kid safe is on for it: always, for a kid.
+    pub is_child: bool,
+    /// Whether kid safe is on for it: always, for a child.
     pub kid_safe: bool,
+    /// What a child's card holds. `None`: they click their name.
+    pub card_code: Option<[u8; 16]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct App {
-    pub id: String,
+    pub id: i64,
+    pub player_key: [u8; 16],
     pub title: String,
     pub scope: UrlScope,
 }
@@ -195,18 +206,6 @@ pub struct ProfileEdit<'a> {
 pub fn normalize_nickname(nickname: &str) -> Result<&str> {
     let nickname = nickname.trim();
     if nickname.is_empty() || nickname.chars().count() > MAX_NICKNAME_CHARS { Err(Error::BadNickname) } else { Ok(nickname) }
-}
-
-/// The 16 bytes a browsing-data identifier names a webview profile by.
-pub fn browsing_bytes(browsing_id: &str) -> Option<[u8; 16]> {
-    if browsing_id.len() != 32 || !browsing_id.is_ascii() {
-        return None;
-    }
-    let mut bytes = [0; 16];
-    for (i, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&browsing_id[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(bytes)
 }
 
 /// The first of `choices` no profile has yet, or once all are taken, the
@@ -247,16 +246,29 @@ pub fn normalize_color(color: &str) -> Result<String> {
     }
 }
 
-/// The ID an app knows a profile by: stable for that profile in that app,
-/// unrelated in every other app, and made only of household-level IDs, so
-/// every device of the household derives the same one.
-pub fn player_id(household: &str, profile: &str, app: &str) -> String {
+/// The ID an app knows a profile by: stable for that profile in that app, and
+/// unrelated in every other app.
+pub fn player_id(profile: &[u8; 16], app: &[u8; 16]) -> String {
     let mut hash = Sha256::new();
-    for part in ["bounce.player.v1", household, profile, app] {
-        hash.update(part.as_bytes());
-        hash.update([0]);
-    }
+    hash.update(b"bounce.player.v2");
+    hash.update(profile);
+    hash.update(app);
     hash.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 16 random bytes.
+pub fn random_key() -> [u8; 16] {
+    *uuid::Uuid::new_v4().as_bytes()
+}
+
+/// A `#rrggbb` color as the store and the server keep it: `0xRRGGBB`.
+pub fn color_number(color: &str) -> Result<i64> {
+    let color = normalize_color(color)?;
+    i64::from_str_radix(&color[1..], 16).map_err(|_| Error::BadColor)
+}
+
+pub fn color_text(color: i64) -> String {
+    format!("#{:06x}", color & 0xff_ffff)
 }
 
 /// A new random ID: a version 4 UUID.
@@ -269,129 +281,109 @@ fn now_ms() -> i64 {
 }
 
 const SCHEMA: &str = "
-CREATE TABLE household (id TEXT PRIMARY KEY);
-CREATE TABLE device (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-CREATE TABLE profile (
-    id TEXT PRIMARY KEY,
-    nickname TEXT NOT NULL,
-    color TEXT NOT NULL,
-    avatar TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('parent', 'kid'))
+CREATE TABLE this_device (
+  id INTEGER PRIMARY KEY CHECK (id = 1),  -- one row
+  family_id INTEGER, device_id INTEGER,   -- the server's; NULL until an adult joins it
+  name TEXT NOT NULL, split TEXT,
+  default_category INTEGER NOT NULL DEFAULT 1 CHECK (default_category IN (1, 2)),
+  joining TEXT,                           -- what an adult chose, until the server has answered
+  CHECK ((family_id IS NULL) = (device_id IS NULL))
 );
--- This device's browsing data for each profile.
-CREATE TABLE device_profile (
-    browsing_id TEXT PRIMARY KEY,
-    profile_id TEXT NOT NULL UNIQUE REFERENCES profile (id)
+CREATE TABLE profile (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  family_profile_id INTEGER UNIQUE,       -- the family's number for it; NULL until joined
+  player_key BLOB NOT NULL UNIQUE,
+  is_child INTEGER NOT NULL CHECK (is_child IN (0, 1)),
+  kid_safe INTEGER NOT NULL DEFAULT 1 CHECK (kid_safe IN (0, 1)),
+  nickname TEXT NOT NULL,
+  card_code BLOB UNIQUE,
+  avatar TEXT NOT NULL, color INTEGER NOT NULL,
+  last_changed_ms INTEGER NOT NULL,       -- the avatar and color
+  CHECK (is_child = 0 OR kid_safe = 1),
+  CHECK (is_child = 1 OR card_code IS NULL)
+);
+CREATE TABLE browsing (                   -- cookies and sign-ins on this computer
+  id INTEGER PRIMARY KEY,
+  profile_id INTEGER UNIQUE REFERENCES profile (id) ON DELETE SET NULL,  -- NULL: to erase
+  webview_id BLOB NOT NULL UNIQUE         -- the 16 bytes the webview knows it by
+);
+CREATE TABLE pane (
+  id INTEGER PRIMARY KEY CHECK (id BETWEEN 1 AND 4),
+  profile_id INTEGER REFERENCES profile (id) ON DELETE SET NULL  -- NULL: Who's playing?
+);
+CREATE TABLE site_tally (                 -- only until joined, to tell profiles apart
+  id INTEGER PRIMARY KEY,
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  domain TEXT NOT NULL, ms INTEGER NOT NULL,
+  last_ms INTEGER NOT NULL,
+  UNIQUE (profile_id, domain)
 );
 CREATE TABLE app (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    origin TEXT NOT NULL,
-    path TEXT NOT NULL,
-    UNIQUE (origin, path)
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  player_key BLOB NOT NULL UNIQUE,        -- 16 random bytes, for player.id
+  title TEXT NOT NULL, origin TEXT NOT NULL, path TEXT NOT NULL,
+  category INTEGER CHECK (category IN (1, 2)),  -- NULL: the default
+  UNIQUE (origin, path)
 );
--- scope 0: owner is a profile ID. scope 1: owner is the household ID.
--- A deletion stays as a row with no value.
 CREATE TABLE entry (
-    id INTEGER PRIMARY KEY,
-    app_id TEXT NOT NULL REFERENCES app (id) ON DELETE CASCADE,
-    scope INTEGER NOT NULL,
-    owner TEXT NOT NULL,
-    key TEXT NOT NULL,
-    deleted INTEGER NOT NULL,
-    kind INTEGER,
-    value BLOB,
-    size INTEGER NOT NULL,
-    modified_ms INTEGER NOT NULL,
-    device_id TEXT NOT NULL,
-    UNIQUE (app_id, scope, owner, key)
+  id INTEGER PRIMARY KEY,
+  app_id INTEGER NOT NULL REFERENCES app (id) ON DELETE CASCADE,
+  profile_id INTEGER REFERENCES profile (id) ON DELETE CASCADE,  -- NULL: shared
+  key TEXT NOT NULL,
+  kind INTEGER, value BLOB,               -- both NULL: deleted
+  modified_ms INTEGER NOT NULL,
+  device_id INTEGER,                      -- NULL: this computer, before it joined
+  CHECK ((kind IS NULL) = (value IS NULL))
 );
+CREATE UNIQUE INDEX entry_key ON entry (app_id, ifnull(profile_id, 0), key);
+CREATE INDEX entry_profile ON entry (profile_id);  -- for removing a profile
 CREATE TABLE prior (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    entry_id INTEGER NOT NULL REFERENCES entry (id) ON DELETE CASCADE,
-    kind INTEGER NOT NULL,
-    value BLOB NOT NULL,
-    modified_ms INTEGER NOT NULL,
-    device_id TEXT NOT NULL
+  id INTEGER PRIMARY KEY,
+  entry_id INTEGER NOT NULL REFERENCES entry (id) ON DELETE CASCADE,
+  kind INTEGER NOT NULL, value BLOB NOT NULL,
+  modified_ms INTEGER NOT NULL, device_id INTEGER
 );
 CREATE INDEX prior_entry ON prior (entry_id, id);
-";
-
-/// Version 2: each pane's profile on this device. A version 1 store had one
-/// fixed profile per pane, and each pane stays on the one it had.
-const SCHEMA_2: &str = "
-CREATE TABLE pane_profile (
-    pane TEXT PRIMARY KEY,
-    profile_id TEXT NOT NULL REFERENCES profile (id)
-);
-PRAGMA user_version = 2;
-";
-/// The panes a version 1 store had, and the browsing data each one's profile has.
-const VERSION_1_PANES: [(&str, &str); 2] = [("left", PILOT_BROWSING_ID), ("right", LEGACY_RIGHT_BROWSING_ID)];
-
-/// Version 3: titles a parent allowed, candy and veggies, and each
-/// profile's daily play time.
-const SCHEMA_3: &str = "
-ALTER TABLE household ADD COLUMN default_category TEXT NOT NULL DEFAULT 'candy' CHECK (default_category IN ('candy', 'veggies'));
--- category: NULL inherits.
-ALTER TABLE app ADD COLUMN category TEXT CHECK (category IN ('candy', 'veggies'));
--- A category with no row has no limit.
-CREATE TABLE category_limit (
-    category TEXT PRIMARY KEY CHECK (category IN ('candy', 'veggies')),
-    daily_limit_ms INTEGER NOT NULL
-);
 CREATE TABLE title (
-    app_id TEXT NOT NULL REFERENCES app (id) ON DELETE CASCADE,
-    id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    category TEXT CHECK (category IN ('candy', 'veggies')),
-    daily_limit_ms INTEGER,
-    PRIMARY KEY (app_id, id)
+  id INTEGER PRIMARY KEY,
+  app_id INTEGER NOT NULL REFERENCES app (id) ON DELETE CASCADE,
+  app_title_id TEXT NOT NULL,             -- the app's own ID for it
+  name TEXT NOT NULL,
+  category INTEGER CHECK (category IN (1, 2)),  -- NULL: the app's
+  daily_limit_ms INTEGER,
+  UNIQUE (app_id, app_title_id)
 );
--- day: the local date, YYYY-MM-DD.
-CREATE TABLE play_time (
-    app_id TEXT NOT NULL,
-    title_id TEXT NOT NULL,
-    profile_id TEXT NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
-    day TEXT NOT NULL,
-    played_ms INTEGER NOT NULL,
-    PRIMARY KEY (app_id, title_id, profile_id, day),
-    FOREIGN KEY (app_id, title_id) REFERENCES title (app_id, id) ON DELETE CASCADE
+CREATE TABLE title_day (
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  title_id INTEGER NOT NULL REFERENCES title (id) ON DELETE CASCADE,
+  day INTEGER NOT NULL, ms INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, title_id, day)
+) WITHOUT ROWID;
+CREATE INDEX title_day_title ON title_day (title_id);  -- for removing a title
+CREATE TABLE category_day (               -- kept when what was played is removed: the time was spent
+  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  category INTEGER NOT NULL CHECK (category IN (1, 2)),
+  day INTEGER NOT NULL, ms INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, category, day)
+) WITHOUT ROWID;
+CREATE TABLE category_limit (
+  category INTEGER PRIMARY KEY CHECK (category IN (1, 2)),
+  daily_limit_ms INTEGER NOT NULL
 );
--- Kept when what was played is disallowed or removed: the time was spent.
-CREATE TABLE category_time (
-    profile_id TEXT NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
-    day TEXT NOT NULL,
-    category TEXT NOT NULL CHECK (category IN ('candy', 'veggies')),
-    played_ms INTEGER NOT NULL,
-    PRIMARY KEY (profile_id, day, category)
-);
-PRAGMA user_version = 3;
 ";
-
-/// Version 4: how the window is split, by the name `bounce-core` gives it.
-/// NULL until someone picks.
-const SCHEMA_4: &str = "
-ALTER TABLE device ADD COLUMN split TEXT;
-PRAGMA user_version = 4;
-";
-
-/// Version 5: whether kid safe is on for an adult's profile. It is until
-/// someone turns it off.
-const SCHEMA_5: &str = "
-ALTER TABLE profile ADD COLUMN kid_safe INTEGER NOT NULL DEFAULT 1;
-PRAGMA user_version = 5;
-";
+/// What `user_version` says of a store with these tables. Until 1.0 a store
+/// of any other version is not opened, and none is migrated.
+const VERSION: i64 = 1;
+/// How many panes there are, numbered from 1 in the store.
+const PANES: i64 = 4;
 
 pub struct Store {
     conn: Connection,
-    household: String,
-    device: String,
 }
 
 impl Store {
-    /// Opens the database at `path`, creating it, its household and this
-    /// device's record the first time.
+    /// Opens the database at `path`, making it, with the pilot profile in
+    /// every pane, the first time.
     pub fn open(path: &Path, device_name: &str) -> Result<Store> {
         Store::init(Connection::open(path)?, device_name)
     }
@@ -400,171 +392,116 @@ impl Store {
         Store::init(Connection::open_in_memory()?, "test device")
     }
 
-    fn init(conn: Connection, device_name: &str) -> Result<Store> {
+    fn init(mut conn: Connection, device_name: &str) -> Result<Store> {
         // A `set` answers only once its value would survive a power cut.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version == 0 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;"))?;
-            conn.execute("INSERT INTO household (id) VALUES (?1)", [new_id()])?;
-            conn.execute("INSERT INTO device (id, name) VALUES (?1, ?2)", [new_id().as_str(), device_name])?;
-        }
-        if version < 2 {
-            let tx = conn.unchecked_transaction()?;
-            tx.execute_batch(SCHEMA_2)?;
-            for (pane, browsing_id) in VERSION_1_PANES {
-                tx.execute(
-                    "INSERT INTO pane_profile SELECT ?1, profile_id FROM device_profile WHERE browsing_id = ?2",
-                    [pane, browsing_id],
-                )?;
+            let tx = conn.transaction()?;
+            tx.execute_batch(SCHEMA)?;
+            tx.execute("INSERT INTO this_device (id, name) VALUES (1, ?1)", [device_name])?;
+            let pilot = insert_profile(&tx, PILOT_BROWSING_ID)?;
+            for pane in 1..=PANES {
+                tx.execute("INSERT INTO pane (id, profile_id) VALUES (?1, ?2)", [pane, pilot])?;
             }
+            tx.pragma_update(None, "user_version", VERSION)?;
             tx.commit()?;
+        } else if version != VERSION {
+            return Err(Error::OtherVersion(version));
         }
-        if version < 3 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA_3} COMMIT;"))?;
-        }
-        if version < 4 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA_4} COMMIT;"))?;
-        }
-        if version < 5 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA_5} COMMIT;"))?;
-        }
-        let household = conn.query_row("SELECT id FROM household", [], |r| r.get(0))?;
-        let device = conn.query_row("SELECT id FROM device", [], |r| r.get(0))?;
-        let mut store = Store { conn, household, device };
-        if !store.profiles()?.iter().any(|p| p.browsing_id == PILOT_BROWSING_ID) {
-            store.insert_profile(PILOT_BROWSING_ID)?;
-        }
-        Ok(store)
+        // In a family it is called what an adult's phone calls it.
+        conn.execute("UPDATE this_device SET name = ?1 WHERE family_id IS NULL AND joining IS NULL", [device_name])?;
+        Ok(Store { conn })
     }
 
-    pub fn household_id(&self) -> &str {
-        &self.household
-    }
-
-    pub fn device_id(&self) -> &str {
-        &self.device
-    }
-
-    /// A new profile, with browsing data of its own on this device.
+    /// A new profile, with browsing data of its own. In a family only the
+    /// server makes one.
     pub fn add_profile(&mut self) -> Result<Profile> {
-        self.insert_profile(&new_id().replace('-', ""))
-    }
-
-    /// A profile whose nickname, color and avatar differ from those the
-    /// profiles already here have, where there are any left to pick.
-    fn insert_profile(&mut self, browsing_id: &str) -> Result<Profile> {
-        let existing = self.profiles()?;
-        let taken = |part: fn(&Profile) -> &str| existing.iter().map(part).collect::<Vec<_>>();
-        let color = pick_default(&COLORS, &taken(|p| &p.color));
-        let avatar = pick_default(&AVATARS, &taken(|p| &p.avatar));
-        let nicknames = taken(|p| &p.nickname);
-        let nickname = (existing.len() + 1..).map(|n| format!("Player {n}")).find(|name| !nicknames.contains(&name.as_str()));
-        let nickname = nickname.expect("an unbounded range of names");
-        let id = new_id();
+        if self.membership()?.is_some() {
+            return Err(Error::OnThePhone);
+        }
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT INTO profile (id, nickname, color, avatar, role) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, nickname, color, avatar, Role::Parent.as_str()],
-        )?;
-        tx.execute("INSERT INTO device_profile (browsing_id, profile_id) VALUES (?1, ?2)", [browsing_id, id.as_str()])?;
+        let id = insert_profile(&tx, random_key())?;
         tx.commit()?;
-        Ok(Profile { id, browsing_id: browsing_id.into(), nickname, color: color.into(), avatar: avatar.into(), role: Role::Parent, kid_safe: true })
+        self.profile(id)
     }
 
-    /// The pilot profile: the one a new install has, and the left pane's in
-    /// a store from before profiles were chosen.
-    pub fn pilot(&self) -> Result<Profile> {
-        self.profiles()?.into_iter().find(|p| p.browsing_id == PILOT_BROWSING_ID).ok_or(Error::NoSuchProfile)
-    }
-
-    /// The profiles with browsing data on this device, oldest first.
+    /// The profiles, oldest first.
     pub fn profiles(&self) -> Result<Vec<Profile>> {
-        let mut query = self.conn.prepare(
-            "SELECT p.id, d.browsing_id, p.nickname, p.color, p.avatar, p.role, p.kid_safe
-             FROM profile p JOIN device_profile d ON d.profile_id = p.id ORDER BY p.rowid",
-        )?;
-        let rows = query.query_map([], |r| {
-            let role: String = r.get(5)?;
-            let role = if role == "kid" { Role::Kid } else { Role::Parent };
-            Ok(Profile {
-                id: r.get(0)?,
-                browsing_id: r.get(1)?,
-                nickname: r.get(2)?,
-                color: r.get(3)?,
-                avatar: r.get(4)?,
-                role,
-                kid_safe: role == Role::Kid || r.get(6)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        profiles(&self.conn)
     }
 
-    fn profile(&self, id: &str) -> Result<Profile> {
+    pub fn profile(&self, id: i64) -> Result<Profile> {
         self.profiles()?.into_iter().find(|p| p.id == id).ok_or(Error::NoSuchProfile)
     }
 
-    /// Turns kid safe on or off for a profile. A kid's stays on.
-    pub fn set_kid_safe(&mut self, profile: &str, on: bool) -> Result<()> {
+    /// Turns kid safe on or off for a profile. A child's stays on, and in a
+    /// family an adult's phone decides.
+    pub fn set_kid_safe(&mut self, profile: i64, on: bool) -> Result<()> {
         let profile = self.profile(profile)?;
-        if !on && profile.role == Role::Kid {
+        if !on && profile.is_child {
             return Err(Error::KidStaysSafe);
+        }
+        if profile.family_id.is_some() {
+            return Err(Error::OnThePhone);
         }
         self.conn.execute("UPDATE profile SET kid_safe = ?2 WHERE id = ?1", params![profile.id, on])?;
         Ok(())
     }
 
-    /// The profile a pane is on: the one it was last put on, and the pilot
-    /// profile for a pane that has never been put on one.
-    pub fn pane_profile(&self, pane: &str) -> Result<Profile> {
-        let id: Option<String> = self.conn.query_row("SELECT profile_id FROM pane_profile WHERE pane = ?1", [pane], |r| r.get(0)).optional()?;
-        match id {
-            Some(id) => self.profile(&id),
-            None => self.pilot(),
-        }
+    /// The profile a pane, numbered from 1, is on. `None`: "Who's playing?".
+    pub fn pane_profile(&self, pane: i64) -> Result<Option<i64>> {
+        Ok(self.conn.query_row("SELECT profile_id FROM pane WHERE id = ?1", [pane], |r| r.get(0))?)
     }
 
-    /// Puts a pane on a profile, for this run and the ones after it.
-    pub fn set_pane_profile(&mut self, pane: &str, profile: &str) -> Result<()> {
-        self.profile(profile)?;
-        self.conn.execute(
-            "INSERT INTO pane_profile (pane, profile_id) VALUES (?1, ?2) ON CONFLICT (pane) DO UPDATE SET profile_id = ?2",
-            [pane, profile],
-        )?;
+    /// Puts a pane on a profile, or on "Who's playing?", for this run and the
+    /// ones after it.
+    pub fn set_pane_profile(&mut self, pane: i64, profile: Option<i64>) -> Result<()> {
+        if let Some(profile) = profile {
+            self.profile(profile)?;
+        }
+        self.conn.execute("UPDATE pane SET profile_id = ?2 WHERE id = ?1", params![pane, profile])?;
         Ok(())
     }
 
     /// How this device's window was last split, if anyone picked.
     pub fn split(&self) -> Result<Option<String>> {
-        Ok(self.conn.query_row("SELECT split FROM device", [], |r| r.get(0))?)
+        Ok(self.conn.query_row("SELECT split FROM this_device", [], |r| r.get(0))?)
     }
 
     /// Splits this device's window, for this run and the ones after it.
     pub fn set_split(&mut self, split: &str) -> Result<()> {
-        self.conn.execute("UPDATE device SET split = ?1", [split])?;
+        self.conn.execute("UPDATE this_device SET split = ?1", [split])?;
         Ok(())
     }
 
-    /// Changes a profile's nickname, color or avatar, or changes nothing.
-    pub fn edit_profile(&mut self, id: &str, edit: ProfileEdit<'_>) -> Result<()> {
+    /// Changes a profile's nickname, color or avatar, or changes nothing. In a
+    /// family an adult's phone changes the nickname.
+    pub fn edit_profile(&mut self, id: i64, edit: ProfileEdit<'_>) -> Result<()> {
         let nickname = edit.nickname.map(normalize_nickname).transpose()?;
-        let color = edit.color.map(normalize_color).transpose()?;
+        let color = edit.color.map(color_number).transpose()?;
         if let Some(avatar) = edit.avatar {
             check_avatar(avatar)?;
         }
+        if nickname.is_some() && self.profile(id)?.family_id.is_some() {
+            return Err(Error::OnThePhone);
+        }
+        let look = color.is_some() || edit.avatar.is_some();
+        // Always later than the last change, though the clock went back.
         let changed = self.conn.execute(
-            "UPDATE profile SET nickname = COALESCE(?2, nickname), color = COALESCE(?3, color), avatar = COALESCE(?4, avatar) WHERE id = ?1",
-            params![id, nickname, color, edit.avatar],
+            "UPDATE profile SET nickname = COALESCE(?2, nickname), color = COALESCE(?3, color), avatar = COALESCE(?4, avatar),
+               last_changed_ms = iif(?5, max(?6, last_changed_ms + 1), last_changed_ms) WHERE id = ?1",
+            params![id, nickname, color, edit.avatar, look, now_ms()],
         )?;
         if changed == 0 { Err(Error::NoSuchProfile) } else { Ok(()) }
     }
 
     pub fn apps(&self) -> Result<Vec<App>> {
-        let mut query = self.conn.prepare("SELECT id, title, origin, path FROM app ORDER BY origin, path")?;
+        let mut query = self.conn.prepare("SELECT id, player_key, title, origin, path FROM app ORDER BY origin, path")?;
         let rows = query.query_map([], |r| {
-            Ok(App { id: r.get(0)?, title: r.get(1)?, scope: UrlScope { origin: r.get(2)?, path: r.get(3)? } })
+            Ok(App { id: r.get(0)?, player_key: r.get(1)?, title: r.get(2)?, scope: UrlScope { origin: r.get(3)?, path: r.get(4)? } })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -579,34 +516,26 @@ impl Store {
         if taken {
             return Err(Error::ScopeTaken);
         }
-        let app = App { id: new_id(), title: title.into(), scope };
+        let player_key = random_key();
         self.conn.execute(
-            "INSERT INTO app (id, title, origin, path) VALUES (?1, ?2, ?3, ?4)",
-            [&app.id, &app.title, &app.scope.origin, &app.scope.path],
+            "INSERT INTO app (player_key, title, origin, path) VALUES (?1, ?2, ?3, ?4)",
+            params![player_key, title, scope.origin, scope.path],
         )?;
-        Ok(app)
+        Ok(App { id: self.conn.last_insert_rowid(), player_key, title: title.into(), scope })
     }
 
     /// Removes an app and every entry it had: values, deletions and prior versions.
-    pub fn remove_app(&mut self, id: &str) -> Result<()> {
+    pub fn remove_app(&mut self, id: i64) -> Result<()> {
         if self.conn.execute("DELETE FROM app WHERE id = ?1", [id])? == 0 { Err(Error::NoSuchApp) } else { Ok(()) }
     }
 
-    fn owner<'a>(&'a self, owner: Owner<'a>) -> (i64, &'a str) {
-        match owner {
-            Owner::Profile(id) => (0, id),
-            Owner::Household => (1, &self.household),
-        }
-    }
-
-    pub fn get(&self, slot: Slot<'_>, key: &str) -> Result<Option<Value>> {
+    pub fn get(&self, slot: Slot, key: &str) -> Result<Option<Value>> {
         check_key(key)?;
-        let (scope, owner) = self.owner(slot.owner);
         let row = self
             .conn
             .query_row(
-                "SELECT kind, value FROM entry WHERE app_id = ?1 AND scope = ?2 AND owner = ?3 AND key = ?4 AND deleted = 0",
-                params![slot.app, scope, owner, key],
+                "SELECT kind, value FROM entry WHERE app_id = ?1 AND ifnull(profile_id, 0) = ?2 AND key = ?3 AND kind IS NOT NULL",
+                params![slot.app, slot.owner.column(), key],
                 |r| Ok(Value::from_row(r.get(0)?, r.get(1)?)),
             )
             .optional()?;
@@ -615,48 +544,50 @@ impl Store {
 
     /// Stores a value, durably, or changes nothing: the key and value must be
     /// valid and the owner's entries in this app must still fit the quota.
-    pub fn set(&mut self, slot: Slot<'_>, key: &str, value: &Value) -> Result<()> {
+    pub fn set(&mut self, slot: Slot, key: &str, value: &Value) -> Result<()> {
         check_key(key)?;
         check_value(value)?;
         let size = (key.len() + value.bytes().len()) as i64;
-        let (scope, owner) = self.owner(slot.owner);
         let others: i64 = self.conn.query_row(
-            "SELECT COALESCE(SUM(size), 0) FROM entry WHERE app_id = ?1 AND scope = ?2 AND owner = ?3 AND deleted = 0 AND key <> ?4",
-            params![slot.app, scope, owner, key],
+            "SELECT COALESCE(SUM(octet_length(key) + octet_length(value)), 0) FROM entry
+             WHERE app_id = ?1 AND ifnull(profile_id, 0) = ?2 AND kind IS NOT NULL AND key <> ?3",
+            params![slot.app, slot.owner.column(), key],
             |r| r.get(0),
         )?;
         if others + size > QUOTA_BYTES as i64 {
             return Err(Error::QuotaExceeded);
         }
-        self.write(slot, key, Some(value), size).map(|_| ())
+        self.write(slot, key, Some(value)).map(|_| ())
     }
 
     /// Deletes a key, leaving a deletion in its place. True if it had a value.
-    pub fn delete(&mut self, slot: Slot<'_>, key: &str) -> Result<bool> {
+    pub fn delete(&mut self, slot: Slot, key: &str) -> Result<bool> {
         check_key(key)?;
-        self.write(slot, key, None, 0)
+        self.write(slot, key, None)
     }
 
     /// Writes a value or a deletion over whatever the entry held, keeping what
     /// it replaced as a prior version. True if the entry held a value.
-    fn write(&mut self, slot: Slot<'_>, key: &str, value: Option<&Value>, size: i64) -> Result<bool> {
-        let (scope, owner) = match slot.owner {
-            Owner::Profile(id) => (0, id.to_string()),
-            Owner::Household => (1, self.household.clone()),
-        };
+    fn write(&mut self, slot: Slot, key: &str, value: Option<&Value>) -> Result<bool> {
         let tx = self.conn.transaction()?;
-        let exists: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM app WHERE id = ?1)", [slot.app], |r| r.get(0))?;
-        if !exists {
+        let exists = |query: &str, id: i64| tx.query_row(query, [id], |r| r.get::<_, bool>(0));
+        if !exists("SELECT EXISTS (SELECT 1 FROM app WHERE id = ?1)", slot.app)? {
             return Err(Error::NoSuchApp);
+        }
+        // A page's last write may arrive after its profile was removed.
+        if let Owner::Profile(id) = slot.owner
+            && !exists("SELECT EXISTS (SELECT 1 FROM profile WHERE id = ?1)", id)?
+        {
+            return Err(Error::NoSuchProfile);
         }
         let old: Option<(i64, bool)> = tx
             .query_row(
-                "SELECT id, deleted FROM entry WHERE app_id = ?1 AND scope = ?2 AND owner = ?3 AND key = ?4",
-                params![slot.app, scope, owner, key],
+                "SELECT id, kind IS NOT NULL FROM entry WHERE app_id = ?1 AND ifnull(profile_id, 0) = ?2 AND key = ?3",
+                params![slot.app, slot.owner.column(), key],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        let had_value = matches!(old, Some((_, false)));
+        let had_value = matches!(old, Some((_, true)));
         if value.is_none() && !had_value {
             return Ok(false);
         }
@@ -676,15 +607,15 @@ impl Store {
                     )?;
                 }
                 tx.execute(
-                    "UPDATE entry SET deleted = ?2, kind = ?3, value = ?4, size = ?5, modified_ms = ?6, device_id = ?7 WHERE id = ?1",
-                    params![id, value.is_none(), kind, bytes, size, now_ms(), self.device],
+                    "UPDATE entry SET kind = ?2, value = ?3, modified_ms = ?4, device_id = (SELECT device_id FROM this_device) WHERE id = ?1",
+                    params![id, kind, bytes, now_ms()],
                 )?;
             }
             None => {
                 tx.execute(
-                    "INSERT INTO entry (app_id, scope, owner, key, deleted, kind, value, size, modified_ms, device_id)
-                     VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9)",
-                    params![slot.app, scope, owner, key, kind, bytes, size, now_ms(), self.device],
+                    "INSERT INTO entry (app_id, profile_id, key, kind, value, modified_ms, device_id)
+                     VALUES (?1, nullif(?2, 0), ?3, ?4, ?5, ?6, (SELECT device_id FROM this_device))",
+                    params![slot.app, slot.owner.column(), key, kind, bytes, now_ms()],
                 )?;
             }
         }
@@ -694,12 +625,11 @@ impl Store {
 
     /// The keys that have a value, in code point order, optionally only those
     /// starting with `prefix`.
-    pub fn keys(&self, slot: Slot<'_>, prefix: Option<&str>) -> Result<Vec<String>> {
-        let (scope, owner) = self.owner(slot.owner);
+    pub fn keys(&self, slot: Slot, prefix: Option<&str>) -> Result<Vec<String>> {
         let mut query = self
             .conn
-            .prepare("SELECT key FROM entry WHERE app_id = ?1 AND scope = ?2 AND owner = ?3 AND deleted = 0 ORDER BY key")?;
-        let rows = query.query_map(params![slot.app, scope, owner], |r| r.get::<_, String>(0))?;
+            .prepare("SELECT key FROM entry WHERE app_id = ?1 AND ifnull(profile_id, 0) = ?2 AND kind IS NOT NULL ORDER BY key")?;
+        let rows = query.query_map(params![slot.app, slot.owner.column()], |r| r.get::<_, String>(0))?;
         let mut keys = Vec::new();
         for key in rows {
             let key = key?;
@@ -712,15 +642,55 @@ impl Store {
 
     /// The values an entry had before its current one, newest first. Nothing
     /// shows these to an app.
-    pub fn prior_versions(&self, slot: Slot<'_>, key: &str) -> Result<Vec<Value>> {
-        let (scope, owner) = self.owner(slot.owner);
+    pub fn prior_versions(&self, slot: Slot, key: &str) -> Result<Vec<Value>> {
         let mut query = self.conn.prepare(
             "SELECT p.kind, p.value FROM prior p JOIN entry e ON e.id = p.entry_id
-             WHERE e.app_id = ?1 AND e.scope = ?2 AND e.owner = ?3 AND e.key = ?4 ORDER BY p.id DESC",
+             WHERE e.app_id = ?1 AND ifnull(e.profile_id, 0) = ?2 AND e.key = ?3 ORDER BY p.id DESC",
         )?;
-        let rows = query.query_map(params![slot.app, scope, owner, key], |r| Ok(Value::from_row(r.get(0)?, r.get(1)?)))?;
+        let rows = query.query_map(params![slot.app, slot.owner.column(), key], |r| Ok(Value::from_row(r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+fn profiles(conn: &Connection) -> Result<Vec<Profile>> {
+    let mut query = conn.prepare(
+        "SELECT p.id, p.family_profile_id, p.player_key, b.webview_id, p.nickname, p.color, p.avatar, p.is_child, p.kid_safe, p.card_code
+         FROM profile p JOIN browsing b ON b.profile_id = p.id ORDER BY p.id",
+    )?;
+    let rows = query.query_map([], |r| {
+        Ok(Profile {
+            id: r.get(0)?,
+            family_id: r.get(1)?,
+            player_key: r.get(2)?,
+            browsing_id: r.get(3)?,
+            nickname: r.get(4)?,
+            color: color_text(r.get(5)?),
+            avatar: r.get(6)?,
+            is_child: r.get(7)?,
+            kid_safe: r.get(8)?,
+            card_code: r.get(9)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Adds a profile whose nickname, color and avatar differ from those the
+/// profiles already here have, where there are any left to pick. Its number.
+fn insert_profile(conn: &Connection, browsing_id: [u8; 16]) -> Result<i64> {
+    let existing = profiles(conn)?;
+    let taken = |part: fn(&Profile) -> &str| existing.iter().map(part).collect::<Vec<_>>();
+    let color = pick_default(&COLORS, &taken(|p| &p.color));
+    let avatar = pick_default(&AVATARS, &taken(|p| &p.avatar));
+    let nicknames = taken(|p| &p.nickname);
+    let nickname = (existing.len() + 1..).map(|n| format!("Player {n}")).find(|name| !nicknames.contains(&name.as_str()));
+    let nickname = nickname.expect("an unbounded range of names");
+    conn.execute(
+        "INSERT INTO profile (player_key, is_child, nickname, color, avatar, last_changed_ms) VALUES (?1, 0, ?2, ?3, ?4, ?5)",
+        params![random_key(), nickname, color_number(color)?, avatar, now_ms()],
+    )?;
+    let id = conn.last_insert_rowid();
+    conn.execute("INSERT INTO browsing (profile_id, webview_id) VALUES (?1, ?2)", params![id, browsing_id])?;
+    Ok(id)
 }
 
 #[cfg(test)]
@@ -735,26 +705,13 @@ mod tests {
     fn store() -> (Store, App, Profile, Profile) {
         let mut store = Store::open_in_memory().unwrap();
         let app = store.add_app("Game", UrlScope::of_page("https://game.example/play/index.html").unwrap()).unwrap();
-        let a = store.pilot().unwrap();
+        let a = pilot(&store);
         let b = store.add_profile().unwrap();
         (store, app, a, b)
     }
 
-    /// A store as version 1 left it: one profile per pane, made in pane
-    /// order with these looks, and no record of which pane is on which.
-    fn version_1(path: &Path) -> (String, String) {
-        let conn = Connection::open(path).unwrap();
-        conn.execute_batch(&format!("{SCHEMA} PRAGMA user_version = 1;")).unwrap();
-        conn.execute("INSERT INTO household (id) VALUES ('house')", []).unwrap();
-        conn.execute("INSERT INTO device (id, name) VALUES ('device', 'Den PC')", []).unwrap();
-        for (id, browsing, name, color, avatar) in [
-            ("left-id", PILOT_BROWSING_ID, "Player 1", "#e2552d", "🦊"),
-            ("right-id", LEGACY_RIGHT_BROWSING_ID, "Player 2", "#00ff7f", "🐸"),
-        ] {
-            conn.execute("INSERT INTO profile (id, nickname, color, avatar, role) VALUES (?1, ?2, ?3, ?4, 'parent')", [id, name, color, avatar]).unwrap();
-            conn.execute("INSERT INTO device_profile (browsing_id, profile_id) VALUES (?1, ?2)", [browsing, id]).unwrap();
-        }
-        ("left-id".into(), "right-id".into())
+    fn pilot(store: &Store) -> Profile {
+        store.profiles().unwrap().remove(0)
     }
 
     fn temp_dir() -> std::path::PathBuf {
@@ -764,15 +721,16 @@ mod tests {
     }
 
     #[test]
-    fn a_new_store_has_the_pilot_profile_and_both_panes_on_it() {
+    fn a_new_store_has_the_pilot_profile_and_every_pane_on_it() {
         let store = Store::open_in_memory().unwrap();
-        let pilot = store.pilot().unwrap();
+        let pilot = pilot(&store);
         assert_eq!(store.profiles().unwrap(), vec![pilot.clone()]);
         assert_eq!(pilot.browsing_id, PILOT_BROWSING_ID);
         assert_eq!((pilot.nickname.as_str(), pilot.color.as_str(), pilot.avatar.as_str()), ("Player 1", COLORS[0], AVATARS[0]));
-        assert_ne!(pilot.id.replace('-', ""), pilot.browsing_id);
-        assert_eq!(store.pane_profile("left").unwrap(), pilot);
-        assert_eq!(store.pane_profile("right").unwrap(), pilot);
+        assert!(!pilot.is_child && pilot.kid_safe && pilot.family_id.is_none());
+        for pane in 1..=PANES {
+            assert_eq!(store.pane_profile(pane).unwrap(), Some(pilot.id));
+        }
     }
 
     #[test]
@@ -780,14 +738,13 @@ mod tests {
         let (mut store, _, a, b) = store();
         assert_ne!(a.id, b.id);
         assert_ne!(a.browsing_id, b.browsing_id);
-        assert_ne!(b.id.replace('-', ""), b.browsing_id);
-        assert!(browsing_bytes(&b.browsing_id).is_some());
+        assert_ne!(a.player_key, b.player_key);
         assert_eq!((b.nickname.as_str(), b.color.as_str(), b.avatar.as_str()), ("Player 2", COLORS[1], AVATARS[1]));
         // A look someone already chose is skipped, and so is a name.
-        store.edit_profile(&a.id, ProfileEdit { nickname: Some("Player 3"), color: Some(COLORS[2]), avatar: Some(AVATARS[3]) }).unwrap();
+        store.edit_profile(a.id, ProfileEdit { nickname: Some("Player 3"), color: Some(COLORS[2]), avatar: Some(AVATARS[3]) }).unwrap();
         let c = store.add_profile().unwrap();
         assert_eq!((c.nickname.as_str(), c.color.as_str(), c.avatar.as_str()), ("Player 4", COLORS[0], AVATARS[0]));
-        assert_eq!(store.profiles().unwrap().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [&a.id, &b.id, &c.id]);
+        assert_eq!(store.profiles().unwrap().iter().map(|p| p.id).collect::<Vec<_>>(), [a.id, b.id, c.id]);
         // Past the built-in looks they come round again; every one is valid.
         for _ in 0..AVATARS.len() {
             let profile = store.add_profile().unwrap();
@@ -816,54 +773,35 @@ mod tests {
         let path = dir.join("store.sqlite3");
         let (a, b) = {
             let mut store = Store::open(&path, "Den PC").unwrap();
-            let (a, b) = (store.pilot().unwrap(), store.add_profile().unwrap());
-            store.set_pane_profile("right", &b.id).unwrap();
-            assert!(matches!(store.set_pane_profile("left", "nobody"), Err(Error::NoSuchProfile)));
-            // One profile may be open in both panes.
-            store.set_pane_profile("left", &b.id).unwrap();
-            store.set_pane_profile("left", &a.id).unwrap();
+            let (a, b) = (pilot(&store), store.add_profile().unwrap());
+            store.set_pane_profile(2, Some(b.id)).unwrap();
+            assert!(matches!(store.set_pane_profile(1, Some(99)), Err(Error::NoSuchProfile)));
+            // One profile may be open in several panes.
+            store.set_pane_profile(1, Some(b.id)).unwrap();
+            store.set_pane_profile(1, Some(a.id)).unwrap();
+            store.set_pane_profile(3, None).unwrap();
             (a, b)
         };
         let store = Store::open(&path, "Den PC").unwrap();
-        assert_eq!(store.pane_profile("left").unwrap(), a);
-        assert_eq!(store.pane_profile("right").unwrap(), b);
+        assert_eq!(store.pane_profile(1).unwrap(), Some(a.id));
+        assert_eq!(store.pane_profile(2).unwrap(), Some(b.id));
+        assert_eq!(store.pane_profile(3).unwrap(), None);
         assert_eq!(store.profiles().unwrap(), vec![a, b]);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn a_version_1_store_keeps_both_profiles_and_each_pane_on_its_own() {
-        let dir = temp_dir();
-        let path = dir.join("store.sqlite3");
-        let (left, right) = version_1(&path);
-        for _ in 0..2 {
-            let store = Store::open(&path, "Den PC").unwrap();
-            let profiles = store.profiles().unwrap();
-            assert_eq!(profiles.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [&left, &right]);
-            assert_eq!(profiles[0].browsing_id, PILOT_BROWSING_ID);
-            assert_eq!(profiles[1].browsing_id, LEGACY_RIGHT_BROWSING_ID);
-            assert_eq!((profiles[1].color.as_str(), profiles[1].nickname.as_str()), ("#00ff7f", "Player 2"));
-            // The left pane's profile is the pilot profile.
-            assert_eq!(store.pilot().unwrap().id, left);
-            assert_eq!(store.pane_profile("left").unwrap().id, left);
-            assert_eq!(store.pane_profile("right").unwrap().id, right);
-            assert_eq!(store.household_id(), "house");
-        }
-        drop(std::fs::remove_dir_all(&dir));
-    }
-
-    #[test]
     fn a_profile_changes_nickname_color_and_avatar() {
         let (mut store, _, a, b) = store();
-        store.edit_profile(&a.id, ProfileEdit { color: Some("#00FF7f"), ..Default::default() }).unwrap();
-        store.edit_profile(&a.id, ProfileEdit { avatar: Some("👩🏽‍🚀"), ..Default::default() }).unwrap();
-        store.edit_profile(&a.id, ProfileEdit { nickname: Some("  Sam  "), ..Default::default() }).unwrap();
+        store.edit_profile(a.id, ProfileEdit { color: Some("#00FF7f"), ..Default::default() }).unwrap();
+        store.edit_profile(a.id, ProfileEdit { avatar: Some("👩🏽‍🚀"), ..Default::default() }).unwrap();
+        store.edit_profile(a.id, ProfileEdit { nickname: Some("  Sam  "), ..Default::default() }).unwrap();
         let now = &store.profiles().unwrap()[0];
         assert_eq!((now.nickname.as_str(), now.color.as_str(), now.avatar.as_str()), ("Sam", "#00ff7f", "👩🏽‍🚀"));
         assert_eq!(now.browsing_id, a.browsing_id);
         assert_eq!(store.profiles().unwrap()[1], b);
-        let edit = |store: &mut Store, edit| store.edit_profile(&a.id, edit);
+        let edit = |store: &mut Store, edit| store.edit_profile(a.id, edit);
         assert!(matches!(edit(&mut store, ProfileEdit { color: Some("red"), ..Default::default() }), Err(Error::BadColor)));
         assert!(matches!(edit(&mut store, ProfileEdit { avatar: Some("ab"), ..Default::default() }), Err(Error::BadAvatar)));
         assert!(matches!(edit(&mut store, ProfileEdit { nickname: Some("  "), ..Default::default() }), Err(Error::BadNickname)));
@@ -871,16 +809,7 @@ mod tests {
         // A bad part changes nothing, the good parts beside it included.
         assert!(matches!(edit(&mut store, ProfileEdit { nickname: Some(&long), avatar: Some("a"), ..Default::default() }), Err(Error::BadNickname)));
         assert_eq!(store.profiles().unwrap()[0].avatar, "👩🏽‍🚀");
-        assert!(matches!(store.edit_profile("nobody", ProfileEdit { avatar: Some("a"), ..Default::default() }), Err(Error::NoSuchProfile)));
-    }
-
-    #[test]
-    fn a_browsing_id_is_sixteen_bytes_of_hex() {
-        assert_eq!(browsing_bytes(PILOT_BROWSING_ID).unwrap()[..4], [0x9b, 0x1d, 0x6a, 0x1e]);
-        assert_eq!(browsing_bytes(LEGACY_RIGHT_BROWSING_ID).unwrap()[15], 0x02);
-        for bad in ["", "9b1d", "zz1d6a1e6c554a4e9b546c0b4e8f1a01", "9b1d6a1e-6c55-4a4e-9b54-6c0b4e8f1a01", "é".repeat(16).as_str()] {
-            assert_eq!(browsing_bytes(bad), None, "{bad:?}");
-        }
+        assert!(matches!(store.edit_profile(99, ProfileEdit { avatar: Some("a"), ..Default::default() }), Err(Error::NoSuchProfile)));
     }
 
     #[test]
@@ -896,22 +825,20 @@ mod tests {
     }
 
     #[test]
-    fn player_ids_differ_by_app_and_profile_and_hide_the_profile() {
-        let id = player_id("house", "profile", "app");
-        assert_eq!(id, player_id("house", "profile", "app"));
+    fn player_ids_differ_by_app_and_by_profile() {
+        let (profile, app, other) = (random_key(), random_key(), random_key());
+        let id = player_id(&profile, &app);
+        assert_eq!(id, player_id(&profile, &app));
         assert_eq!(id.len(), 32);
-        assert_ne!(id, player_id("house", "profile", "other app"));
-        assert_ne!(id, player_id("house", "other profile", "app"));
-        assert_ne!(id, player_id("other house", "profile", "app"));
-        // The parts are delimited, so they cannot run together.
-        assert_ne!(player_id("h", "ab", "c"), player_id("h", "a", "bc"));
-        assert!(!id.contains("profile"));
+        assert_ne!(id, player_id(&profile, &other));
+        assert_ne!(id, player_id(&other, &app));
+        assert_ne!(id, player_id(&app, &profile));
     }
 
     #[test]
     fn values_come_back_as_the_kind_they_went_in() {
         let (mut store, app, a, _) = store();
-        let slot = Slot { app: &app.id, owner: Owner::Profile(&a.id) };
+        let slot = Slot { app: app.id, owner: Owner::Profile(a.id) };
         assert_eq!(store.get(slot, "progress").unwrap(), None);
         store.set(slot, "progress", &json(r#"{"level":4}"#)).unwrap();
         store.set(slot, "save", &Value::Bytes(vec![0, 255, 7])).unwrap();
@@ -925,21 +852,21 @@ mod tests {
     fn entries_are_separate_per_owner_and_per_app() {
         let (mut store, app, a, b) = store();
         let other = store.add_app("Other", UrlScope::of_page("https://other.example/").unwrap()).unwrap();
-        let mine = Slot { app: &app.id, owner: Owner::Profile(&a.id) };
-        let theirs = Slot { app: &app.id, owner: Owner::Profile(&b.id) };
-        let shared = Slot { app: &app.id, owner: Owner::Household };
+        let mine = Slot { app: app.id, owner: Owner::Profile(a.id) };
+        let theirs = Slot { app: app.id, owner: Owner::Profile(b.id) };
+        let shared = Slot { app: app.id, owner: Owner::Shared };
         store.set(mine, "k", &json("1")).unwrap();
         store.set(shared, "k", &json("2")).unwrap();
         assert_eq!(store.get(theirs, "k").unwrap(), None);
         assert_eq!(store.get(shared, "k").unwrap(), Some(json("2")));
-        assert_eq!(store.get(Slot { app: &other.id, owner: Owner::Profile(&a.id) }, "k").unwrap(), None);
-        assert_eq!(store.get(Slot { app: &other.id, owner: Owner::Household }, "k").unwrap(), None);
+        assert_eq!(store.get(Slot { app: other.id, owner: Owner::Profile(a.id) }, "k").unwrap(), None);
+        assert_eq!(store.get(Slot { app: other.id, owner: Owner::Shared }, "k").unwrap(), None);
     }
 
     #[test]
     fn keys_are_sorted_by_code_point_and_filtered_by_prefix() {
         let (mut store, app, a, _) = store();
-        let slot = Slot { app: &app.id, owner: Owner::Profile(&a.id) };
+        let slot = Slot { app: app.id, owner: Owner::Profile(a.id) };
         // U+FF5E sorts before U+1F600 by code point, after it by UTF-16 unit.
         for key in ["levels/2", "b", "levels/10", "\u{1F600}", "\u{FF5E}", "a"] {
             store.set(slot, key, &json("0")).unwrap();
@@ -954,7 +881,7 @@ mod tests {
     #[test]
     fn bad_keys_and_values_are_refused() {
         let (mut store, app, a, _) = store();
-        let slot = Slot { app: &app.id, owner: Owner::Profile(&a.id) };
+        let slot = Slot { app: app.id, owner: Owner::Profile(a.id) };
         assert!(matches!(store.set(slot, "", &json("1")), Err(Error::BadKey)));
         assert!(matches!(store.set(slot, &"k".repeat(257), &json("1")), Err(Error::BadKey)));
         // 256 bytes, not 256 characters.
@@ -965,7 +892,7 @@ mod tests {
             assert!(matches!(store.set(slot, "k", &json(bad)), Err(Error::BadValue)), "{bad:?}");
         }
         assert!(matches!(
-            store.set(Slot { app: "gone", owner: Owner::Household }, "k", &json("1")),
+            store.set(Slot { app: 99, owner: Owner::Shared }, "k", &json("1")),
             Err(Error::NoSuchApp)
         ));
     }
@@ -973,7 +900,7 @@ mod tests {
     #[test]
     fn a_value_over_a_megabyte_is_refused_and_writes_nothing() {
         let (mut store, app, a, _) = store();
-        let slot = Slot { app: &app.id, owner: Owner::Profile(&a.id) };
+        let slot = Slot { app: app.id, owner: Owner::Profile(a.id) };
         store.set(slot, "k", &json("1")).unwrap();
         store.set(slot, "big", &Value::Bytes(vec![1; MAX_VALUE_BYTES])).unwrap();
         assert!(matches!(store.set(slot, "k", &Value::Bytes(vec![1; MAX_VALUE_BYTES + 1])), Err(Error::QuotaExceeded)));
@@ -985,7 +912,7 @@ mod tests {
     #[test]
     fn the_quota_counts_keys_and_values_per_owner_per_app() {
         let (mut store, app, a, b) = store();
-        let mine = Slot { app: &app.id, owner: Owner::Profile(&a.id) };
+        let mine = Slot { app: app.id, owner: Owner::Profile(a.id) };
         let megabyte = Value::Bytes(vec![0; MAX_VALUE_BYTES - 2]);
         for i in 0..5 {
             store.set(mine, &format!("k{i}"), &megabyte).unwrap();
@@ -996,8 +923,8 @@ mod tests {
         // Replacing a value counts the new one, not both.
         store.set(mine, "k0", &megabyte).unwrap();
         // Another profile, and the household, have quotas of their own.
-        store.set(Slot { app: &app.id, owner: Owner::Profile(&b.id) }, "x", &megabyte).unwrap();
-        store.set(Slot { app: &app.id, owner: Owner::Household }, "x", &megabyte).unwrap();
+        store.set(Slot { app: app.id, owner: Owner::Profile(b.id) }, "x", &megabyte).unwrap();
+        store.set(Slot { app: app.id, owner: Owner::Shared }, "x", &megabyte).unwrap();
         // Prior versions and deletions count for nothing.
         store.delete(mine, "k0").unwrap();
         store.set(mine, "k5", &megabyte).unwrap();
@@ -1007,17 +934,14 @@ mod tests {
     #[test]
     fn a_deletion_stays_as_a_tombstone() {
         let (mut store, app, a, _) = store();
-        let slot = Slot { app: &app.id, owner: Owner::Profile(&a.id) };
+        let slot = Slot { app: app.id, owner: Owner::Profile(a.id) };
         assert!(!store.delete(slot, "k").unwrap());
         store.set(slot, "k", &json("1")).unwrap();
         assert!(store.delete(slot, "k").unwrap());
         assert!(!store.delete(slot, "k").unwrap());
         assert_eq!(store.get(slot, "k").unwrap(), None);
         assert!(store.keys(slot, None).unwrap().is_empty());
-        let (deleted, device): (bool, String) =
-            store.conn.query_row("SELECT deleted, device_id FROM entry WHERE key = 'k'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-        assert!(deleted);
-        assert_eq!(device, store.device_id());
+        assert!(store.conn.query_row("SELECT kind IS NULL AND device_id IS NULL FROM entry WHERE key = 'k'", [], |r| r.get::<_, bool>(0)).unwrap());
         // Deleting a key that never had a value leaves no row behind.
         assert_eq!(store.conn.query_row("SELECT COUNT(*) FROM entry", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         store.set(slot, "k", &json("2")).unwrap();
@@ -1027,7 +951,7 @@ mod tests {
     #[test]
     fn the_last_five_prior_values_are_kept() {
         let (mut store, app, a, _) = store();
-        let slot = Slot { app: &app.id, owner: Owner::Profile(&a.id) };
+        let slot = Slot { app: app.id, owner: Owner::Profile(a.id) };
         for i in 0..8 {
             store.set(slot, "k", &json(&i.to_string())).unwrap();
         }
@@ -1043,18 +967,18 @@ mod tests {
     fn removing_an_app_removes_its_entries() {
         let (mut store, app, a, _) = store();
         let other = store.add_app("Other", UrlScope::of_page("https://other.example/").unwrap()).unwrap();
-        let slot = Slot { app: &app.id, owner: Owner::Profile(&a.id) };
-        let kept = Slot { app: &other.id, owner: Owner::Household };
+        let slot = Slot { app: app.id, owner: Owner::Profile(a.id) };
+        let kept = Slot { app: other.id, owner: Owner::Shared };
         store.set(slot, "k", &json("1")).unwrap();
         store.set(slot, "k", &json("2")).unwrap();
         store.set(slot, "gone", &json("1")).unwrap();
         store.delete(slot, "gone").unwrap();
         store.set(kept, "k", &json("3")).unwrap();
-        store.remove_app(&app.id).unwrap();
+        store.remove_app(app.id).unwrap();
         let count = |table: &str| store.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!((count("entry"), count("prior")), (1, 0));
         assert_eq!(store.get(kept, "k").unwrap(), Some(json("3")));
-        assert!(matches!(store.remove_app(&app.id), Err(Error::NoSuchApp)));
+        assert!(matches!(store.remove_app(app.id), Err(Error::NoSuchApp)));
         assert_eq!(store.apps().unwrap(), vec![other]);
     }
 
@@ -1069,63 +993,44 @@ mod tests {
     }
 
     #[test]
-    fn an_older_database_gains_titles_and_keeps_its_data() {
+    fn a_store_another_version_made_is_left_as_it_was() {
         let dir = temp_dir();
         let path = dir.join("store.sqlite3");
-        version_1(&path);
-        Connection::open(&path).unwrap().execute("INSERT INTO app (id, title, origin, path) VALUES ('a', 'Game', 'https://game.example', '/')", []).unwrap();
-        let mut store = Store::open(&path, "Den PC").unwrap();
-        assert_eq!(store.household_id(), "house");
-        assert_eq!(store.apps().unwrap().len(), 1);
-        store.allow_title("a", "rom", "Game", None, None).unwrap();
-        assert_eq!(store.app_category("a").unwrap(), Choice { own: None, inherited: Category::Candy });
-        let version: i64 = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 5);
-        assert!(store.profiles().unwrap().iter().all(|p| p.kid_safe));
-        assert_eq!(store.split().unwrap(), None);
-        store.set_split("rows2").unwrap();
-        drop(store);
-        // Opening again migrates nothing twice.
-        let store = Store::open(&path, "Den PC").unwrap();
-        assert_eq!(store.titles("a").unwrap().len(), 1);
-        assert_eq!(store.split().unwrap().as_deref(), Some("rows2"));
-        drop(store);
+        Connection::open(&path).unwrap().execute_batch("CREATE TABLE household (id TEXT); PRAGMA user_version = 5;").unwrap();
+        assert!(matches!(Store::open(&path, "Den PC"), Err(Error::OtherVersion(5))));
+        let tables: i64 = Connection::open(&path).unwrap().query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0)).unwrap();
+        assert_eq!(tables, 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn kid_safe_is_on_until_an_adult_turns_it_off_and_always_on_for_a_kid() {
+    fn kid_safe_is_on_until_an_adult_turns_it_off_and_always_on_for_a_child() {
         let mut store = Store::open_in_memory().unwrap();
-        let (adult, kid) = (store.pilot().unwrap(), store.add_profile().unwrap());
-        assert!(adult.kid_safe && kid.kid_safe);
-        for profile in [&adult, &kid] {
-            store.set_kid_safe(&profile.id, false).unwrap();
-        }
-        // Off, then made a kid's: on, whatever was stored.
-        store.conn.execute("UPDATE profile SET role = 'kid' WHERE id = ?1", [&kid.id]).unwrap();
+        let (adult, child) = (pilot(&store), store.add_profile().unwrap());
+        store.conn.execute("UPDATE profile SET is_child = 1 WHERE id = ?1", [child.id]).unwrap();
+        store.set_kid_safe(adult.id, false).unwrap();
         let on = |store: &Store| store.profiles().unwrap().iter().map(|p| p.kid_safe).collect::<Vec<_>>();
         assert_eq!(on(&store), [false, true]);
-        assert!(matches!(store.set_kid_safe(&kid.id, false), Err(Error::KidStaysSafe)));
-        assert!(matches!(store.set_kid_safe("nobody", false), Err(Error::NoSuchProfile)));
-        store.set_kid_safe(&adult.id, true).unwrap();
+        assert!(matches!(store.set_kid_safe(child.id, false), Err(Error::KidStaysSafe)));
+        assert!(matches!(store.set_kid_safe(99, false), Err(Error::NoSuchProfile)));
+        store.set_kid_safe(adult.id, true).unwrap();
         assert_eq!(on(&store), [true, true]);
     }
 
     #[test]
-    fn the_database_reopens_with_the_same_household_and_data() {
+    fn the_database_reopens_with_the_same_data() {
         let dir = temp_dir();
         let path = dir.join("store.sqlite3");
-        let (household, device, app, profile) = {
+        let (app, profile) = {
             let mut store = Store::open(&path, "Den PC").unwrap();
             let app = store.add_app("Game", UrlScope::of_page("https://game.example/").unwrap()).unwrap();
             let profile = store.add_profile().unwrap();
-            store.set(Slot { app: &app.id, owner: Owner::Profile(&profile.id) }, "k", &json("1")).unwrap();
-            (store.household_id().to_string(), store.device_id().to_string(), app, profile)
+            store.set(Slot { app: app.id, owner: Owner::Profile(profile.id) }, "k", &json("1")).unwrap();
+            (app, profile)
         };
         let store = Store::open(&path, "Renamed").unwrap();
-        assert_eq!((store.household_id(), store.device_id()), (household.as_str(), device.as_str()));
         assert_eq!(store.profiles().unwrap()[1], profile);
-        assert_eq!(store.get(Slot { app: &app.id, owner: Owner::Profile(&profile.id) }, "k").unwrap(), Some(json("1")));
+        assert_eq!(store.get(Slot { app: app.id, owner: Owner::Profile(profile.id) }, "k").unwrap(), Some(json("1")));
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }

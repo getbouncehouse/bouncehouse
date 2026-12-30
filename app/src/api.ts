@@ -26,16 +26,18 @@ export interface CategoryChoice {
 
 /** A profile: a nickname, a CSS hex color and a one-character avatar. */
 export interface ProfileSummary {
-  id: string;
+  id: number;
   nickname: string;
   color: string;
   avatar: string;
+  /** What puts a pane on it: a press, an adult's phone or a child's card. */
+  opens: 'click' | 'phone' | 'card';
 }
 
 export interface PaneState {
   url: string;
-  /** The ID of the profile this pane is on. */
-  profile: string;
+  /** The ID of the profile this pane is on. Null while it asks who is playing. */
+  profile: number | null;
   /** The title of the app this pane's page is in, if it is in one. */
   app: string | null;
   /** Whether this pane's page, in no app, has asked to save here. */
@@ -50,7 +52,68 @@ export interface PaneState {
   playing: { name: string; category: CategoryChoice; ownLimitMs: number | null; categoryLimitMs: number | null; remainingMs: number | null } | null;
   /** Whether this pane is on a temporary profile, its own having failed to open. */
   temporary: boolean;
+  /** The adult's profile this pane, with nobody in it, is asking to open: what its QR code holds once the server has said, or why it didn't open. */
+  opening: { profile: number; url: string | null; error: string | null } | null;
 }
+
+/** Someone in the family already. */
+export interface FamilyPerson {
+  id: number;
+  name: string;
+  avatar: string;
+  color: string;
+  isChild: boolean;
+}
+
+/** A profile on a computer that is joining, and what tells an adult whose it was. */
+export interface HereProfile {
+  id: number;
+  nickname: string;
+  avatar: string;
+  color: string;
+  playedMs: number | null;
+  saves: number;
+  /** The sites it spent longest on, with the milliseconds there. */
+  sites: [domain: string, ms: number][];
+}
+
+/** Someone as the adult made them on the screen. */
+export interface Made {
+  name: string;
+  avatar: string;
+  color: string;
+}
+
+/** An adult to invite by email. */
+export interface Invitee {
+  name: string;
+  email: string;
+  makesAdmin: boolean;
+}
+
+/** All an adult chose as the computer joined. */
+export interface Chosen {
+  /** The adult, if they are new to the family. */
+  you: Made | null;
+  children: Made[];
+  /** People already in the family, who were changed. */
+  changed: (Made & { id: number })[];
+  invitations: Invitee[];
+  /** Whose each profile kept is. The rest are deleted. */
+  keep: [profile: number, whose: Whose][];
+}
+
+/** Whose a profile is: the adult joining, someone in the family already, or a child being added, by their place in the list. */
+export type Whose = 'you' | { known: number } | { new: number };
+
+/** Where joining a family stands. `waiting`: there was no answer, and it is being asked again. */
+export type FamilyState =
+  | { step: 'none' | 'starting' | 'digits' | 'left' }
+  | { step: 'scan'; url: string }
+  | { step: 'notInvited'; names: string[] }
+  | { step: 'checking' | 'finishing'; waiting: boolean }
+  | { step: 'match'; you: number | null; name: string; isAdmin: boolean; people: FamilyPerson[]; profiles: HereProfile[]; message: string | null }
+  | { step: 'failed'; why: 'ended' | 'wrong' | 'offline' | 'refused'; message: string };
 
 /** One thing that isn't working, written for a parent. */
 export interface Problem {
@@ -78,12 +141,14 @@ export interface ToolbarState extends Record<PaneName, PaneState> {
   screens: boolean;
   /** The category of an app without its own, and each category's daily limit. */
   categories: { default: Category; limits: Record<Category, number | null> };
-  /** False while the household store could not be opened: nothing is kept. */
+  /** False while the store could not be opened: nothing is kept. */
   saving: boolean;
   /** What isn't working, oldest first. */
   problems: Problem[];
   /** A newer version of the app, once a check has found one: not asked for, downloading, or installed as the app closes. */
   update: { version: string; status: 'available' | 'downloading' | 'ready' } | null;
+  /** Whether this computer is in a family, and the step of joining one that covers the panes. */
+  family: { joined: boolean } & FamilyState;
 }
 
 export const getState = () => invoke<ToolbarState>('get_state');
@@ -99,10 +164,27 @@ export const removeApp = (pane: PaneName) => invoke<void>('remove_app', { pane }
 /** Changes the profile a pane is on. */
 export const setProfile = (pane: PaneName, edit: { nickname?: string; color?: string; avatar?: string }) =>
   invoke<void>('set_profile', { pane, ...edit });
-/** Puts a pane on another profile. */
-export const switchProfile = (pane: PaneName, profile: string) => invoke<void>('switch_profile', { pane, profile });
+/** Puts a pane on another profile. False: it takes a card by now. */
+export const switchProfile = (pane: PaneName, profile: number) => invoke<boolean>('switch_profile', { pane, profile });
 /** Makes a profile and puts a pane on it. */
 export const addProfile = (pane: PaneName) => invoke<void>('add_profile', { pane });
+/** Ends what a pane is showing, and asks there who is playing. */
+export const leaveProfile = (pane: PaneName) => invoke<void>('leave_profile', { pane });
+/** Shows a QR code to join a family with. */
+export const startJoining = () => invoke<void>('start_joining');
+/** Leaves the screens for joining. */
+export const cancelJoining = () => invoke<void>('cancel_joining');
+export const sendDigits = (digits: string) => invoke<void>('send_digits', { digits });
+export const finishJoining = (chosen: Chosen) => invoke<void>('finish_joining', { chosen });
+/** Asks for the family's news now, without waiting for it. */
+export const checkFamily = () => invoke<void>('check_family');
+/** Asks the family's admins for a profile: an adult's has an address. */
+export const requestProfile = (name: string, email: string | null) => invoke<void>('request_profile', { name, email });
+/** Asks for an adult's profile in a pane, which their phone opens. */
+export const askToOpen = (pane: PaneName, profile: number) => invoke<void>('ask_to_open', { pane, profile });
+export const cancelOpening = (pane: PaneName) => invoke<void>('cancel_opening', { pane });
+/** Opens the profile of the child whose card says this. */
+export const showCard = (pane: PaneName, text: string) => invoke<void>('show_card', { pane, text });
 export const onState = (handler: (state: ToolbarState) => void): Promise<UnlistenFn> =>
   listen<ToolbarState>('state', (event) => handler(event.payload));
 export const allowTitle = (pane: PaneName, category: Category | null, limitMinutes: number | null) =>

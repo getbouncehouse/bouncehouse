@@ -53,8 +53,8 @@ mod tests {
         UrlScope { origin: origin.into(), path: path.into() }
     }
 
-    fn app(id: &str, origin: &str, path: &str) -> App {
-        App { id: id.into(), title: id.into(), scope: scope(origin, path) }
+    fn app(title: &str, origin: &str, path: &str) -> App {
+        App { id: 0, player_key: [0; 16], title: title.into(), scope: scope(origin, path) }
     }
 
     #[test]
@@ -96,12 +96,12 @@ mod tests {
             app("games", "https://a.example", "/games/"),
             app("other", "https://b.example", "/"),
         ];
-        let id = |url: &str| resolve(&apps, url).map(|a| a.id.as_str());
-        assert_eq!(id("https://a.example/games/x/play"), Some("x"));
-        assert_eq!(id("https://a.example/games/y/play"), Some("games"));
-        assert_eq!(id("https://a.example/about"), Some("root"));
-        assert_eq!(id("https://b.example/games/x/"), Some("other"));
-        assert_eq!(id("https://c.example/"), None);
-        assert_eq!(id("about:blank"), None);
+        let title = |url: &str| resolve(&apps, url).map(|a| a.title.as_str());
+        assert_eq!(title("https://a.example/games/x/play"), Some("x"));
+        assert_eq!(title("https://a.example/games/y/play"), Some("games"));
+        assert_eq!(title("https://a.example/about"), Some("root"));
+        assert_eq!(title("https://b.example/games/x/"), Some("other"));
+        assert_eq!(title("https://c.example/"), None);
+        assert_eq!(title("about:blank"), None);
     }
 }

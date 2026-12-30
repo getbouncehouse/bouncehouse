@@ -1,17 +1,16 @@
-// Drafts of how a family is set up and kept in sync, step by step, for
-// docs/specs/family-data.md -> "The computer's side". The server's side is
-// built, in `server/`; these screens are drawn, and no story calls it.
+// How a family is set up and kept in sync, step by step: docs/specs/family-data.md.
+// The computer's screens are the app's own, with nothing behind them; the
+// phone's are drawings of the pages in `server/src`.
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, within } from 'storybook/test';
 import { Sequence, sequenceCss } from './flows/Sequence';
-import { MatchProfiles } from './flows/MatchProfiles';
 import {
-  AdultOrChild, Card, Computer, Family, HowToStart, Invite, Invited, Message, NewProfile, Page, Phone, Playing, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
+  AdultOrChild, Card, Computer, Family, HowToStart, Invite, Invited, MatchProfiles, Message, NewProfile, Page, Phone, Playing, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
   type Person,
 } from './flows/screens';
 
 const meta = {
-  title: 'Family (draft)',
+  title: 'Family, step by step',
   component: Sequence,
   parameters: { pageCss: sequenceCss },
 } satisfies Meta<typeof Sequence>;
@@ -20,8 +19,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 // The example family: Dana is the parent of Mia and Sam.
-const player1: Person = { name: 'Player 1', avatar: '🦊', color: '#e2552d', adult: true, hint: { played: 'Played today', saves: 3 } };
-const player2: Person = { name: 'Player 2', avatar: '🦄', color: '#9b51e0', adult: true, hint: { played: 'Played yesterday', saves: 14 } };
+const player1: Person = { name: 'Player 1', avatar: '🦊', color: '#e2552d', adult: true, hint: { daysAgo: 0, saves: 3 } };
+const player2: Person = { name: 'Player 2', avatar: '🦄', color: '#9b51e0', adult: true, hint: { daysAgo: 1, saves: 14 } };
 const dana: Person = { ...player1, name: 'Dana', admin: true };
 /** The other parent, added later. */
 const alex: Person = { name: 'Alex', avatar: '🐻', color: '#8a5a2b', adult: true };
@@ -155,10 +154,10 @@ const frog: Person = {
   avatar: '🐸',
   color: '#2d7be2',
   adult: true,
-  hint: { played: 'Played 3 weeks ago', saves: 0, sites: [['poki.com', '2 h 10 min'], ['youtube.com', '45 min'], ['wikipedia.org', '5 min']] },
+  hint: { daysAgo: 21, saves: 0, sites: [['poki.com', 130], ['youtube.com', 45], ['wikipedia.org', 5]] },
 };
 /** The one profile of a computer someone tried once. */
-const tried: Person = { ...player1, hint: { played: 'Played in October', saves: 0, sites: [['poki.com', '6 min']] } };
+const tried: Person = { ...player1, hint: { daysAgo: 70, saves: 0, sites: [['poki.com', 6]] } };
 
 /** The screen works: drag a profile, or press it and then a slot. */
 export const MatchTheProfiles: Story = {

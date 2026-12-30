@@ -30,60 +30,64 @@ const STORE_GLOBAL: &str = "__bouncehouseStore";
 /// What stamping a call needs, kept out of the database so the main thread
 /// never waits on it.
 pub(crate) struct Directory {
-    household: String,
     apps: Vec<App>,
     /// Every profile, oldest first.
     profiles: Vec<Profile>,
-    /// The ID of the profile each pane is on. Several may be on one.
-    panes: [String; Pane::COUNT],
+    /// The profile each pane is on, and none on "Who's playing?". Several may be on one.
+    panes: [Option<i64>; Pane::COUNT],
     /// (pane, app ID) -> what a document of that app in that pane must send.
     /// Made fresh each run and each time the pane's webview is replaced, and
     /// never the app's ID.
-    tokens: HashMap<(usize, String), String>,
+    tokens: HashMap<(usize, i64), String>,
 }
 
 impl Directory {
-    fn load(store: &Store, tokens: HashMap<(usize, String), String>) -> Result<Directory, Error> {
-        let pane = |pane: Pane| store.pane_profile(&pane.to_string()).map(|profile| profile.id);
+    fn load(store: &Store, tokens: HashMap<(usize, i64), String>) -> Result<Directory, Error> {
+        let pane = |pane: Pane| store.pane_profile(number(pane));
         let panes = [pane(Pane::Left)?, pane(Pane::Right)?, pane(Pane::Third)?, pane(Pane::Fourth)?];
         let (profiles, apps) = (store.profiles()?, store.apps()?);
-        let mut directory = Directory { household: store.household_id().to_string(), apps, profiles, panes, tokens };
-        directory.tokens.retain(|(_, app), _| directory.apps.iter().any(|a| &a.id == app));
+        let mut directory = Directory { apps, profiles, panes, tokens };
+        directory.tokens.retain(|(_, app), _| directory.apps.iter().any(|a| a.id == *app));
         for app in &directory.apps {
             for pane in 0..Pane::COUNT {
-                directory.tokens.entry((pane, app.id.clone())).or_insert_with(|| uuid_like());
+                directory.tokens.entry((pane, app.id)).or_insert_with(|| uuid_like());
             }
         }
         Ok(directory)
     }
 
-    pub(crate) fn token(&self, pane: Pane, app: &str) -> Option<&str> {
-        self.tokens.get(&(pane.index(), app.to_string())).map(String::as_str)
+    pub(crate) fn token(&self, pane: Pane, app: i64) -> Option<&str> {
+        self.tokens.get(&(pane.index(), app)).map(String::as_str)
     }
 
     /// The profile a pane is on.
-    pub(crate) fn profile(&self, pane: Pane) -> &Profile {
-        let id = &self.panes[pane.index()];
-        self.profiles.iter().find(|profile| &profile.id == id).expect("a pane is on one of the profiles")
+    pub(crate) fn profile(&self, pane: Pane) -> Option<&Profile> {
+        let id = self.panes[pane.index()]?;
+        self.profiles.iter().find(|profile| profile.id == id)
     }
 
     /// The panes on a profile.
-    fn panes_on(&self, profile: &str) -> Vec<Pane> {
-        Pane::ALL.into_iter().filter(|pane| self.panes[pane.index()] == profile).collect()
+    fn panes_on(&self, profile: i64) -> Vec<Pane> {
+        Pane::ALL.into_iter().filter(|pane| self.panes[pane.index()] == Some(profile)).collect()
     }
 
     /// The token to tell a pane of a change with, if the page it shows at
     /// `url` sees the entry: it is in the app, and the entry is the
-    /// household's or the pane is on the profile that wrote it.
-    fn hears(&self, pane: Pane, url: &str, app: &str, area: Area, writer: &str) -> Option<&str> {
+    /// computer's or the pane is on the profile that wrote it.
+    fn hears(&self, pane: Pane, url: &str, app: i64, area: Area, writer: i64) -> Option<&str> {
         let in_app = self.resolve(url).is_some_and(|a| a.id == app);
-        let sees = in_app && (area == Area::Shared || self.profile(pane).id == writer);
+        let sees = in_app && (area == Area::Shared || self.panes[pane.index()] == Some(writer));
         sees.then(|| self.token(pane, app)).flatten()
     }
 
     pub(crate) fn resolve(&self, url: &str) -> Option<&App> {
         bounce_store::resolve(&self.apps, url)
     }
+}
+
+/// What the store calls a pane: they are numbered from 1.
+fn number(pane: Pane) -> i64 {
+    pane.index() as i64 + 1
 }
 
 fn uuid_like() -> String {
@@ -106,25 +110,52 @@ pub struct Storage {
     /// The scope of the page that last offered itself as an app in each pane,
     /// this run. Nothing but a person's answer turns one into an app.
     offers: Mutex<[Option<UrlScope>; Pane::COUNT]>,
-    /// False when the household store could not be opened and this run is on
+    /// False when the store could not be opened and this run is on
     /// a store in memory: nothing it is asked to keep would outlive the run.
     pub saving: bool,
+}
+
+/// In a family an adult's profile opens only with their phone, so no pane
+/// starts on one.
+fn lock_adults(store: &mut Store) -> Result<(), Error> {
+    if store.membership()?.is_none() {
+        return Ok(());
+    }
+    let adults: Vec<i64> = store.profiles()?.iter().filter(|p| !p.is_child).map(|p| p.id).collect();
+    for pane in Pane::ALL {
+        if store.pane_profile(number(pane))?.is_some_and(|id| adults.contains(&id)) {
+            store.set_pane_profile(number(pane), None)?;
+        }
+    }
+    Ok(())
+}
+
+/// What this computer is called in its own settings: what an adult sees it
+/// listed as on their phone.
+fn computer_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    let name = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output().ok().and_then(|o| String::from_utf8(o.stdout).ok());
+    #[cfg(not(target_os = "macos"))]
+    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok();
+    // The server takes 40 characters.
+    name.map(|name| name.trim().chars().take(40).collect::<String>()).filter(|name| !name.is_empty())
 }
 
 /// What a person sees when they ask to keep something while saving is off.
 const NOT_SAVING: &str = "saving is off: Bounce House couldn't open its saved data, so this can't be kept";
 
 impl Storage {
-    /// The household store at `path`. On an error the file is as it was:
+    /// The store at `path`. On an error the file is as it was:
     /// nothing here deletes, moves or rewrites one that would not open.
     pub fn open(path: &Path) -> Result<Storage, String> {
-        let device = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "This computer".into());
+        let device = computer_name().unwrap_or_else(|| "This computer".into());
         let failed = |e: Error| format!("{e} ({})", path.display());
-        let store = Store::open(path, &device).map_err(failed)?;
+        let mut store = Store::open(path, &device).map_err(failed)?;
+        lock_adults(&mut store).map_err(failed)?;
         Storage::new(store, true).map_err(failed)
     }
 
-    /// A store in memory, for a run whose household store would not open:
+    /// A store in memory, for a run whose store would not open:
     /// every pane on the pilot profile, no apps, and nothing kept.
     pub fn unsaved() -> Storage {
         let store = Store::open_in_memory().expect("an empty store in memory opens");
@@ -183,58 +214,65 @@ impl Storage {
         Ok(())
     }
 
-    /// The ID of the profile a pane is on.
-    pub fn pane_profile(&self, pane: Pane) -> String {
-        read(&self.directory).profile(pane).id.clone()
+    /// The profile a pane is on. None on "Who's playing?", where it has no webview.
+    pub fn pane_profile(&self, pane: Pane) -> Option<i64> {
+        read(&self.directory).profile(pane).map(|p| p.id)
     }
 
-    /// The profile a pane is on and the bytes that name its browsing data.
-    pub fn pane_browsing(&self, pane: Pane) -> Result<(String, [u8; 16]), String> {
-        let id = self.pane_profile(pane);
-        let browsing = self.browsing(&id)?;
-        Ok((id, browsing))
+    /// A profile, by this computer's number for it.
+    pub fn profile(&self, id: i64) -> Result<Profile, String> {
+        read(&self.directory).profiles.iter().find(|p| p.id == id).cloned().ok_or_else(|| Error::NoSuchProfile.to_string())
     }
 
-    /// The bytes that name a profile's browsing data on this device.
-    pub fn browsing(&self, profile: &str) -> Result<[u8; 16], String> {
-        let directory = read(&self.directory);
-        let profile = directory.profiles.iter().find(|p| p.id == profile).ok_or_else(|| Error::NoSuchProfile.to_string())?;
-        bounce_store::browsing_bytes(&profile.browsing_id).ok_or_else(|| format!("the profile's browsing-data identifier {:?} is not 32 hex digits", profile.browsing_id))
+    /// This computer's number for a profile the family calls `id`.
+    pub fn by_family_id(&self, id: i64) -> Option<i64> {
+        read(&self.directory).profiles.iter().find(|p| p.family_id == Some(id)).map(|p| p.id)
+    }
+
+    /// The child whose card holds `code`.
+    pub fn by_card(&self, code: &[u8; 16]) -> Option<i64> {
+        read(&self.directory).profiles.iter().find(|p| p.card_code.as_ref() == Some(code)).map(|p| p.id)
+    }
+
+    /// The bytes that name a profile's browsing data on this computer.
+    pub fn browsing(&self, profile: i64) -> Result<[u8; 16], String> {
+        self.profile(profile).map(|p| p.browsing_id)
     }
 
     /// The bytes that name a profile's temporary browsing data, apart from
     /// every profile's own.
     #[cfg(windows)]
-    pub fn temporary_browsing(profile: &str) -> Result<[u8; 16], String> {
-        let mut name = bounce_store::browsing_bytes(&profile.replace('-', "")).ok_or("the profile's ID names no browsing data")?;
+    pub fn temporary_browsing(&self, profile: i64) -> Result<[u8; 16], String> {
+        let mut name = self.browsing(profile)?;
         name[0] ^= 0xff;
         Ok(name)
     }
 
     /// Whether kid safe is on for a profile. For one that isn't here, it is.
     #[cfg(any(windows, target_os = "macos"))]
-    pub fn kid_safe(&self, profile: &str) -> bool {
+    pub fn kid_safe(&self, profile: i64) -> bool {
         read(&self.directory).profiles.iter().find(|p| p.id == profile).is_none_or(|p| p.kid_safe)
     }
 
     /// Turns kid safe on or off for a profile.
-    pub fn set_kid_safe(&self, profile: &str, on: bool) -> Result<(), String> {
+    pub fn set_kid_safe(&self, profile: i64, on: bool) -> Result<(), String> {
         self.refuse_unsaved()?;
         lock(&self.store).set_kid_safe(profile, on).map_err(|e| e.to_string())?;
         self.reload(None).map_err(|e| e.to_string())
     }
 
     /// A new profile, on no pane yet. Its ID.
-    pub fn add_profile(&self) -> Result<String, String> {
+    pub fn add_profile(&self) -> Result<i64, String> {
         self.refuse_unsaved()?;
         let added = lock(&self.store).add_profile().map_err(|e| e.to_string())?;
         self.reload(None).map_err(|e| e.to_string())?;
         Ok(added.id)
     }
 
-    /// Records that a pane is on a profile, for this run and the next.
-    pub fn assign(&self, pane: Pane, profile: &str) -> Result<(), String> {
-        lock(&self.store).set_pane_profile(&pane.to_string(), profile).map_err(|e| e.to_string())?;
+    /// Records which profile a pane is on, or that it asks who is playing, for
+    /// this run and the next.
+    pub fn assign(&self, pane: Pane, profile: Option<i64>) -> Result<(), String> {
+        lock(&self.store).set_pane_profile(number(pane), profile).map_err(|e| e.to_string())?;
         self.reload(None).map_err(|e| e.to_string())
     }
 
@@ -264,10 +302,25 @@ impl Storage {
         }
     }
 
+    /// Whether this computer is in a family.
+    pub fn joined(&self) -> bool {
+        lock(&self.store).membership().is_ok_and(|m| m.is_some())
+    }
+
     /// Every profile, oldest first, as the toolbar shows them.
     pub fn profiles(&self) -> Vec<ProfileSummary> {
         let directory = read(&self.directory);
-        let summary = |p: &Profile| ProfileSummary { id: p.id.clone(), nickname: p.nickname.clone(), color: p.color.clone(), avatar: p.avatar.clone() };
+        let summary = |p: &Profile| ProfileSummary {
+            id: p.id,
+            nickname: p.nickname.clone(),
+            color: p.color.clone(),
+            avatar: p.avatar.clone(),
+            opens: match (p.family_id, p.is_child, p.card_code) {
+                (Some(_), false, _) => Opens::Phone,
+                (_, true, Some(_)) => Opens::Card,
+                _ => Opens::Click,
+            },
+        };
         directory.profiles.iter().map(summary).collect()
     }
 
@@ -275,7 +328,7 @@ impl Storage {
     /// called with every app as this pane's profile sees it.
     fn document_script(&self, pane: Pane, invoke_key: &str) -> String {
         let directory = read(&self.directory);
-        let profile = directory.profile(pane);
+        let Some(profile) = directory.profile(pane) else { return String::new() };
         let apps: Vec<_> = directory
             .apps
             .iter()
@@ -283,9 +336,9 @@ impl Storage {
                 json!({
                     "origin": app.scope.origin,
                     "path": app.scope.path,
-                    "token": directory.token(pane, &app.id),
+                    "token": directory.token(pane, app.id),
                     "player": {
-                        "id": bounce_store::player_id(&directory.household, &profile.id, &app.id),
+                        "id": bounce_store::player_id(&profile.player_key, &app.player_key),
                         "color": profile.color,
                         "avatar": profile.avatar,
                     },
@@ -312,8 +365,8 @@ impl Storage {
     }
 
     /// The ID of the app a URL is in.
-    pub fn app_at(&self, url: &str) -> Option<String> {
-        read(&self.directory).resolve(url).map(|app| app.id.clone())
+    pub fn app_at(&self, url: &str) -> Option<i64> {
+        read(&self.directory).resolve(url).map(|app| app.id)
     }
 
     /// What the toolbar shows of a pane: its profile, and the app its page is in.
@@ -321,7 +374,7 @@ impl Storage {
         let directory = read(&self.directory);
         let app = directory.resolve(url);
         PaneSummary {
-            profile: directory.profile(pane).id.clone(),
+            profile: directory.profile(pane).map(|p| p.id),
             app: app.map(|app| app.title.clone()),
             offered: app.is_none() && self.offered(pane, url),
             origin: app.map(|app| app.scope.origin.clone()).or_else(|| UrlScope::of_page(url).map(|scope| scope.origin)),
@@ -337,16 +390,27 @@ impl Storage {
 
 #[derive(Clone, serde::Serialize)]
 pub struct ProfileSummary {
-    pub id: String,
+    pub id: i64,
     pub nickname: String,
     pub color: String,
     pub avatar: String,
+    pub opens: Opens,
+}
+
+/// What puts a pane on a profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Opens {
+    Click,
+    /// An adult's own, in a family.
+    Phone,
+    Card,
 }
 
 #[derive(Clone, serde::Serialize)]
 pub struct PaneSummary {
-    /// The ID of the profile this pane is on.
-    pub profile: String,
+    /// The profile this pane is on. None: it asks who is playing.
+    pub profile: Option<i64>,
     /// The title of the app this pane's page is in.
     pub app: Option<String>,
     /// Whether this pane's page, in no app, has offered itself as one.
@@ -461,8 +525,8 @@ pub fn call<R: Runtime>(invoke: Invoke<R>) {
         let app = directory.resolve(url.as_str())?;
         // A document must be of the app its pane's URL says: one that was
         // unloaded, or that moved its URL into another app's scope, is not.
-        (directory.token(pane, &app.id) == Some(call.token.as_str()))
-            .then(|| (app.id.clone(), directory.profile(pane).id.clone()))
+        let profile = directory.profile(pane)?.id;
+        (directory.token(pane, app.id) == Some(call.token.as_str())).then_some((app.id, profile))
     });
     let Some((app, profile)) = stamped else {
         answer(&webview, &call, Err(("Error", "this document is not inside an app".into())));
@@ -471,7 +535,7 @@ pub fn call<R: Runtime>(invoke: Invoke<R>) {
 
     let job_shared = shared.clone();
     if matches!(call.op, Op::TitleGet | Op::TitleRequest | Op::TitlePlay) {
-        let job: Job = Box::new(move || title_call(&webview, &job_shared, pane, &app, &profile, &call));
+        let job: Job = Box::new(move || title_call(&webview, &job_shared, pane, app, profile, &call));
         storage.run(job);
         return;
     }
@@ -482,10 +546,10 @@ pub fn call<R: Runtime>(invoke: Invoke<R>) {
     let job: Job = Box::new(move || {
         let storage = &job_shared.storage;
         let owner = match area {
-            Area::Storage => Owner::Profile(&profile),
-            Area::Shared => Owner::Household,
+            Area::Storage => Owner::Profile(profile),
+            Area::Shared => Owner::Shared,
         };
-        let slot = Slot { app: &app, owner };
+        let slot = Slot { app, owner };
         // What other documents hear, if this call changed an entry.
         let mut changed: Option<serde_json::Value> = None;
         let result = (|| -> Result<serde_json::Value, Refusal> {
@@ -519,14 +583,14 @@ pub fn call<R: Runtime>(invoke: Invoke<R>) {
         answer(&webview, &call, result);
         if let Some(value) = changed {
             let key = call.key.as_deref().unwrap_or_default();
-            push_change(&webview.app_handle().clone(), storage, &app, area, &profile, key, &call.doc, value);
+            push_change(&webview.app_handle().clone(), storage, app, area, profile, key, &call.doc, value);
         }
     });
     storage.run(job);
 }
 
 /// A page's `bounce.titles` call, on the store thread.
-fn title_call<R: Runtime>(webview: &Webview<R>, shared: &Arc<Shared>, pane: Pane, app: &str, profile: &str, call: &Call) {
+fn title_call<R: Runtime>(webview: &Webview<R>, shared: &Arc<Shared>, pane: Pane, app: i64, profile: i64, call: &Call) {
     let titles = &shared.titles;
     let storage = &shared.storage;
     let id = call.title.as_deref();
@@ -565,9 +629,9 @@ fn title_call<R: Runtime>(webview: &Webview<R>, shared: &Arc<Shared>, pane: Pane
 fn push_change<R: Runtime>(
     handle: &AppHandle<R>,
     storage: &Storage,
-    app: &str,
+    app: i64,
     area: Area,
-    writer: &str,
+    writer: i64,
     key: &str,
     from: &str,
     value: serde_json::Value,
@@ -631,9 +695,9 @@ pub fn remove_app<R: Runtime>(handle: &AppHandle<R>, storage: &Storage, pane: Pa
     let url = pane_url(handle, pane).ok_or("pane is not open")?;
     let (removed, apps) = {
         let directory = read(&storage.directory);
-        (directory.resolve(&url).ok_or("this page is not in an app")?.id.clone(), directory.apps.clone())
+        (directory.resolve(&url).ok_or("this page is not in an app")?.id, directory.apps.clone())
     };
-    lock(&storage.store).remove_app(&removed).map_err(|e| e.to_string())?;
+    lock(&storage.store).remove_app(removed).map_err(|e| e.to_string())?;
     apply(handle, storage, |_, url| bounce_store::resolve(&apps, url).is_some_and(|app| app.id == removed))
 }
 
@@ -643,10 +707,10 @@ pub fn set_profile<R: Runtime>(handle: &AppHandle<R>, storage: &Storage, pane: P
     storage.refuse_unsaved()?;
     let (profile, on, apps) = {
         let directory = read(&storage.directory);
-        let profile = directory.profile(pane).id.clone();
-        (profile.clone(), directory.panes_on(&profile), directory.apps.clone())
+        let profile = directory.profile(pane).ok_or("nobody is playing in that pane")?.id;
+        (profile, directory.panes_on(profile), directory.apps.clone())
     };
-    lock(&storage.store).edit_profile(&profile, edit).map_err(|e| e.to_string())?;
+    lock(&storage.store).edit_profile(profile, edit).map_err(|e| e.to_string())?;
     let seen = edit.color.is_some() || edit.avatar.is_some();
     apply(handle, storage, |p, url| seen && on.contains(&p) && bounce_store::resolve(&apps, url).is_some())
 }
@@ -667,10 +731,10 @@ mod tests {
     #[test]
     fn both_panes_start_on_the_pilot_profile_and_are_one_player() {
         let (store, directory) = directory();
-        let pilot = store.pilot().unwrap();
+        let pilot = store.profiles().unwrap().remove(0);
         assert_eq!(directory.profiles, vec![pilot.clone()]);
-        assert_eq!((directory.profile(Pane::Left), directory.profile(Pane::Right)), (&pilot, &pilot));
-        assert_eq!(directory.panes_on(&pilot.id), Pane::ALL);
+        assert_eq!((directory.profile(Pane::Left), directory.profile(Pane::Right)), (Some(&pilot), Some(&pilot)));
+        assert_eq!(directory.panes_on(pilot.id), Pane::ALL);
         // The same records the next time the app starts.
         assert_eq!(Directory::load(&store, HashMap::new()).unwrap().panes, directory.panes);
     }
@@ -678,26 +742,26 @@ mod tests {
     #[test]
     fn a_change_reaches_the_panes_whose_page_sees_the_entry() {
         let (mut store, directory) = directory();
-        let app = directory.apps[0].id.clone();
-        let pilot = directory.profile(Pane::Left).id.clone();
+        let app = directory.apps[0].id;
+        let pilot = directory.profile(Pane::Left).unwrap().id;
         // Both panes on one profile: each hears the other's writes, by its own token.
         for area in [Area::Storage, Area::Shared] {
             for pane in Pane::ALL {
-                assert_eq!(directory.hears(pane, PAGE, &app, area, &pilot), directory.token(pane, &app));
+                assert_eq!(directory.hears(pane, PAGE, app, area, pilot), directory.token(pane, app));
             }
         }
-        assert_eq!(directory.hears(Pane::Right, "https://other.example/", &app, Area::Shared, &pilot), None);
+        assert_eq!(directory.hears(Pane::Right, "https://other.example/", app, Area::Shared, pilot), None);
 
-        // The right pane on a profile of its own: only the household's entries cross.
+        // The right pane on a profile of its own: only the computer's entries cross.
         let other = store.add_profile().unwrap();
-        store.set_pane_profile("right", &other.id).unwrap();
+        store.set_pane_profile(2, Some(other.id)).unwrap();
         let directory = Directory::load(&store, directory.tokens).unwrap();
-        assert_eq!(directory.profile(Pane::Right), &other);
-        assert_eq!(directory.panes_on(&pilot), [Pane::Left, Pane::Third, Pane::Fourth]);
-        assert_eq!(directory.hears(Pane::Right, PAGE, &app, Area::Storage, &pilot), None);
-        assert_eq!(directory.hears(Pane::Left, PAGE, &app, Area::Storage, &other.id), None);
-        assert!(directory.hears(Pane::Right, PAGE, &app, Area::Storage, &other.id).is_some());
-        assert!(directory.hears(Pane::Right, PAGE, &app, Area::Shared, &pilot).is_some());
+        assert_eq!(directory.profile(Pane::Right), Some(&other));
+        assert_eq!(directory.panes_on(pilot), [Pane::Left, Pane::Third, Pane::Fourth]);
+        assert_eq!(directory.hears(Pane::Right, PAGE, app, Area::Storage, pilot), None);
+        assert_eq!(directory.hears(Pane::Left, PAGE, app, Area::Storage, other.id), None);
+        assert!(directory.hears(Pane::Right, PAGE, app, Area::Storage, other.id).is_some());
+        assert!(directory.hears(Pane::Right, PAGE, app, Area::Shared, pilot).is_some());
     }
 
     #[test]
@@ -707,22 +771,22 @@ mod tests {
         let storage = Storage::open(&dir.join("store.sqlite3")).unwrap();
         let app = lock(&storage.store).add_app("Game", UrlScope::of_page(PAGE).unwrap()).unwrap().id;
         storage.reload(None).unwrap();
-        let token = |pane| read(&storage.directory).token(pane, &app).unwrap().to_string();
+        let token = |pane| read(&storage.directory).token(pane, app).unwrap().to_string();
         let (left, right) = (token(Pane::Left), token(Pane::Right));
         lock(&storage.offers)[1] = UrlScope::of_page("https://other.example/");
 
         let added = storage.add_profile().unwrap();
-        assert!(storage.assign(Pane::Right, "nobody").is_err());
-        storage.assign(Pane::Right, &added).unwrap();
+        assert!(storage.assign(Pane::Right, Some(99)).is_err());
+        storage.assign(Pane::Right, Some(added)).unwrap();
         storage.pane_replaced(Pane::Right);
         assert_eq!(token(Pane::Left), left);
         assert_ne!(token(Pane::Right), right);
         assert!(!storage.offered(Pane::Right, "https://other.example/"));
-        assert_eq!(storage.pane_browsing(Pane::Right).unwrap().0, added);
-        assert_ne!(storage.pane_browsing(Pane::Right).unwrap().1, storage.pane_browsing(Pane::Left).unwrap().1);
-        assert_eq!(storage.pane_summary(Pane::Right, PAGE).profile, added);
+        assert_eq!(storage.pane_profile(Pane::Right), Some(added));
+        assert_ne!(storage.browsing(added), storage.browsing(storage.pane_profile(Pane::Left).unwrap()));
+        assert_eq!(storage.pane_summary(Pane::Right, PAGE).profile, Some(added));
         assert_eq!(storage.profiles().iter().map(|p| p.nickname.as_str()).collect::<Vec<_>>(), ["Player 1", "Player 2"]);
-        assert!(storage.browsing("nobody").is_err());
+        assert!(storage.browsing(99).is_err());
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -730,22 +794,21 @@ mod tests {
     #[test]
     fn a_token_is_per_pane_and_per_app_and_lasts_while_the_app_does() {
         let (mut store, directory) = directory();
-        let app = directory.apps[0].id.clone();
-        let left = directory.token(Pane::Left, &app).unwrap().to_string();
-        assert_ne!(Some(left.as_str()), directory.token(Pane::Right, &app));
-        assert!(!left.contains(&app.replace('-', "")));
-        assert_eq!(directory.token(Pane::Left, "no such app"), None);
+        let app = directory.apps[0].id;
+        let left = directory.token(Pane::Left, app).unwrap().to_string();
+        assert_ne!(Some(left.as_str()), directory.token(Pane::Right, app));
+        assert_eq!(directory.token(Pane::Left, 99), None);
 
         let other = store.add_app("Other", UrlScope::of_page("https://other.example/").unwrap()).unwrap();
         let directory = Directory::load(&store, directory.tokens).unwrap();
-        assert_eq!(directory.token(Pane::Left, &app), Some(left.as_str()));
-        assert!(directory.token(Pane::Left, &other.id).is_some());
+        assert_eq!(directory.token(Pane::Left, app), Some(left.as_str()));
+        assert!(directory.token(Pane::Left, other.id).is_some());
 
-        store.remove_app(&app).unwrap();
+        store.remove_app(app).unwrap();
         let directory = Directory::load(&store, directory.tokens).unwrap();
-        assert_eq!(directory.token(Pane::Left, &app), None);
-        assert_eq!(directory.resolve("https://game.example/play/x").map(|a| a.id.as_str()), None);
-        assert_eq!(directory.resolve("https://other.example/x").map(|a| a.id.as_str()), Some(other.id.as_str()));
+        assert_eq!(directory.token(Pane::Left, app), None);
+        assert_eq!(directory.resolve("https://game.example/play/x").map(|a| a.id), None);
+        assert_eq!(directory.resolve("https://other.example/x").map(|a| a.id), Some(other.id));
     }
 
     #[test]
@@ -800,9 +863,9 @@ mod tests {
     fn an_unsaved_store_browses_on_the_pilot_profile_and_keeps_nothing() {
         let storage = Storage::unsaved();
         assert!(!storage.saving);
-        let pilot = storage.pane_browsing(Pane::Left).unwrap();
-        assert_eq!(pilot.1, bounce_store::browsing_bytes(bounce_store::PILOT_BROWSING_ID).unwrap());
-        assert_eq!(storage.pane_browsing(Pane::Right).unwrap(), pilot);
+        let pilot = storage.pane_profile(Pane::Left).unwrap();
+        assert_eq!(storage.browsing(pilot).unwrap(), bounce_store::PILOT_BROWSING_ID);
+        assert_eq!(storage.pane_profile(Pane::Right), Some(pilot));
         assert!(storage.add_profile().unwrap_err().starts_with("saving is off"));
         assert_eq!(storage.profiles().len(), 1);
         // No apps, so no page has `bounce`, and the toolbar shows no app.
@@ -837,10 +900,32 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn every_profile_names_temporary_browsing_data_of_its_own() {
-        let (a, b) = (bounce_store::new_id(), bounce_store::new_id());
-        let name = |id: &str| Storage::temporary_browsing(id).unwrap();
-        assert_eq!(name(&a), name(&a));
-        assert_ne!(name(&a), name(&b));
-        assert_ne!(Some(name(&a)), bounce_store::browsing_bytes(&a.replace('-', "")));
+        let storage = Storage::unsaved();
+        let pilot = storage.pane_profile(Pane::Left).unwrap();
+        assert_eq!(storage.temporary_browsing(pilot), storage.temporary_browsing(pilot));
+        assert_ne!(storage.temporary_browsing(pilot), storage.browsing(pilot));
+    }
+
+    #[test]
+    fn in_a_family_no_pane_starts_on_an_adults_profile() {
+        let person = |id: i64, is_child| bounce_store::FamilyProfile {
+            id, player_key: [id as u8; 16], is_child, kid_safe: true, name: "A".into(),
+            card_code: is_child.then_some([1; 16]), avatar: "🦊".into(), color: 0, last_changed_ms: 0,
+        };
+        let mut store = Store::open_in_memory().unwrap();
+        let membership = bounce_store::Membership { family: 1, device: 1 };
+        // Before it joins, a pane starts where it was.
+        lock_adults(&mut store).unwrap();
+        assert!(store.pane_profile(1).unwrap().is_some());
+        store.join(&bounce_store::Joined { membership, profiles: vec![person(1, false), person(2, true)], keep: vec![] }).unwrap();
+        let ids: Vec<i64> = store.profiles().unwrap().iter().map(|p| p.id).collect();
+        store.set_pane_profile(1, Some(ids[0])).unwrap();
+        store.set_pane_profile(2, Some(ids[1])).unwrap();
+        lock_adults(&mut store).unwrap();
+        assert_eq!((store.pane_profile(1).unwrap(), store.pane_profile(2).unwrap()), (None, Some(ids[1])));
+        let storage = Storage::new(store, true).unwrap();
+        assert_eq!(storage.profiles().iter().map(|p| p.opens).collect::<Vec<_>>(), [Opens::Phone, Opens::Card]);
+        // A pane with nobody in it has no player, so its documents get no `bounce`.
+        assert_eq!(storage.document_script(Pane::Left, "key"), "");
     }
 }

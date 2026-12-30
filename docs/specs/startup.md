@@ -8,7 +8,7 @@ The app always starts: each failure costs the least it can, and the rest runs. E
 
 | Code | What failed | What runs |
 |---|---|---|
-| `BH-STORE-OPEN` | The household store, or the directory it is in | Every pane, with saving and daily limits off |
+| `BH-STORE-OPEN` | The store, or the directory it is in | Every pane, with saving and daily limits off |
 | `BH-PROFILE-OPEN` | A pane's profile's browsing data | That pane, on a temporary profile |
 | `BH-PANE-OPEN` | A pane's webview, on its profile and on a temporary one | Everything but that pane |
 | `BH-PADS` | The controller reader, at start or later | Every pane, by mouse and keyboard |

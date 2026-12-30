@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-finish-joining"
+description = "Enables the finish_joining command without any pre-configured scope."
+commands.allow = ["finish_joining"]
+
+[[permission]]
+identifier = "deny-finish-joining"
+description = "Denies the finish_joining command without any pre-configured scope."
+commands.deny = ["finish_joining"]

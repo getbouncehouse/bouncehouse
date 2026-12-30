@@ -139,10 +139,10 @@ const plain = (adults: Adult[]): Adult[] => adults.map(({ id, name }) => ({ id, 
 /** Holds off anything else that would put this user in a family, until the transaction ends. */
 const lockUser = (db: Db, userId: string) => sql`SELECT 1 FROM "user" WHERE id = ${userId} FOR UPDATE`.execute(db);
 
-/** What someone new is called until they say: their provider's name for them, or the start of their address. */
-async function firstName(db: Db, user: { id: string; email: string }) {
-  const { rows } = await sql<{ name: string }>`SELECT name FROM "user" WHERE id = ${user.id}`.execute(db);
-  return [...(rows[0]?.name.trim() || user.email.split('@')[0]!)].slice(0, 40).join('');
+/** Their provider's name for someone new, for them to change. Empty: they are asked, not called by their address. */
+async function firstName(db: Db, userId: string) {
+  const { rows } = await sql<{ name: string }>`SELECT name FROM "user" WHERE id = ${userId}`.execute(db);
+  return [...(rows[0]?.name.trim() ?? '')].slice(0, 40).join('');
 }
 
 interface Pairing {
@@ -163,8 +163,19 @@ async function pairing(db: Db, token: Buffer, lock = false): Promise<Pairing> {
   return rows[0];
 }
 
-/** Sends an invitation, or a new link in place of an earlier one to the same address. */
-async function invite(c: Ctx, by: Member, to: { name: string; email: string; makesAdmin: boolean }) {
+interface Invitee {
+  name: string;
+  email: string;
+  makesAdmin: boolean;
+}
+function invitee(value: unknown): Invitee {
+  const one = object(value);
+  if (typeof one.makesAdmin !== 'boolean') throw bad();
+  return { name: nameOf(one.name), email: address(one.email), makesAdmin: one.makesAdmin };
+}
+
+/** Sends an invitation, or a new link in place of an earlier one to the same address. One that can't be sent is gone. */
+async function invite(c: Ctx, by: Member, to: Invitee) {
   const { services, db } = c.var;
   if (!(await services.family(by.familyId).mayEmail('invitation')))
     throw new Refused(429, 'That’s a lot of invitations for one day. Try again tomorrow.');
@@ -180,6 +191,7 @@ async function invite(c: Ctx, by: Member, to: { name: string; email: string; mak
       invitationEmail({ from: services.emailFrom, origin: services.origin, to: to.email, by: by.name, code }),
     );
   } catch {
+    await sql`DELETE FROM invitation WHERE family_id = ${by.familyId} AND code_hash = ${hash(code)}`.execute(db);
     throw new Refused(502, 'The email could not be sent. Try again.');
   }
 }
@@ -251,9 +263,8 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       return found;
     });
     if (!claimed) throw new Refused(403, 'That’s not the number. Show a new QR code and scan it again.', 'wrong');
-    const { rows } = await sql<{ id: string; email: string }>`SELECT id, email FROM "user" WHERE id = ${claimed.user_id}`.execute(c.var.db);
     const you = await memberOf(c.var.db, claimed.user_id!);
-    if (!you) return c.json({ you: null, name: await firstName(c.var.db, rows[0]!), isAdmin: true, profiles: [] });
+    if (!you) return c.json({ you: null, name: await firstName(c.var.db, claimed.user_id!), isAdmin: true, profiles: [] });
     const profiles = await c.var.services.family(you.familyId).people(plain(await adultsOf(c.var.db, you.familyId)));
     const yours = profiles.find((profile) => profile.adultId === you.id);
     // Removed since Postgres was read. Asked again, it says so too.
@@ -268,9 +279,14 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const you = input.you === null || input.you === undefined ? null : person(input.you);
     const children = list(input.children, 20, person);
     const known = list(input.known, 100, (one) => number(one));
+    const changed = list(input.changed, 100, (value) => {
+      const one = object(value);
+      return { id: number(one.id), name: nameOf(one.name), ...look(one) };
+    });
+    const invitations = list(input.invitations, 10, invitee);
     const keys = [...children, ...(you ? [you] : [])].map((one) => one.playerKey);
     if (new Set(keys).size !== keys.length) throw bad();
-    const { adult, name } = await c.var.db.transaction().execute(async (db) => {
+    const { adult, name, isRetry } = await c.var.db.transaction().execute(async (db) => {
       const found = await pairing(db, token, true);
       if (!found.verified) throw new Refused(409, 'Type the number on your phone first.', 'claimed');
       await lockUser(db, found.user_id!);
@@ -286,10 +302,10 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
         adult = rows[0]!;
       }
       // A retry was let through the first time.
-      if (children.length && !adult.isAdmin && found.family_id === null) throw onlyAdmins();
+      if ((children.length || invitations.length) && !adult.isAdmin && found.family_id === null) throw onlyAdmins();
       // Kept, so that a computer that lost the answer can still ask which family this was.
       await sql`UPDATE pairing SET family_id = ${adult.familyId}, expires_at = now() + interval '30 days' WHERE id = ${found.id}`.execute(db);
-      return { adult, name: found.device_name };
+      return { adult, name: found.device_name, isRetry: found.family_id !== null };
     });
     const answer = await c.var.services.family(adult.familyId).join({
       tokenHash: token.toString('base64url'),
@@ -298,6 +314,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       adult: { id: adult.id, name: adult.name },
       you,
       children,
+      changed,
       known,
     });
     if (answer.state === 'changed') {
@@ -306,7 +323,19 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       throw new Refused(409, 'Your family has changed. Match the profiles again.', 'changed');
     }
     const { state: _, ...result } = joined(answer);
-    return c.json({ familyId: adult.familyId, ...result });
+    // The computer has joined whatever happens to these: it hears who to invite again.
+    const notInvited: string[] = [];
+    if (invitations.length && adult.isAdmin) {
+      const reached = new Set((await adultsOf(c.var.db, adult.familyId)).map((one) => one.email));
+      if (isRetry) {
+        // Sent the first time, so another email would only end the link in that one.
+        const { rows } = await sql<{ email: string }>`SELECT email FROM invitation WHERE family_id = ${adult.familyId}`.execute(c.var.db);
+        for (const { email } of rows) reached.add(email);
+      }
+      const send = (to: Invitee) => invite(c, adult, to).catch(() => void notInvited.push(to.name));
+      await Promise.all(invitations.filter(({ email }) => !reached.has(email)).map(send));
+    }
+    return c.json({ familyId: adult.familyId, ...result, notInvited });
   });
 
   // --- A computer in a family. None of these but a request reads Postgres. ---
@@ -479,9 +508,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
 
   app.post('/api/family/invitations', async (c) => {
     const you = await admin(c);
-    const input = await body(c);
-    if (typeof input.makesAdmin !== 'boolean') throw bad();
-    await invite(c, you, { name: nameOf(input.name), email: address(input.email), makesAdmin: input.makesAdmin });
+    await invite(c, you, invitee(await body(c)));
     return c.json({ ok: true }, 201);
   });
 

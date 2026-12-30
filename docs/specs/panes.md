@@ -49,14 +49,14 @@ Source of truth: `change_split` and `open_panel` in `app/src-tauri/src/lib.rs`; 
 A **profile** is one person's browser: its browsing data (cookies, storage, cache) and its record in the local store (`docs/specs/app-storage.md` -> "Local store"). The **pilot profile** is the one profile a new install has.
 
 - **Must open a pane never put on a profile on the pilot profile**, with nothing to set up.
-- **A pane is on exactly one profile, and one profile may be open in several panes at once.** Panes on one profile share cookies and site storage, like two windows of one browser.
-- **Must put a pane on a new profile, or on any existing one, from the profile chip in that pane's bar**, with nothing else to set up.
+- **A pane is on one profile, or on none, and one profile may be open in several panes at once.** Panes on one profile share cookies and site storage, like two windows of one browser.
+- **Must put a pane on a new profile, or on any existing one, from the profile chip in that pane's bar**, with nothing else to set up. In a family, the chip sends the pane to "Who's playing?" instead.
 - **Must replace a pane's webview when its profile changes** (rationale): the new one has the same label and place, opens on the new profile's browsing-data identifier, and loads the address the old one showed. The pane's history goes with the old webview; the other panes and the toolbar keep their documents and history.
 - **Must install the storage script in a new webview before it loads that address** (`docs/specs/app-storage.md` -> "Bridge"): it opens on the start page and navigates once the script is in.
 - **Never change a profile's browsing-data identifier.** It names the on-disk WKWebsiteDataStore or WebView2 profile on this device, so a new value loses every login and save made in the old one. The pilot profile's is a constant; every other profile's is random.
 - **Never open a pane on another profile when its own cannot be opened.** A change that fails puts the pane back on the profile it had, and the toolbar shows why.
 - **Must open a pane whose own profile won't open on a temporary profile**, at launch or when it is put back: browsing data that keeps nothing past the run, while `window.bounce` in it is still its own profile's. Its chip is marked, the toolbar says so (`docs/specs/startup.md` -> "Degraded start"), and picking the pane's own profile again tries it again.
-- **Must remember each pane's profile across restarts.**
+- **Must remember each pane's profile across restarts**, but for a family's adult's.
 - **Must show in each pane's bar which profile it is on**, by avatar, color and nickname, and mark the chips of panes that share one.
 
 | Platform | Mechanism |
@@ -68,7 +68,23 @@ A **profile** is one person's browser: its browsing data (cookies, storage, cach
 
 A pane's pads stay with the pane: `docs/specs/gamepad-routing.md` -> "Routes".
 
-Source of truth: `switch_pane` and `open_pane_or_temporary` in `app/src-tauri/src/lib.rs`; `pane_profile` in `crates/bounce-store/src/lib.rs`; `PlayerPanel` in `app/src/Toolbar.tsx`.
+### Who's playing?
+
+In a family (`docs/specs/family-data.md`), a pane with nobody in it is on no profile and has no webview: the toolbar's own page asks there who is playing.
+
+| Whose profile | Opens with |
+|---|---|
+| An adult's | A QR code scanned and approved with that adult's phone |
+| A child's with a card | The card, held up to the camera; this needs no internet |
+| Another child's | A click |
+
+- **Must lock an adult's profile again** when its pane changes player or the app closes, so a pane never starts on one.
+- **Must refuse in Rust to switch to a locked profile**, whatever the toolbar shows.
+- **Must open nothing for an answer that arrives after its pane moved on.**
+- **Must keep the panes hidden while the screens for joining a family show**, as they have the whole window.
+- **Must read a card in the toolbar**, and never keep or send what the camera sees.
+
+Source of truth: `switch_pane` and `open_pane_or_temporary` in `app/src-tauri/src/lib.rs`; `pane_profile` in `crates/bounce-store/src/lib.rs`; `ask_to_open` and `show_card` in `app/src-tauri/src/family/mod.rs`; `PlayerPanel` in `app/src/Toolbar.tsx`; `Empty` in `app/src/family/Family.tsx`.
 
 ## Address bar
 
@@ -93,6 +109,7 @@ The toolbar and the screens panel are the only trusted webviews. Panes load arbi
 - **Must declare every app command in `app/src-tauri/build.rs`**, so each needs a permission and no webview a capability omits can call it.
 - **Must send toolbar state to the `toolbar` webview only**, never as a broadcast a pane could hear.
 - **Must never load the gamepad shim into a trusted webview.**
+- **Must refuse every pane the camera and microphone on a Mac**, where the system asks once for the whole app and the toolbar needs the camera for cards.
 
 ## Future
 
@@ -102,6 +119,6 @@ The toolbar and the screens panel are the only trusted webviews. Panes load arbi
 2. **Popups and new windows.** A page's `window.open` currently follows the webview's default. Open it in the same pane instead.
 3. **Pane focus indicator.** Show which pane has keyboard focus, since the keyboard reaches only that one.
 4. **Remember each pane's last address** across restarts.
-5. **Run a profile change on macOS.** Nothing in "Profiles" has run on WKWebView; check there that a replaced pane shows the new profile's data, that two panes on one identifier share it, and that a temporary profile keeps nothing.
-6. **Delete a profile**, with its browsing data on this device and its entries.
+5. **Run a profile change on macOS.** Check on WKWebView that a replaced pane shows the new profile's data, that two panes on one identifier share it, and that a temporary profile keeps nothing.
+6. **Delete a profile** on a computer in no family, with its browsing data and its entries.
 7. **Run the title bar and the screens panel on Windows**: the window buttons, resizing by every edge, the panes over the toolbar and the panel over the panes are type-checked only.

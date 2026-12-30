@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import signInCss from '../../../server/src/index.css?inline';
 import screensCss from '../../src/screens.css?inline';
+import familyCss from '../../src/family/family.css?inline';
 import toolbarCss from '../../src/toolbar.css?inline';
 import flowsCss from './flows.css?inline';
 
@@ -18,7 +19,7 @@ function onScreen(selector: string, css: string) {
   return `${selector} {\n${nested}\n}\n`;
 }
 
-export const sequenceCss = onScreen('.computer-screen', toolbarCss + screensCss) + onScreen('.phone-screen', signInCss) + flowsCss;
+export const sequenceCss = onScreen('.computer-screen', toolbarCss + screensCss + familyCss) + onScreen('.phone-screen', signInCss) + flowsCss;
 
 export type Party = 'Computer' | 'Laptop' | 'Phone' | 'Server';
 

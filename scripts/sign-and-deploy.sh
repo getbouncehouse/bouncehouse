@@ -709,10 +709,12 @@ sign_macos_app() {
             "$binary"
     done
 
-    # Sign the outer .app bundle after nested code.
+    # Sign the outer .app bundle after nested code. It alone may use the
+    # camera, which reads a child's card.
     codesign --force --sign "$MACOS_IDENTITY" \
         --options runtime \
         --timestamp \
+        --entitlements "$REPO_ROOT/app/src-tauri/Entitlements.plist" \
         "$app_path"
 
     codesign --verify --deep --strict --verbose=2 "$app_path" \

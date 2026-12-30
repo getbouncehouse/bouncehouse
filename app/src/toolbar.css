@@ -27,6 +27,7 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; background: var(-
 /* The title bar, the report while it shows, and the panes with their bars. */
 .app { height: 100%; display: grid; grid-template-rows: 32px auto minmax(0, 1fr); }
 .parts { grid-row: 3; position: relative; min-height: 0; }
+.parts[hidden] { display: none; }
 /* A pane's part of the window. crates/bounce-core/src/lib.rs lays its webview over .page: BAR_HEIGHT is the bar's height. */
 .part { position: absolute; display: flex; flex-direction: column; container-type: inline-size; }
 .part.at-bottom { flex-direction: column-reverse; }

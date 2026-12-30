@@ -1,0 +1,768 @@
+//! This computer and its family: joining one with a phone, keeping its
+//! profiles as the server has them, opening the locked ones, and starting
+//! again when an adult removes it. Contract: docs/specs/family-data.md.
+
+mod server;
+
+pub use server::kept_as;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bounce_core::Pane;
+use bounce_store::{FamilyProfile, Hint, Joined};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Runtime, State};
+
+use crate::problems::{lock, log};
+use crate::{Shared, notify_toolbar, parse_pane, storage};
+use server::{Changed, Choices, Failure, Invitee, NewPerson, Server, Token, Verified};
+
+/// How often the server is asked whether a QR code on the screen was scanned.
+const ASK_EVERY: Duration = Duration::from_secs(2);
+/// How long after a lost answer it is asked for again.
+const RETRY_AFTER: Duration = Duration::from_secs(5);
+const SYNC_EVERY: Duration = Duration::from_secs(60);
+/// How long someone who signs in waits for the family's news.
+const CHECK_WAIT: Duration = Duration::from_secs(2);
+const TALLY_EVERY: Duration = Duration::from_secs(10);
+/// The keychain's name for this computer's token.
+const KEYCHAIN: (&str, &str) = ("se.bouncehou.app", "family-token");
+/// What a child's card says, before its code: `server/src/Family.tsx` prints it.
+const CARD: &str = "bouncehouse:card:";
+
+/// Where joining a family stands. Nothing here changes until Finish is answered.
+#[derive(Clone, Default, Serialize)]
+#[serde(tag = "step", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Step {
+    #[default]
+    None,
+    Starting,
+    Scan { url: String },
+    Digits,
+    /// The digits are sent. `waiting`: no answer yet, so they are sent again.
+    Checking { waiting: bool },
+    Match {
+        /// The adult's own profile, and none in a new family.
+        you: Option<i64>,
+        name: String,
+        is_admin: bool,
+        people: Vec<Person>,
+        /// The profiles already on this computer.
+        profiles: Vec<Here>,
+        /// Why they are asked again.
+        message: Option<String>,
+        /// The digits that were right, for asking again who is in the family.
+        #[serde(skip)]
+        digits: String,
+    },
+    Finishing { waiting: bool },
+    Failed { why: Why, message: String },
+    /// Joined, but these people's invitations could not be sent.
+    NotInvited { names: Vec<String> },
+    /// An adult removed this computer, and it starts again.
+    Left,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Why {
+    Ended,
+    Wrong,
+    Offline,
+    /// For a reason of the server's own, which the message says.
+    Refused,
+}
+
+/// Someone in the family already.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    id: i64,
+    name: String,
+    avatar: String,
+    color: String,
+    is_child: bool,
+}
+
+/// A profile on this computer, and what tells an adult whose it was.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Here {
+    id: i64,
+    nickname: String,
+    avatar: String,
+    color: String,
+    played_ms: Option<i64>,
+    saves: i64,
+    sites: Vec<(String, i64)>,
+}
+
+/// An adult's profile a pane is asking to open.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opening {
+    profile: i64,
+    /// What its QR code holds, once the server has said.
+    url: Option<String>,
+    error: Option<String>,
+}
+
+/// The choices for the server, and what only this computer needs with them.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Setup {
+    choices: Choices,
+    /// Whose each profile kept is, by this computer's number for it.
+    keep: Vec<(i64, Whose)>,
+    /// For asking again who is in the family, if that has changed.
+    digits: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Whose {
+    /// The adult who is joining this computer.
+    You,
+    /// Someone in the family, by its number for them.
+    Known(i64),
+    /// A child being added, by their place among `children`.
+    New(usize),
+}
+
+/// Someone as the adult made them on the screen.
+#[derive(Deserialize)]
+pub struct Made {
+    name: String,
+    avatar: String,
+    color: String,
+}
+
+/// Someone in the family already, changed there.
+#[derive(Deserialize)]
+pub struct MadeKnown {
+    id: i64,
+    #[serde(flatten)]
+    made: Made,
+}
+
+/// All the adult chose there. `you`: for an adult new to the family.
+#[derive(Deserialize)]
+pub struct Chosen {
+    you: Option<Made>,
+    children: Vec<Made>,
+    changed: Vec<MadeKnown>,
+    invitations: Vec<Invitee>,
+    keep: Vec<(i64, Whose)>,
+}
+
+#[derive(Default)]
+pub struct Families {
+    step: Mutex<Step>,
+    openings: Mutex<[Option<Opening>; Pane::COUNT]>,
+    /// Counts what makes work already under way for a screen moot: another
+    /// try at joining, or another opening in that pane.
+    joining: AtomicU64,
+    opening: [AtomicU64; Pane::COUNT],
+    /// One sync at a time, and none while a join is being taken.
+    syncing: tokio::sync::Mutex<()>,
+    wake: tokio::sync::Notify,
+    token: Mutex<Option<Token>>,
+}
+
+/// What the toolbar shows of it.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    joined: bool,
+    #[serde(flatten)]
+    step: Step,
+}
+
+impl Families {
+    pub fn summary(&self, joined: bool) -> Summary {
+        Summary { joined, step: lock(&self.step).clone() }
+    }
+
+    pub fn opening(&self, pane: Pane) -> Option<Opening> {
+        lock(&self.openings)[pane.index()].clone()
+    }
+
+    /// Whether the screens for joining cover the panes.
+    pub fn covers(&self) -> bool {
+        !matches!(*lock(&self.step), Step::None)
+    }
+
+    /// Syncs soon: something changed here.
+    pub fn changed(&self) {
+        self.wake.notify_one();
+    }
+
+    /// The token, from the keychain the first time.
+    fn token(&self) -> Result<Token, String> {
+        let mut token = lock(&self.token);
+        if token.is_none() {
+            let text = keychain()?.get_password().map_err(|e| format!("the keychain: {e}"))?;
+            *token = Some(Token::parse(&text).ok_or("the keychain's token is not one")?);
+        }
+        token.clone().ok_or_else(|| "no token".into())
+    }
+
+    fn keep_token(&self, new: Option<Token>) -> Result<(), String> {
+        let entry = keychain()?;
+        match &new {
+            Some(token) => entry.set_password(token.text()).map_err(|e| format!("the keychain: {e}"))?,
+            None => match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(e) => log(&format!("family: the token stays in the keychain: {e}")),
+            },
+        }
+        *lock(&self.token) = new;
+        Ok(())
+    }
+}
+
+fn keychain() -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYCHAIN.0, &kept_as(KEYCHAIN.1)).map_err(|e| format!("the keychain: {e}"))
+}
+
+/// One server for the run.
+fn server() -> Result<&'static Server, String> {
+    static SERVER: std::sync::OnceLock<Result<Server, String>> = std::sync::OnceLock::new();
+    SERVER.get_or_init(Server::new).as_ref().map_err(Clone::clone)
+}
+
+fn set_step<R: Runtime>(app: &AppHandle<R>, shared: &Shared, step: Step) {
+    *lock(&shared.families.step) = step;
+    crate::cover_panes(app, shared.families.covers());
+    notify_toolbar(app, shared);
+}
+
+/// Whether what began as try `attempt` is still what the screen is for.
+fn current(shared: &Shared, attempt: u64) -> bool {
+    shared.families.joining.load(Ordering::SeqCst) == attempt
+}
+
+fn failed(e: &Failure) -> Step {
+    let why = match e {
+        Failure::Offline(_) => Why::Offline,
+        e if e.is("ended") => Why::Ended,
+        e if e.is("wrong") => Why::Wrong,
+        Failure::Refused { .. } => Why::Refused,
+    };
+    Step::Failed { why, message: e.message() }
+}
+
+// --- Joining ------------------------------------------------------------------
+
+/// Shows a QR code to join a family with, a new one each time.
+#[tauri::command]
+pub async fn start_joining<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    shared.storage.refuse_unsaved()?;
+    let name = {
+        let store = lock(&shared.storage.store);
+        let taken = store.membership().map_err(|e| e.to_string())?.is_some() || store.joining().map_err(|e| e.to_string())?.is_some();
+        if taken {
+            return Err("this computer is already in a family".into());
+        }
+        store.device_name().map_err(|e| e.to_string())?
+    };
+    let attempt = shared.families.joining.fetch_add(1, Ordering::SeqCst) + 1;
+    set_step(&app, &shared, Step::Starting);
+    let token = Token::new();
+    let started = async {
+        shared.families.keep_token(Some(token.clone())).map_err(|e| {
+            log(&format!("family: {e}"));
+            Failure::Refused { code: String::new(), message: "This computer’s keychain said no, and Bounce House keeps its key to your family there.".into() }
+        })?;
+        server().map_err(Failure::Offline)?.start(&token, &name).await
+    }
+    .await;
+    if !current(&shared, attempt) {
+        return Ok(());
+    }
+    match started {
+        Ok(url) => {
+            set_step(&app, &shared, Step::Scan { url });
+            tauri::async_runtime::spawn(await_scan(app, shared, token, attempt));
+        }
+        Err(e) => {
+            if let Failure::Offline(why) = &e {
+                log(&format!("family: no pairing: {why}"));
+            }
+            set_step(&app, &shared, failed(&e));
+        }
+    }
+    Ok(())
+}
+
+async fn await_scan<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>, token: Token, attempt: u64) {
+    loop {
+        tokio::time::sleep(ASK_EVERY).await;
+        if !current(&shared, attempt) {
+            return;
+        }
+        let Ok(server) = server() else { return };
+        let claimed = server.claimed(&token).await;
+        if !current(&shared, attempt) {
+            return;
+        }
+        match claimed {
+            Ok(true) => return set_step(&app, &shared, Step::Digits),
+            Err(e @ Failure::Refused { .. }) => return set_step(&app, &shared, failed(&e)),
+            Ok(false) | Err(Failure::Offline(_)) => {}
+        }
+    }
+}
+
+/// Leaves the screens for joining. Not once Finish was pressed: the server
+/// may have this computer in the family already.
+#[tauri::command]
+pub async fn cancel_joining<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    if matches!(*lock(&shared.families.step), Step::Finishing { .. }) {
+        return Err("this computer is joining the family".into());
+    }
+    shared.families.joining.fetch_add(1, Ordering::SeqCst);
+    set_step(&app, &shared, Step::None);
+    // Past joining, the token is the family's.
+    if shared.storage.joined() {
+        return Ok(());
+    }
+    if let Ok(token) = shared.families.token() {
+        shared.families.keep_token(None)?;
+        // It runs out by itself if this doesn't arrive.
+        if let Ok(server) = server() {
+            let _ = server.cancel(&token).await;
+        }
+    }
+    Ok(())
+}
+
+/// Sends the two digits on the phone, again until there is an answer.
+#[tauri::command]
+pub async fn send_digits<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, digits: String) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    if !matches!(*lock(&shared.families.step), Step::Digits) {
+        return Err("nothing is asking for the digits".into());
+    }
+    let attempt = shared.families.joining.load(Ordering::SeqCst);
+    check_digits(&app, &shared, &digits, attempt, None).await
+}
+
+async fn check_digits<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, digits: &str, attempt: u64, message: Option<String>) -> Result<(), String> {
+    let token = shared.families.token()?;
+    set_step(app, shared, Step::Checking { waiting: false });
+    loop {
+        let answer = server()?.digits(&token, digits).await;
+        if !current(shared, attempt) {
+            return Ok(());
+        }
+        let step = match answer {
+            Ok(verified) => matching(shared, verified, message, digits)?,
+            Err(Failure::Offline(_)) => {
+                set_step(app, shared, Step::Checking { waiting: true });
+                tokio::time::sleep(RETRY_AFTER).await;
+                if !current(shared, attempt) {
+                    return Ok(());
+                }
+                continue;
+            }
+            Err(e) => failed(&e),
+        };
+        set_step(app, shared, step);
+        return Ok(());
+    }
+}
+
+fn matching(shared: &Shared, verified: Verified, message: Option<String>, digits: &str) -> Result<Step, String> {
+    let store = lock(&shared.storage.store);
+    let here = |p: bounce_store::Profile| {
+        let Hint { played_ms, saves, sites } = store.hint(p.id).map_err(|e| e.to_string())?;
+        Ok(Here { id: p.id, nickname: p.nickname, avatar: p.avatar, color: p.color, played_ms, saves, sites })
+    };
+    let profiles = store.profiles().map_err(|e| e.to_string())?.into_iter().map(here).collect::<Result<_, String>>()?;
+    let person = |p: FamilyProfile| Person { id: p.id, name: p.name, avatar: p.avatar, color: bounce_store::color_text(p.color), is_child: p.is_child };
+    let people = verified.profiles.into_iter().map(person).collect();
+    Ok(Step::Match { you: verified.you, name: verified.name, is_admin: verified.is_admin, people, profiles, message, digits: digits.into() })
+}
+
+/// Joins the family, with whose each profile kept is. The rest are deleted,
+/// once the server has answered.
+#[tauri::command]
+pub async fn finish_joining<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, chosen: Chosen) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    let Step::Match { you, people, digits, .. } = lock(&shared.families.step).clone() else {
+        return Err("nothing is being matched".into());
+    };
+    let here = lock(&shared.storage.store).profiles().map_err(|e| e.to_string())?;
+    let keys = here.into_iter().map(|p| (p.id, p.player_key)).collect();
+    let setup = choose(you, &people, digits, &keys, chosen)?;
+    let kept = serde_json::to_string(&setup).map_err(|e| e.to_string())?;
+    lock(&shared.storage.store).set_joining(Some(&kept)).map_err(|e| e.to_string())?;
+    let attempt = shared.families.joining.load(Ordering::SeqCst);
+    finish(app, shared, setup, attempt).await;
+    Ok(())
+}
+
+/// What the server is asked for. `keys`: the `player_key` of each profile here,
+/// which goes with it to someone new, so that no page takes them for another player.
+fn choose(you: Option<i64>, people: &[Person], digits: String, keys: &HashMap<i64, [u8; 16]>, chosen: Chosen) -> Result<Setup, String> {
+    let number = |color: &str| bounce_store::color_number(color).map_err(|e| e.to_string());
+    let key = |whose: Whose| chosen.keep.iter().find(|(_, theirs)| *theirs == whose).and_then(|(here, _)| keys.get(here).copied()).unwrap_or_else(bounce_store::random_key);
+    let person = |made: &Made, whose: Whose| Ok::<_, String>(NewPerson { player_key: server::encode(&key(whose)), name: made.name.trim().into(), avatar: made.avatar.clone(), color: number(&made.color)? });
+    let you = match (you, &chosen.you) {
+        (Some(_), _) => None,
+        (None, Some(made)) => Some(person(made, Whose::You)?),
+        (None, None) => return Err("nobody was made for the adult".into()),
+    };
+    let children = chosen.children.iter().enumerate().map(|(at, made)| person(made, Whose::New(at))).collect::<Result<_, _>>()?;
+    let changed = |MadeKnown { id, made }: &MadeKnown| Ok::<_, String>(Changed { id: *id, name: made.name.trim().into(), avatar: made.avatar.clone(), color: number(&made.color)? });
+    let changed = chosen.changed.iter().map(changed).collect::<Result<_, _>>()?;
+    let known = people.iter().map(|p| p.id).collect();
+    Ok(Setup { choices: Choices { you, children, changed, invitations: chosen.invitations, known }, keep: chosen.keep, digits })
+}
+
+/// The server's answer, with each profile kept given to its person's number.
+fn joined(setup: &Setup, finished: server::Finished) -> Result<Joined, String> {
+    let by_key = |key: &str| finished.profiles.iter().find(|p| server::encode(&p.player_key) == key).map(|p| p.id);
+    let person = |whose: Whose| match whose {
+        Whose::You => Some(finished.you),
+        Whose::Known(id) => Some(id),
+        Whose::New(at) => by_key(&setup.choices.children.get(at)?.player_key),
+    };
+    let keep = setup.keep.iter().map(|(here, whose)| Some((*here, person(*whose)?))).collect::<Option<_>>();
+    Ok(Joined { membership: finished.membership, keep: keep.ok_or("the server's answer leaves someone out")?, profiles: finished.profiles })
+}
+
+/// Asks until the server answers, however long that takes: it may have made
+/// the family already.
+async fn finish<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>, setup: Setup, attempt: u64) {
+    set_step(&app, &shared, Step::Finishing { waiting: false });
+    let forget = |shared: &Shared| {
+        if let Err(e) = lock(&shared.storage.store).set_joining(None) {
+            log(&format!("family: the choices were not forgotten: {e}"));
+        }
+    };
+    loop {
+        let answer = match (shared.families.token(), server()) {
+            (Ok(token), Ok(server)) => server.finish(&token, &setup.choices).await,
+            (Err(e), _) | (_, Err(e)) => Err(Failure::Offline(e)),
+        };
+        match answer {
+            Ok(mut finished) => {
+                let names = std::mem::take(&mut finished.not_invited);
+                let _alone = shared.families.syncing.lock().await;
+                let taken = joined(&setup, finished).and_then(|joined| crate::join_family(&app, &shared, &joined));
+                match taken {
+                    Ok(()) => set_step(&app, &shared, if names.is_empty() { Step::None } else { Step::NotInvited { names } }),
+                    Err(e) => {
+                        log(&format!("family: the family was not taken: {e}"));
+                        set_step(&app, &shared, Step::Finishing { waiting: true });
+                        tokio::time::sleep(SYNC_EVERY).await;
+                        continue;
+                    }
+                }
+                shared.families.changed();
+                return;
+            }
+            Err(Failure::Offline(e)) => {
+                log(&format!("family: no answer to Finish: {e}"));
+                set_step(&app, &shared, Step::Finishing { waiting: true });
+                tokio::time::sleep(RETRY_AFTER).await;
+            }
+            // The family is not the one that was matched: ask who is in it now.
+            Err(e) if e.is("changed") => {
+                forget(&shared);
+                let again = check_digits(&app, &shared, &setup.digits, attempt, Some(e.message()));
+                if Box::pin(again).await.is_err() {
+                    set_step(&app, &shared, failed(&e));
+                }
+                return;
+            }
+            Err(e) => {
+                forget(&shared);
+                return set_step(&app, &shared, failed(&e));
+            }
+        }
+    }
+}
+
+// --- In a family -----------------------------------------------------------------
+
+/// Counts the sites each profile has open, until this computer joins a family:
+/// what tells its profiles apart when it does.
+fn spawn_tally<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(TALLY_EVERY).await;
+            if shared.storage.joined() {
+                // It may leave the family later in this run.
+                continue;
+            }
+            for (profile, domain) in crate::sites_on_screen(&app, &shared) {
+                if let Err(e) = lock(&shared.storage.store).tally(profile, &domain, TALLY_EVERY.as_millis() as i64) {
+                    log(&format!("family: a site was not counted: {e}"));
+                }
+            }
+        }
+    });
+}
+
+/// Finishes a join the last run left without an answer, then syncs at once,
+/// after a change, and every `SYNC_EVERY`.
+pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
+    spawn_tally(app.clone(), shared.clone());
+    tauri::async_runtime::spawn(async move {
+        let left = lock(&shared.storage.store).joining().ok().flatten();
+        if let Some(setup) = left.and_then(|text| serde_json::from_str::<Setup>(&text).ok()) {
+            let attempt = shared.families.joining.load(Ordering::SeqCst);
+            finish(app.clone(), shared.clone(), setup, attempt).await;
+        }
+        loop {
+            sync(&app, &shared).await;
+            crate::erase_browsing(&app, &shared).await;
+            tokio::select! {
+                () = shared.families.wake.notified() => {}
+                () = tokio::time::sleep(SYNC_EVERY) => {}
+            }
+        }
+    });
+}
+
+async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
+    let _alone = shared.families.syncing.lock().await;
+    let (membership, looks) = {
+        let store = lock(&shared.storage.store);
+        let Ok(Some(membership)) = store.membership() else { return };
+        let Ok(looks) = store.looks() else { return };
+        (membership, looks)
+    };
+    // Without its token it can neither sync nor be told it was removed: it stays as it is.
+    let (token, server) = match (shared.families.token(), server()) {
+        (Ok(token), Ok(server)) => (token, server),
+        (Err(e), _) | (_, Err(e)) => return log(&format!("family: no sync: {e}")),
+    };
+    match server.sync(&token, membership.family, &looks).await {
+        Ok((name, profiles)) => {
+            if let Err(e) = crate::take_profiles(app, shared, &name, &profiles, &looks) {
+                log(&format!("family: a sync was not taken: {e}"));
+            }
+        }
+        // The one answer that erases the family here.
+        Err(e) if e.is("removed") => match crate::leave_family(app, shared) {
+            Ok(()) => {
+                let _ = shared.families.keep_token(None);
+                set_step(app, shared, Step::Left);
+            }
+            Err(e) => log(&format!("family: not erased: {e}")),
+        },
+        Err(Failure::Offline(_)) => {}
+        Err(e) => log(&format!("family: the server refused a sync: {}", e.message())),
+    }
+}
+
+/// Hears the family's news before someone signs in, unless that takes long:
+/// then what is here decides, and the next sync goes on trying.
+pub async fn check<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
+    if shared.storage.joined() && tokio::time::timeout(CHECK_WAIT, sync(app, shared)).await.is_err() {
+        shared.families.changed();
+    }
+}
+
+/// Asks for the family's news soon, for a screen that goes on meanwhile.
+#[tauri::command]
+pub fn check_family(shared: State<'_, Arc<Shared>>) {
+    shared.families.changed();
+}
+
+fn membership(shared: &Shared) -> Result<bounce_store::Membership, String> {
+    lock(&shared.storage.store).membership().map_err(|e| e.to_string())?.ok_or_else(|| "this computer is not in a family".into())
+}
+
+/// Asks the family's admins for a new profile.
+#[tauri::command]
+pub async fn request_profile(shared: State<'_, Arc<Shared>>, name: String, email: Option<String>) -> Result<(), String> {
+    let family = membership(&shared)?.family;
+    server()?.request(&shared.families.token()?, family, &name, email.as_deref()).await.map_err(|e| e.message())
+}
+
+/// Shows a QR code that opens an adult's profile in a pane once their phone says so.
+#[tauri::command]
+pub async fn ask_to_open<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, profile: i64) -> Result<(), String> {
+    let shared = shared.inner().clone();
+    let (pane, family) = (parse_pane(&pane)?, membership(&shared)?.family);
+    let theirs = shared.storage.profile(profile)?.family_id.ok_or("that profile is not the family's")?;
+    let attempt = shared.families.opening[pane.index()].fetch_add(1, Ordering::SeqCst) + 1;
+    let show = |url: Option<String>, error: Option<String>| {
+        lock(&shared.families.openings)[pane.index()] = Some(Opening { profile, url, error });
+        notify_toolbar(&app, &shared);
+    };
+    show(None, None);
+    let asked = async {
+        let (token, server) = (shared.families.token().map_err(Failure::Offline)?, server().map_err(Failure::Offline)?);
+        let (code, url) = server.open(&token, family, theirs).await?;
+        Ok::<_, Failure>((token, server, code, url))
+    }
+    .await;
+    if shared.families.opening[pane.index()].load(Ordering::SeqCst) != attempt {
+        return Ok(());
+    }
+    match asked {
+        Ok((token, server, code, url)) => {
+            show(Some(url), None);
+            tauri::async_runtime::spawn(await_opening(app, shared.clone(), pane, attempt, (server, token, family), theirs, code));
+        }
+        Err(e) => show(None, Some(e.message())),
+    }
+    Ok(())
+}
+
+async fn await_opening<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>, pane: Pane, attempt: u64, (server, token, family): (&'static Server, Token, i64), theirs: i64, code: String) {
+    let live = || shared.families.opening[pane.index()].load(Ordering::SeqCst) == attempt;
+    let end = |error: Option<String>| {
+        let mut openings = lock(&shared.families.openings);
+        openings[pane.index()] = error.and_then(|error| openings[pane.index()].take().map(|o| Opening { url: None, error: Some(error), ..o }));
+    };
+    loop {
+        tokio::time::sleep(ASK_EVERY).await;
+        if !live() {
+            return;
+        }
+        let opened = server.opened(&token, family, &code).await;
+        if !live() {
+            return;
+        }
+        match opened {
+            Ok(None) | Err(Failure::Offline(_)) => continue,
+            Ok(Some(id)) if id == theirs => {
+                check(&app, &shared).await;
+                if !live() {
+                    return;
+                }
+                let here = shared.storage.by_family_id(id);
+                let switched = here.ok_or_else(|| "that profile is gone".to_string()).and_then(|here| crate::switch_pane(&app, &shared, pane, Some(here)));
+                end(switched.err());
+            }
+            Ok(Some(_)) => end(Some("That was another profile. Try again.".into())),
+            Err(e) => end(Some(e.message())),
+        }
+        return notify_toolbar(&app, &shared);
+    }
+}
+
+#[tauri::command]
+pub fn cancel_opening<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+    let pane = parse_pane(&pane)?;
+    stop_opening(&shared, pane);
+    notify_toolbar(&app, &shared);
+    Ok(())
+}
+
+/// A pane no longer asks for a profile, so an answer on its way opens nothing.
+pub fn stop_opening(shared: &Shared, pane: Pane) {
+    shared.families.opening[pane.index()].fetch_add(1, Ordering::SeqCst);
+    lock(&shared.families.openings)[pane.index()] = None;
+}
+
+/// Opens the profile of the child whose card a camera saw. The computer knows
+/// the cards, so this needs no internet.
+#[tauri::command]
+pub async fn show_card<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, text: String) -> Result<(), String> {
+    let pane = parse_pane(&pane)?;
+    let code = text.strip_prefix(CARD).and_then(server::decode).ok_or("That’s not a Bounce House card.")?;
+    check(&app, &shared).await;
+    let child = shared.storage.by_card(&code).ok_or("That card doesn’t work here. It may be an old one.")?;
+    let result = crate::switch_pane(&app, &shared, pane, Some(child));
+    notify_toolbar(&app, &shared);
+    result
+}
+
+/// Whether a profile may be opened with a press: none that is locked.
+pub fn locked(shared: &Shared, profile: i64) -> bool {
+    shared.storage.profiles().iter().any(|p| p.id == profile && p.opens != storage::Opens::Click)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn made(name: &str, avatar: &str) -> Made {
+        Made { name: name.into(), avatar: avatar.into(), color: "#010203".into() }
+    }
+
+    fn chosen(you: Option<Made>, children: Vec<Made>, keep: Vec<(i64, Whose)>) -> Chosen {
+        Chosen { you, children, changed: vec![], invitations: vec![], keep }
+    }
+
+    fn keys() -> HashMap<i64, [u8; 16]> {
+        [(5, [5; 16]), (6, [6; 16])].into()
+    }
+
+    fn known(id: i64) -> Person {
+        Person { id, name: "A".into(), avatar: "🦊".into(), color: "#000000".into(), is_child: id != 1 }
+    }
+
+    fn profile(id: i64, key: &str) -> FamilyProfile {
+        FamilyProfile { id, player_key: server::decode(key).unwrap(), is_child: true, kid_safe: true, name: "A".into(), card_code: None, avatar: "🦊".into(), color: 0, last_changed_ms: 0 }
+    }
+
+    #[test]
+    fn only_an_adult_new_to_the_family_is_made() {
+        let Setup { choices, .. } = choose(None, &[], "08".into(), &keys(), chosen(Some(made(" Dana ", "🐸")), vec![made("Mia", "🦄")], vec![])).unwrap();
+        let you = choices.you.unwrap();
+        assert_eq!((you.name.as_str(), you.avatar.as_str(), you.color), ("Dana", "🐸", 0x010203));
+        assert_ne!(choices.children[0].player_key, you.player_key);
+        assert!(choose(None, &[], "08".into(), &keys(), chosen(None, vec![], vec![])).is_err());
+        let Setup { choices, .. } = choose(Some(1), &[known(1), known(2)], "08".into(), &keys(), chosen(Some(made("Dana", "🐸")), vec![], vec![])).unwrap();
+        assert!(choices.you.is_none());
+        assert_eq!(choices.known, [1, 2]);
+    }
+
+    #[test]
+    fn a_profile_given_to_someone_new_stays_the_same_player() {
+        let keep = vec![(5, Whose::You), (6, Whose::New(1))];
+        let Setup { choices, .. } = choose(None, &[], "08".into(), &keys(), chosen(Some(made("Dana", "🐸")), vec![made("Leo", "🦊"), made("Mia", "🦄")], keep)).unwrap();
+        assert_eq!(choices.you.unwrap().player_key, server::encode(&[5; 16]));
+        assert_eq!(choices.children[1].player_key, server::encode(&[6; 16]));
+        assert!(![5, 6].map(|n| server::encode(&[n; 16])).contains(&choices.children[0].player_key));
+    }
+
+    #[test]
+    fn the_toolbars_choices_are_read() {
+        let chosen: Chosen = serde_json::from_str(r##"{"you":null,"children":[],"changed":[{"id":2,"name":"Mimi","avatar":"🐳","color":"#0000ff"}],"invitations":[{"name":"Alex","email":"a@b.test","makesAdmin":true}],"keep":[[1,{"known":2}]]}"##).unwrap();
+        let Setup { choices, keep, .. } = choose(Some(1), &[known(1), known(2)], "08".into(), &keys(), chosen).unwrap();
+        assert_eq!(choices.changed, [Changed { id: 2, name: "Mimi".into(), avatar: "🐳".into(), color: 255 }]);
+        // As the server reads them.
+        let sent = serde_json::to_value(&choices).unwrap();
+        assert_eq!(sent["changed"], serde_json::json!([{ "id": 2, "name": "Mimi", "avatar": "🐳", "color": 255 }]));
+        assert_eq!(sent["invitations"], serde_json::json!([{ "name": "Alex", "email": "a@b.test", "makesAdmin": true }]));
+        assert_eq!(keep, [(1, Whose::Known(2))]);
+    }
+
+    #[test]
+    fn choices_outlive_the_app_and_find_their_people_in_the_answer() {
+        let keep = vec![(5, Whose::New(1)), (6, Whose::Known(2)), (7, Whose::You)];
+        let setup = choose(Some(1), &[known(1), known(2)], "08".into(), &keys(), chosen(None, vec![made("Mia", "🦊"), made("Mia", "🦊")], keep)).unwrap();
+        let again: Setup = serde_json::from_str(&serde_json::to_string(&setup).unwrap()).unwrap();
+        // Two children of one name are told apart by their keys, whatever the order.
+        let keys = [&again.choices.children[1].player_key, &again.choices.children[0].player_key];
+        let finished = |profiles| server::Finished { membership: bounce_store::Membership { family: 3, device: 4 }, you: 1, profiles, not_invited: vec![] };
+        let answer = finished(vec![profile(8, keys[0]), profile(9, keys[1])]);
+        assert_eq!(joined(&again, answer).unwrap().keep, [(5, 8), (6, 2), (7, 1)]);
+        assert!(joined(&again, finished(vec![])).is_err());
+    }
+
+    #[test]
+    fn the_toolbar_hears_the_step_and_what_it_holds() {
+        let families = Families::default();
+        assert_eq!(serde_json::to_value(families.summary(true)).unwrap(), serde_json::json!({ "joined": true, "step": "none" }));
+        *lock(&families.step) = failed(&Failure::Refused { code: "wrong".into(), message: "No.".into() });
+        assert_eq!(serde_json::to_value(families.summary(false)).unwrap(), serde_json::json!({ "joined": false, "step": "failed", "why": "wrong", "message": "No." }));
+        assert!(families.covers());
+        let whose: Vec<(i64, Whose)> = serde_json::from_str(r#"[[1,"you"],[2,{"known":4}],[3,{"new":0}]]"#).unwrap();
+        assert_eq!(whose, [(1, Whose::You), (2, Whose::Known(4)), (3, Whose::New(0))]);
+    }
+}

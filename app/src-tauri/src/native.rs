@@ -35,6 +35,44 @@ impl DocumentScript {
     }
 }
 
+/// Starts this program again in place of itself, answering to macOS for what it
+/// asks. One started from a terminal is the terminal's to answer for, and macOS
+/// kills it for using the camera when the terminal's app never says why it would.
+/// An installed app is opened by the system, and needs none of this.
+#[cfg(all(debug_assertions, target_os = "macos"))]
+pub fn answer_for_itself() {
+    use std::ffi::{CString, c_char, c_int, c_short};
+    use std::os::unix::ffi::OsStrExt;
+    const DONE: &str = "BOUNCEHOUSE_ANSWERS";
+    if std::env::var_os(DONE).is_some() {
+        return;
+    }
+    let text = |bytes: &[u8]| CString::new(bytes).unwrap_or_default();
+    let Ok(program) = std::env::current_exe().map(|path| text(path.as_os_str().as_bytes())) else { return };
+    let args: Vec<CString> = std::env::args_os().map(|arg| text(arg.as_bytes())).collect();
+    let mut vars: Vec<CString> = std::env::vars_os().map(|(name, value)| text(&[name.as_bytes(), b"=", value.as_bytes()].concat())).collect();
+    vars.push(text(format!("{DONE}=1").as_bytes()));
+    let list = |all: &[CString]| -> Vec<*mut c_char> { all.iter().map(|one| one.as_ptr().cast_mut()).chain([std::ptr::null_mut()]).collect() };
+    // SAFETY: every pointer is to a value that outlives the calls, and the
+    // function, which Apple's headers leave out, has the type LLDB gives it.
+    unsafe {
+        let found = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_spawnattrs_setdisclaim".as_ptr());
+        if found.is_null() {
+            return;
+        }
+        let disclaim: unsafe extern "C" fn(*mut libc::posix_spawnattr_t, c_int) -> c_int = std::mem::transmute(found);
+        let mut how: libc::posix_spawnattr_t = std::ptr::null_mut();
+        if libc::posix_spawnattr_init(&mut how) != 0 {
+            return;
+        }
+        libc::posix_spawnattr_setflags(&mut how, libc::POSIX_SPAWN_SETEXEC as c_short);
+        disclaim(&mut how, 1);
+        // Comes back only if it failed, and then this goes on as it was.
+        libc::posix_spawn(std::ptr::null_mut(), program.as_ptr(), std::ptr::null(), &how, list(&args).as_ptr(), list(&vars).as_ptr());
+        libc::posix_spawnattr_destroy(&mut how);
+    }
+}
+
 /// What `f` answers of a webview's native handle, on the thread it lives on.
 fn ask<R: Runtime, T: Send + 'static>(webview: &Webview<R>, f: impl FnOnce(&PlatformWebview) -> T + Send + 'static) -> Result<T, String> {
     let (done, wait) = mpsc::channel();
@@ -95,6 +133,18 @@ pub fn round_corners<R: Runtime>(webview: &Webview<R>, radius: f64) {
 #[cfg(windows)]
 pub fn sign_in<R: Runtime>(webview: &Webview<R>, realm: String, pass: String) -> Result<(), String> {
     ask(webview, move |platform| imp::sign_in(platform, realm, pass))?.map_err(|e| e.to_string())
+}
+
+/// Erases what one profile's pages kept on this computer. It fails while a
+/// webview is still on the profile.
+#[cfg(any(windows, target_os = "macos"))]
+pub async fn erase_browsing<R: Runtime>(app: &tauri::AppHandle<R>, id: [u8; 16]) -> Result<(), String> {
+    app.remove_profile(id).await.map_err(|e| e.to_string())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub async fn erase_browsing<R: Runtime>(_: &tauri::AppHandle<R>, _: [u8; 16]) -> Result<(), String> {
+    Ok(())
 }
 
 /// The title of the document a webview shows, if it has one.
