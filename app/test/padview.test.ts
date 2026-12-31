@@ -1,9 +1,24 @@
 // @vitest-environment jsdom
-import { updateAvatar } from '../src/liveAvatar';
+import { detectFamily, families } from '../src/controllerFamily';
+import { styleFor, updateAvatar } from '../src/liveAvatar';
 import { describe, expect, it } from 'vitest';
 import { padHtml } from '../src/padview';
 
 describe('the controller check', () => {
+  it('keeps the Xbox layout when wired pads share a model and only slots distinguish them', () => {
+    for (const slot of [0, 1]) {
+      expect(detectFamily({ name: 'Xbox Controller', identity: 'slot-045e-02ff-' + slot })).toBe('Xbox One');
+    }
+    expect(detectFamily({ name: 'Xbox Controller', identity: 'device-045e-0b12-abc' })).toBe('Xbox Series');
+  });
+
+  it('accepts every toolbar family and respects a manual Generic choice', () => {
+    const pad = { index: 0, id: 'Xbox Controller', buttons: [], axes: [] };
+    for (const family of families) {
+      expect(styleFor(pad, { index: 0, family, number: 1, fill: '#2676cf' }).family).toBe(family);
+    }
+  });
+
   it('points at the pane’s bar without saying which side it is on, since a pane away from the top has it along its bottom', () => {
     const html = padHtml([], []);
     expect(html).toContain('this pane’s bar');

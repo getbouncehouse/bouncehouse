@@ -1,3 +1,4 @@
+import { families } from './controllerFamily';
 import type { PadView } from './padview';
 
 export interface Paint {
@@ -7,12 +8,10 @@ export interface Paint {
   fill: string;
 }
 
-const families = ['Xbox 360', 'Xbox One', 'Xbox Series', 'DualSense', 'DualShock 4', 'Switch Pro'];
-
 export function styleFor(pad: PadView, paint?: Paint) {
   const model = paint?.family ?? families.find((name) => pad.id.toLowerCase().includes(name.toLowerCase()))
     ?? (/xbox/i.test(pad.id) ? 'Xbox One' : 'Generic');
-  const family = families.includes(model) ? model : 'Generic';
+  const family = families.find((name) => name === model) ?? 'Generic';
   const fill = paint && /^#[a-f0-9]{6}$/i.test(paint.fill) ? paint.fill : '#2676cf';
   return { family, fill, number: paint && Number.isInteger(paint.number) ? paint.number : pad.index + 1 };
 }
