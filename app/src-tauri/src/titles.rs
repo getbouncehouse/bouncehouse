@@ -53,17 +53,13 @@ struct Session {
     shown_minutes: Option<i64>,
 }
 
-/// A page that has been told to stop, and when its pane reloads if it has not.
-struct Stop {
-    app: i64,
-    deadline: Instant,
-}
-
 #[derive(Default)]
 pub struct Titles {
     requests: Mutex<[Option<Request>; Pane::COUNT]>,
     sessions: Mutex<[Option<Session>; Pane::COUNT]>,
-    stops: Mutex<[Option<Stop>; Pane::COUNT]>,
+    /// When each pane whose page has been told to stop reloads, if it has not.
+    /// Another document there, or a `play`, clears it.
+    stops: Mutex<[Option<Instant>; Pane::COUNT]>,
     /// Set for the rest of the run once the play-time counter stopped: no
     /// limit applies and no time is counted.
     stopped: AtomicBool,
@@ -172,9 +168,9 @@ impl Titles {
     }
 
     /// Takes the stops whose grace is up at `now`, by pane.
-    fn due_stops(&self, now: Instant) -> Vec<(Pane, Stop)> {
+    fn due_stops(&self, now: Instant) -> Vec<Pane> {
         let mut stops = lock(&self.stops);
-        Pane::ALL.into_iter().filter_map(|pane| stops[pane.index()].take_if(|stop| now >= stop.deadline).map(|stop| (pane, stop))).collect()
+        Pane::ALL.into_iter().filter(|pane| stops[pane.index()].take_if(|deadline| now >= *deadline).is_some()).collect()
     }
 
     /// The play-time counter stopped: write what each session counted until
@@ -372,8 +368,8 @@ fn refresh<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
 
 /// Tells a pane's page to stop: its title ran out of time or was disallowed.
 /// Its pane reloads after `GRACE` unless the page stops first.
-fn stop_pane(shared: &Shared, pane: Pane, app: i64) {
-    lock(&shared.titles.stops)[pane.index()] = Some(Stop { app, deadline: Instant::now() + GRACE });
+fn stop_pane(shared: &Shared, pane: Pane) {
+    lock(&shared.titles.stops)[pane.index()] = Some(Instant::now() + GRACE);
 }
 
 /// The app a pane's page is in.
@@ -482,7 +478,7 @@ pub fn disallow<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, pane: Pane) 
     };
     lock(&shared.storage.store).disallow_title(app, &id).map_err(|e| e.to_string())?;
     for pane in stopped {
-        stop_pane(shared, pane, app);
+        stop_pane(shared, pane);
     }
     push_status(handle, shared, app, &id);
     Ok(())
@@ -525,13 +521,12 @@ pub fn spawn<R: Runtime>(handle: AppHandle<R>, shared: Arc<Shared>) {
     }
 }
 
-/// A page that was told to stop and did not: reload its pane, if it still
-/// shows that app. Runs whether or not play time is still being counted.
+/// A page that was told to stop and did not: reload its pane, wherever
+/// `history.pushState` has put its address since. Runs whether or not play time is still being
+/// counted.
 fn reload_stopped<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
-    for (pane, stop) in shared.titles.due_stops(Instant::now()) {
-        let url = lock(&shared.urls)[pane.index()].clone();
-        let same_app = read(&shared.storage.directory).resolve(&url).is_some_and(|a| a.id == stop.app);
-        if same_app && let Some(webview) = handle.get_webview(pane.label()) {
+    for pane in shared.titles.due_stops(Instant::now()) {
+        if let Some(webview) = handle.get_webview(pane.label()) {
             let _ = webview.eval("location.reload()");
         }
     }
@@ -573,7 +568,7 @@ fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
         }
     }
     for (pane, app, id) in &ran_out {
-        stop_pane(shared, *pane, *app);
+        stop_pane(shared, *pane);
         push_status(handle, shared, *app, id);
     }
 
@@ -738,11 +733,14 @@ mod tests {
         let titles = Titles::default();
         titles.stop_counting(&storage);
         let now = Instant::now();
-        lock(&titles.stops)[Pane::Right.index()] = Some(Stop { app: 9, deadline: now + GRACE });
+        lock(&titles.stops)[Pane::Right.index()] = Some(now + GRACE);
         assert!(titles.due_stops(now).is_empty());
-        let due = titles.due_stops(now + GRACE);
-        assert_eq!(due.iter().map(|(pane, stop)| (*pane, stop.app)).collect::<Vec<_>>(), [(Pane::Right, 9)]);
+        assert_eq!(titles.due_stops(now + GRACE), [Pane::Right]);
         // Each stop reloads its pane once.
+        assert!(titles.due_stops(now + GRACE).is_empty());
+        // Another document in the pane is not the one told to stop.
+        lock(&titles.stops)[Pane::Right.index()] = Some(now + GRACE);
+        titles.page_left(&storage, Pane::Right);
         assert!(titles.due_stops(now + GRACE).is_empty());
     }
 
