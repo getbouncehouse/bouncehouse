@@ -4,7 +4,7 @@ Everything measured here was measured on Windows 11 with WebView2 runtime 159.0.
 
 ## The bounce object
 
-`player.id` used to need the family's ID, so a new family had to take the ID its first computer had made for itself, and a computer joining an existing family changed all its players' IDs and moved its `shared` entries. A random `player_key` on the profile and on the app gives the same promises to a page, and joining moves nothing.
+`player.id` used to need the family's ID, so a new family had to take the ID its first computer had made for itself, and a computer joining an existing family changed all its players' IDs and moved its `shared` entries. A random `player_key` on the person and on the app gives the same promises to a page, and joining moves nothing.
 
 A page's first script must be able to read `bounce.player` without waiting, so the object cannot arrive by message after load. It arrives in the document-start script itself: the script carries, for every app, the scope, the pane's token and the pane's player, and picks the app by the document's own URL. Measured: a script tag at the top of the page's body saw `typeof bounce === "object"` and the right `player.id`, before and after a restart of the app.
 
@@ -22,11 +22,11 @@ The offer has to be a message, because nothing else about a page tells the app i
 
 The question is asked in the toolbar strip, which it takes over while open. A native dialog was tried first and dropped: Tauri's dialog plugin at 2.9.0 needs a newer Rust than this workspace's 1.92 and brings a file-system plugin with it, and the toolbar webview is too short to hold a dialog of its own.
 
-Nothing checks that a parent answered: a profile has a role, but no pane knows who is holding the pad, and a check a kid passes by picking the other profile would say more than it does. The wording is the whole gate until a parent can approve on their phone.
+Nothing checks that a parent answered: a person has a role, but no pane knows who is holding the pad, and a check a kid passes by picking the other person would say more than it does. The wording is the whole gate until a parent can approve on their phone.
 
 Fallback saves stay where they are because `localStorage` is the page's, in a webview profile, and the app does not read a page's storage. Measured: after allowing, a key the fallback had saved was `undefined` in `bounce.storage` and still in `localStorage`, where the page can read it and copy it across.
 
-Measured, in the left pane: a page that never offered could not be added (`add_app` refused); a page including `sdk/bounce.js` ran on the fallback and raised the warning; allowing reloaded it with the profile's player; stopping reloaded it onto the fallback, offering again.
+Measured, in the left pane: a page that never offered could not be added (`add_app` refused); a page including `sdk/bounce.js` ran on the fallback and raised the warning; allowing reloaded it with the person's player; stopping reloaded it onto the fallback, offering again.
 
 ## Entries
 
@@ -40,7 +40,7 @@ The built-in avatars are single code points from Unicode 9 or older, with no var
 
 ## Bridge
 
-A call the page made before its pane changed profile is stamped with the profile the pane was on when the message arrived, and its answer goes to a webview that no longer exists. Measured: 400 writes sent without waiting, and the pane changed 150 ms later; every one that was stored was the old profile's, the new profile's document saw none, and the app carried on.
+A call the page made before its pane changed hands is stamped with the person in the pane when the message arrived, and its answer goes to a webview that no longer exists. Measured: 400 writes sent without waiting, and the pane changed 150 ms later; every one that was stored was the old person's, the new person's document saw none, and the app carried on.
 
 The page-to-app direction did not exist before this: the gamepad snapshots only flow the other way.
 
@@ -59,7 +59,7 @@ The token is secret from other documents, not from the app's own page: the shim 
 
 The document-start script cannot be Tauri's `initialization_script`, which is fixed when the webview is built, while apps are added later and a player's ID differs per app. Tried or weighed:
 
-- **Rebuilding the pane's webview** with a new script. Not built: it discards the page and its history, in both panes, each time any app or profile changes.
+- **Rebuilding the pane's webview** with a new script. Not built: it discards the page and its history, in both panes, each time any app or person changes.
 - **Chosen: replacing the script on the native handle.** On WebView2, `AddScriptToExecuteOnDocumentCreated`, then `RemoveScriptToExecuteOnDocumentCreated` for the one it replaces; added first, so no document is created with neither, and the shim does nothing where `bounce` is already defined. Measured: adding an app made `bounce` appear in the adding pane after its reload and in the other pane's next document; removing it made both panes showing it reload without `bounce`.
 - On WKWebView the controller removes user scripts only all at once, so the code reads `userScripts`, clears them, and adds back every script but its own, which it knows by a marker comment, with the new one last.
 

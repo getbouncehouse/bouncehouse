@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { displayAddress } from './address';
-import { chipTitle, nicknameEdit, paneProfile, panesOn, sharesProfile } from './profiles';
+import { chipTitle, nicknameEdit, panePerson, panesOn, sharesPerson } from './people';
 import { ISSUES, TEMPORARY_TITLE, copyText, noticeTitle, padsHint, problemTitle } from './report';
 import { barAtBottom, numbered, openPanes, paneLetter, paneText, paneTitle, splitOf, thePane } from './split';
 import { Empty, Joining } from './family/Family';
 import { Titlebar, thisPlatform, type Platform } from './Titlebar';
 import {
   addApp,
-  addProfile,
+  addPerson,
   copyDetails,
   allowTitle,
   disallowTitle,
@@ -26,11 +26,11 @@ import {
   paneHistory,
   removeApp,
   setPointer,
-  setProfile,
+  setPerson,
   setRoute,
   showReport,
-  switchProfile,
-  leaveProfile,
+  switchPerson,
+  leavePerson,
   startJoining,
   type Category,
   type CategoryChoice,
@@ -38,7 +38,7 @@ import {
   type PaneName,
   type PaneState,
   type Problem,
-  type ProfileSummary,
+  type PersonSummary,
   type Route,
   type SplitName,
   type ToolbarState,
@@ -62,19 +62,19 @@ function useEscape(onClose: () => void) {
   }, [onClose]);
 }
 
-/** Whose pane this is: the profile's avatar ringed in its color, with its nickname. It opens the player list. */
-function ProfileChip({ where, profile, shared, temporary, onOpen }: { where: string; profile: ProfileSummary; shared: boolean; temporary: boolean; onOpen: () => void }) {
+/** Whose pane this is: their avatar ringed in their color, with their nickname. It opens the player list. */
+function PersonChip({ where, person, shared, temporary, onOpen }: { where: string; person: PersonSummary; shared: boolean; temporary: boolean; onOpen: () => void }) {
   return (
     <button
       type="button"
       className={`profile${shared ? ' shared' : ''}${temporary ? ' temporary' : ''}`}
-      style={{ color: profile.color }}
-      aria-label={`${where} player: ${profile.nickname}${temporary ? ', temporary' : ''}`}
-      title={temporary ? `${TEMPORARY_TITLE} ${chipTitle(profile, shared)}` : chipTitle(profile, shared)}
+      style={{ color: person.color }}
+      aria-label={`${where} player: ${person.nickname}${temporary ? ', temporary' : ''}`}
+      title={temporary ? `${TEMPORARY_TITLE} ${chipTitle(person, shared)}` : chipTitle(person, shared)}
       onClick={onOpen}
     >
-      <span className="avatar">{profile.avatar}</span>
-      <span className="nickname">{profile.nickname}</span>
+      <span className="avatar">{person.avatar}</span>
+      <span className="nickname">{person.nickname}</span>
     </button>
   );
 }
@@ -106,14 +106,14 @@ function EditField({ label, title, className, value, onSave }: { label: string; 
 }
 
 /**
- * Who a pane is: every profile to switch to, a new one to add, and the
+ * Who a pane is: everyone to switch to, a new one to add, and the
  * current one's nickname, avatar and color to change.
  */
 function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarState; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEscape(onClose);
-  const current = paneProfile(state, pane);
+  const current = panePerson(state, pane);
   const run = (action: Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -125,39 +125,39 @@ function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarS
     // The picker is keyed by the color, so a saved color is a new input to listen to.
     const input = picker.current;
     if (!input) return;
-    const commit = () => run(setProfile(pane, { color: input.value }));
+    const commit = () => run(setPerson(pane, { color: input.value }));
     input.addEventListener('change', commit);
     return () => input.removeEventListener('change', commit);
   }, [pane, current?.id, current?.color]);
   return (
     <section className="panel profiles" role="dialog" aria-label={`${paneText(state.split, pane)} player`}>
       {state.family.joined ? (
-        <button type="button" disabled={busy} title="This page closes, and the pane asks who is playing" onClick={() => run(leaveProfile(pane))}>
+        <button type="button" disabled={busy} title="This page closes, and the pane asks who is playing" onClick={() => run(leavePerson(pane))}>
           Someone else is playing
         </button>
       ) : (
       <div className="profile-list" role="group" aria-label="Players">
-        {state.profiles.map((profile) => (
+        {state.people.map((person) => (
           <button
-            key={profile.id}
+            key={person.id}
             type="button"
             className="player"
-            style={{ borderColor: profile.color }}
-            aria-pressed={profile.id === current?.id}
+            style={{ borderColor: person.color }}
+            aria-pressed={person.id === current?.id}
             disabled={busy}
-            title={profile.id === current?.id ? `${profile.nickname} is in this pane` : `Switch this pane to ${profile.nickname}`}
-            onClick={() => profile.id !== current?.id && run(switchProfile(pane, profile.id))}
+            title={person.id === current?.id ? `${person.nickname} is in this pane` : `Switch this pane to ${person.nickname}`}
+            onClick={() => person.id !== current?.id && run(switchPerson(pane, person.id))}
           >
-            <span>{profile.avatar}</span>
-            <span className="nickname">{profile.nickname}</span>
-            {panesOn(state, profile.id).map((on) => (
+            <span>{person.avatar}</span>
+            <span className="nickname">{person.nickname}</span>
+            {panesOn(state, person.id).map((on) => (
               <span key={on} className="on-pane" title={`In ${thePane(state.split, on)}`}>
                 {state.split === 'one' ? 'Here' : paneLetter(state.split, on)}
               </span>
             ))}
           </button>
         ))}
-        <button type="button" className="player add" disabled={busy} title="A new player, with sign-ins and saves of their own, in this pane" onClick={() => run(addProfile(pane))}>
+        <button type="button" className="player add" disabled={busy} title="A new player, with sign-ins and saves of their own, in this pane" onClick={() => run(addPerson(pane))}>
           ＋ Add a player
         </button>
       </div>
@@ -178,7 +178,7 @@ function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarS
                 value={current.nickname}
                 onSave={(draft) => {
                   const nickname = nicknameEdit(draft, current.nickname);
-                  if (nickname !== null) run(setProfile(pane, { nickname }));
+                  if (nickname !== null) run(setPerson(pane, { nickname }));
                 }}
               />
             )}
@@ -187,7 +187,7 @@ function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarS
               label="Avatar"
               title="Avatar: any one character"
               value={current.avatar}
-              onSave={(draft) => draft !== current.avatar && run(setProfile(pane, { avatar: draft }))}
+              onSave={(draft) => draft !== current.avatar && run(setPerson(pane, { avatar: draft }))}
             />
             <input ref={picker} type="color" aria-label="Color" title="Color" defaultValue={current.color} key={current.color} />
           </span>
@@ -491,14 +491,14 @@ interface AddressBarProps {
   pane: PaneName;
   split: SplitName;
   state: PaneState | null;
-  profile: ProfileSummary | null;
-  /** Whether another pane is on this profile too. */
+  person: PersonSummary | null;
+  /** Whether this person is in another pane too. */
   shared: boolean;
   onPrompt: (prompt: Prompt) => void;
-  onProfiles: () => void;
+  onPeople: () => void;
 }
 
-function AddressBar({ pane, split, state, profile, shared, onPrompt, onProfiles }: AddressBarProps) {
+function AddressBar({ pane, split, state, person, shared, onPrompt, onPeople }: AddressBarProps) {
   const url = state?.url ?? '';
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -519,7 +519,7 @@ function AddressBar({ pane, split, state, profile, shared, onPrompt, onProfiles 
       }}
     >
       {numbered(split) && <strong className="number">{paneLetter(split, pane)}</strong>}
-      {profile && <ProfileChip where={paneText(split, pane)} profile={profile} shared={shared} temporary={state?.temporary ?? false} onOpen={onProfiles} />}
+      {person && <PersonChip where={paneText(split, pane)} person={person} shared={shared} temporary={state?.temporary ?? false} onOpen={onPeople} />}
       <button type="button" className="icon" title="Back" onClick={() => paneHistory(pane, 'back')}>
         ‹
       </button>
@@ -690,21 +690,21 @@ function PaneBar({ pane, state, opened, onOpen }: { pane: PaneName; state: Toolb
   }, [pane, isOpen]);
   const close = useCallback(() => onOpen(null), [onOpen]);
   const toggle = (what: 'player' | 'pads') => onOpen(opened === what ? null : what);
-  const profile = paneProfile(state, pane);
+  const person = panePerson(state, pane);
   return (
-    <div ref={bar} className={`bar${isOpen ? ' open' : ''}`} style={{ borderColor: profile?.color }}>
+    <div ref={bar} className={`bar${isOpen ? ' open' : ''}`} style={{ borderColor: person?.color }}>
       <div className="bar-row">
-        {state[pane].profile === null ? (
+        {state[pane].person === null ? (
           <span className="address">{numbered(state.split) && <strong className="number">{paneLetter(state.split, pane)}</strong>}</span>
         ) : (
           <AddressBar
             pane={pane}
             split={state.split}
             state={state[pane]}
-            profile={profile}
-            shared={sharesProfile(state, pane)}
+            person={person}
+            shared={sharesPerson(state, pane)}
             onPrompt={onOpen}
-            onProfiles={() => toggle('player')}
+            onPeople={() => toggle('player')}
           />
         )}
         <PadsButton pane={pane} state={state} open={opened === 'pads'} onOpen={() => toggle('pads')} />
@@ -784,7 +784,7 @@ interface PartProps {
 /** A pane's part of the window: its bar, and the room its webview covers. */
 function Part({ pane, state, opened, setOpen, atBottom, style }: PartProps) {
   const onOpen = useCallback((what: Opened | null) => setOpen(what && { pane, what }), [pane, setOpen]);
-  const nobody = state[pane].profile === null;
+  const nobody = state[pane].person === null;
   useEffect(() => {
     if (nobody && opened === 'player') onOpen(null);
   }, [nobody, opened, onOpen]);

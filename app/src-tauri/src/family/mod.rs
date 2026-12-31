@@ -1,5 +1,5 @@
 //! This computer and its family: joining one with a phone, keeping its
-//! profiles as the server has them, opening the locked ones, and starting
+//! people as the server has them, opening the locked ones, and starting
 //! again when an adult removes it. Contract: docs/specs/family-data.md.
 
 mod server;
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bounce_core::Pane;
-use bounce_store::{FamilyProfile, Hint, Joined};
+use bounce_store::{FamilyPerson, Hint, Joined};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, State};
 
@@ -107,7 +107,7 @@ pub struct Here {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Opening {
-    profile: i64,
+    person: i64,
     /// What its QR code holds, once the server has said.
     url: Option<String>,
     error: Option<String>,
@@ -117,7 +117,7 @@ pub struct Opening {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Setup {
     choices: Choices,
-    /// Whose each profile kept is, by this computer's number for it.
+    /// Whose each profile kept is, by this computer's number for its person.
     keep: Vec<(i64, Whose)>,
     /// For asking again who is in the family, if that has changed.
     digits: String,
@@ -392,13 +392,13 @@ async fn check_digits<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, digi
 
 fn matching(shared: &Shared, verified: Verified, message: Option<String>, digits: &str) -> Result<Step, String> {
     let store = lock(&shared.storage.store);
-    let here = |p: bounce_store::Profile| {
+    let here = |p: bounce_store::Person| {
         let Hint { played_ms, saves, sites } = store.hint(p.id).map_err(|e| e.to_string())?;
         Ok(Here { id: p.id, nickname: p.nickname, avatar: p.avatar, color: p.color, played_ms, saves, sites })
     };
-    let profiles = store.profiles().map_err(|e| e.to_string())?.into_iter().map(here).collect::<Result<_, String>>()?;
-    let person = |p: FamilyProfile| Person { id: p.id, name: p.name, avatar: p.avatar, color: bounce_store::color_text(p.color), is_child: p.is_child };
-    let people = verified.profiles.into_iter().map(person).collect();
+    let profiles = store.people().map_err(|e| e.to_string())?.into_iter().map(here).collect::<Result<_, String>>()?;
+    let person = |p: FamilyPerson| Person { id: p.id, name: p.name, avatar: p.avatar, color: bounce_store::color_text(p.color), is_child: p.is_child };
+    let people = verified.people.into_iter().map(person).collect();
     Ok(Step::Match { you: verified.you, name: verified.name, is_admin: verified.is_admin, people, profiles, message, digits: digits.into() })
 }
 
@@ -410,7 +410,7 @@ pub async fn finish_joining<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc
     let Step::Match { you, people, digits, .. } = lock(&shared.families.step).clone() else {
         return Err("nothing is being matched".into());
     };
-    let here = lock(&shared.storage.store).profiles().map_err(|e| e.to_string())?;
+    let here = lock(&shared.storage.store).people().map_err(|e| e.to_string())?;
     let keys = here.into_iter().map(|p| (p.id, p.player_key)).collect();
     let setup = choose(you, &people, digits, &keys, chosen)?;
     let kept = serde_json::to_string(&setup).map_err(|e| e.to_string())?;
@@ -440,14 +440,14 @@ fn choose(you: Option<i64>, people: &[Person], digits: String, keys: &HashMap<i6
 
 /// The server's answer, with each profile kept given to its person's number.
 fn joined(setup: &Setup, finished: server::Finished) -> Result<Joined, String> {
-    let by_key = |key: &str| finished.profiles.iter().find(|p| server::encode(&p.player_key) == key).map(|p| p.id);
+    let by_key = |key: &str| finished.people.iter().find(|p| server::encode(&p.player_key) == key).map(|p| p.id);
     let person = |whose: Whose| match whose {
         Whose::You => Some(finished.you),
         Whose::Known(id) => Some(id),
         Whose::New(at) => by_key(&setup.choices.children.get(at)?.player_key),
     };
     let keep = setup.keep.iter().map(|(here, whose)| Some((*here, person(*whose)?))).collect::<Option<_>>();
-    Ok(Joined { membership: finished.membership, keep: keep.ok_or("the server's answer leaves someone out")?, profiles: finished.profiles })
+    Ok(Joined { membership: finished.membership, keep: keep.ok_or("the server's answer leaves someone out")?, people: finished.people })
 }
 
 /// Asks until the server answers, however long that takes: it may have made
@@ -505,8 +505,8 @@ async fn finish<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>, setup: Setup
 
 // --- In a family -----------------------------------------------------------------
 
-/// Counts the sites each profile has open, until this computer joins a family:
-/// what tells its profiles apart when it does.
+/// Counts the sites each person has open, until this computer joins a family:
+/// what tells whose each profile is when it does.
 fn spawn_tally<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
     tauri::async_runtime::spawn(async move {
         loop {
@@ -515,8 +515,8 @@ fn spawn_tally<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
                 // It may leave the family later in this run.
                 continue;
             }
-            for (profile, domain) in crate::sites_on_screen(&app, &shared) {
-                if let Err(e) = lock(&shared.storage.store).tally(profile, &domain, TALLY_EVERY.as_millis() as i64) {
+            for (person, domain) in crate::sites_on_screen(&app, &shared) {
+                if let Err(e) = lock(&shared.storage.store).tally(person, &domain, TALLY_EVERY.as_millis() as i64) {
                     log(&format!("family: a site was not counted: {e}"));
                 }
             }
@@ -536,7 +536,7 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
         }
         loop {
             sync(&app, &shared).await;
-            crate::erase_browsing(&app, &shared).await;
+            crate::erase_profile(&app, &shared).await;
             tokio::select! {
                 () = shared.families.wake.notified() => {}
                 () = tokio::time::sleep(SYNC_EVERY) => {}
@@ -560,8 +560,8 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
         (Err(e), _) | (_, Err(e)) => return log(&format!("family: no sync: {e}")),
     };
     match server.sync(&token, membership.family, &looks).await {
-        Ok((name, profiles)) => {
-            if let Err(e) = crate::take_profiles(app, shared, &name, &profiles, &looks) {
+        Ok((name, people)) => {
+            if let Err(e) = crate::take_people(app, shared, &name, &people, &looks) {
                 log(&format!("family: a sync was not taken: {e}"));
             }
         }
@@ -596,22 +596,22 @@ fn membership(shared: &Shared) -> Result<bounce_store::Membership, String> {
     lock(&shared.storage.store).membership().map_err(|e| e.to_string())?.ok_or_else(|| "this computer is not in a family".into())
 }
 
-/// Asks the family's admins for a new profile.
+/// Asks the family's admins to add someone.
 #[tauri::command]
-pub async fn request_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, name: String, email: Option<String>) -> Result<(), String> {
+pub async fn request_person<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, name: String, email: Option<String>) -> Result<(), String> {
     let family = membership(&shared)?.family;
     server()?.request(&shared.families.token(&app)?, family, &name, email.as_deref()).await.map_err(|e| e.message())
 }
 
 /// Shows a QR code that opens an adult's profile in a pane once their phone says so.
 #[tauri::command]
-pub async fn ask_to_open<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, profile: i64) -> Result<(), String> {
+pub async fn ask_to_open<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, person: i64) -> Result<(), String> {
     let shared = shared.inner().clone();
     let (pane, family) = (parse_pane(&pane)?, membership(&shared)?.family);
-    let theirs = shared.storage.profile(profile)?.family_id.ok_or("that profile is not the family's")?;
+    let theirs = shared.storage.person(person)?.family_id.ok_or("that profile is not the family's")?;
     let attempt = shared.families.opening[pane.index()].fetch_add(1, Ordering::SeqCst) + 1;
     let show = |url: Option<String>, error: Option<String>| {
-        lock(&shared.families.openings)[pane.index()] = Some(Opening { profile, url, error });
+        lock(&shared.families.openings)[pane.index()] = Some(Opening { person, url, error });
         notify_toolbar(&app, &shared);
     };
     show(None, None);
@@ -695,8 +695,8 @@ pub async fn show_card<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shar
 }
 
 /// Whether a profile may be opened with a press: none that is locked.
-pub fn locked(shared: &Shared, profile: i64) -> bool {
-    shared.storage.profiles().iter().any(|p| p.id == profile && p.opens != storage::Opens::Click)
+pub fn locked(shared: &Shared, person: i64) -> bool {
+    shared.storage.people().iter().any(|p| p.id == person && p.opens != storage::Opens::Click)
 }
 
 #[cfg(test)]
@@ -719,8 +719,8 @@ mod tests {
         Person { id, name: "A".into(), avatar: "🦊".into(), color: "#000000".into(), is_child: id != 1 }
     }
 
-    fn profile(id: i64, key: &str) -> FamilyProfile {
-        FamilyProfile { id, player_key: server::decode(key).unwrap(), is_child: true, kid_safe: true, name: "A".into(), card_code: None, avatar: "🦊".into(), color: 0, last_changed_ms: 0 }
+    fn person(id: i64, key: &str) -> FamilyPerson {
+        FamilyPerson { id, player_key: server::decode(key).unwrap(), is_child: true, kid_safe: true, name: "A".into(), card_code: None, avatar: "🦊".into(), color: 0, last_changed_ms: 0 }
     }
 
     #[test]
@@ -736,7 +736,7 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_given_to_someone_new_stays_the_same_player() {
+    fn a_person_given_to_someone_new_stays_the_same_player() {
         let keep = vec![(5, Whose::You), (6, Whose::New(1))];
         let Setup { choices, .. } = choose(None, &[], "08".into(), &keys(), chosen(Some(made("Dana", "🐸")), vec![made("Leo", "🦊"), made("Mia", "🦄")], keep)).unwrap();
         assert_eq!(choices.you.unwrap().player_key, server::encode(&[5; 16]));
@@ -763,8 +763,8 @@ mod tests {
         let again: Setup = serde_json::from_str(&serde_json::to_string(&setup).unwrap()).unwrap();
         // Two children of one name are told apart by their keys, whatever the order.
         let keys = [&again.choices.children[1].player_key, &again.choices.children[0].player_key];
-        let finished = |profiles| server::Finished { membership: bounce_store::Membership { family: 3, device: 4 }, you: 1, profiles, not_invited: vec![] };
-        let answer = finished(vec![profile(8, keys[0]), profile(9, keys[1])]);
+        let finished = |people| server::Finished { membership: bounce_store::Membership { family: 3, device: 4 }, you: 1, people, not_invited: vec![] };
+        let answer = finished(vec![person(8, keys[0]), person(9, keys[1])]);
         assert_eq!(joined(&again, answer).unwrap().keep, [(5, 8), (6, 2), (7, 1)]);
         assert!(joined(&again, finished(vec![])).is_err());
     }

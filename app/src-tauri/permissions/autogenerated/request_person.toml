@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-request-person"
+description = "Enables the request_person command without any pre-configured scope."
+commands.allow = ["request_person"]
+
+[[permission]]
+identifier = "deny-request-person"
+description = "Denies the request_person command without any pre-configured scope."
+commands.deny = ["request_person"]

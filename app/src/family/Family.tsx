@@ -2,11 +2,11 @@
 // which cover the panes, and what a pane with nobody in it shows.
 import { useEffect, useRef, useState } from 'react';
 import {
-  askToOpen, cancelJoining, checkFamily, cancelOpening, finishJoining, requestProfile, sendDigits, showCard, startJoining, switchProfile,
-  type FamilyState, type PaneName, type ProfileSummary, type ToolbarState,
+  askToOpen, cancelJoining, checkFamily, cancelOpening, finishJoining, requestPerson, sendDigits, showCard, startJoining, switchPerson,
+  type FamilyState, type PaneName, type PersonSummary, type ToolbarState,
 } from '../api';
 import { MatchProfiles } from './MatchProfiles';
-import { AdultOrChild, Message, NewProfile, Scan, TypeDigits, WhosPlaying } from './screens';
+import { AdultOrChild, Message, NewPerson, Scan, TypeDigits, WhosPlaying } from './screens';
 import { ShowCard } from './ShowCard';
 
 const cancel = () => void cancelJoining();
@@ -46,7 +46,7 @@ export function Joining({ family }: { family: Exclude<FamilyState, { step: 'none
 }
 
 /** What a pane with nobody in it is in the middle of. */
-type Asking = { is: 'who' } | { is: 'card'; person: ProfileSummary } | { is: 'kind' } | { is: 'new'; adult: boolean } | { is: 'asked'; name: string; adult: boolean };
+type Asking = { is: 'who' } | { is: 'card'; person: PersonSummary } | { is: 'kind' } | { is: 'new'; adult: boolean } | { is: 'asked'; name: string; adult: boolean };
 
 /** A pane with nobody in it. */
 export function Empty({ pane, state }: { pane: PaneName; state: ToolbarState }) {
@@ -61,7 +61,7 @@ export function Empty({ pane, state }: { pane: PaneName; state: ToolbarState }) 
   const who = () => go({ is: 'who' });
   // The card's owner is gone, or clicks their name now. The news that they got a
   // card may arrive after the camera is on.
-  const card = asking.is === 'card' && state.profiles.some((p) => p.id === asking.person.id && p.opens === 'card');
+  const card = asking.is === 'card' && state.people.some((p) => p.id === asking.person.id && p.opens === 'card');
   const hadCard = useRef(false);
   useEffect(() => {
     if (asking.is === 'card' && !card && hadCard.current) who();
@@ -69,9 +69,9 @@ export function Empty({ pane, state }: { pane: PaneName; state: ToolbarState }) 
   }, [asking, card]);
 
   if (opening) {
-    const name = state.profiles.find((p) => p.id === opening.profile)?.nickname ?? 'This';
+    const name = state.people.find((p) => p.id === opening.person)?.nickname ?? 'This';
     if (opening.error !== null) {
-      return <Message title={`${name}’s profile didn’t open`} action="Try again" onAction={() => void askToOpen(pane, opening.profile)} onCancel={() => void cancelOpening(pane)}>{opening.error}</Message>;
+      return <Message title={`${name}’s profile didn’t open`} action="Try again" onAction={() => void askToOpen(pane, opening.person)} onCancel={() => void cancelOpening(pane)}>{opening.error}</Message>;
     }
     return <Scan url={opening.url} opens={name} onCancel={() => void cancelOpening(pane)} />;
   }
@@ -82,7 +82,7 @@ export function Empty({ pane, state }: { pane: PaneName; state: ToolbarState }) 
       return <AdultOrChild onPick={(adult) => go({ is: 'new', adult })} onCancel={who} />;
     case 'new':
       return (
-        <NewProfile
+        <NewPerson
           adult={asking.adult}
           error={error}
           busy={busy}
@@ -90,7 +90,7 @@ export function Empty({ pane, state }: { pane: PaneName; state: ToolbarState }) 
           onAsk={(name, email) => {
             setBusy(true);
             setError(null);
-            void requestProfile(name, email)
+            void requestPerson(name, email)
               .then(() => go({ is: 'asked', name, adult: asking.adult }), (e: unknown) => setError(String(e)))
               .finally(() => setBusy(false));
           }}
@@ -105,7 +105,7 @@ export function Empty({ pane, state }: { pane: PaneName; state: ToolbarState }) 
     case 'who':
       return (
         <WhosPlaying
-          people={state.profiles}
+          people={state.people}
           error={error}
           busy={busy}
           onAdd={() => go({ is: 'kind' })}
@@ -115,7 +115,7 @@ export function Empty({ pane, state }: { pane: PaneName; state: ToolbarState }) 
             if (person.opens === 'card') return go({ is: 'card', person });
             if (person.opens === 'phone') return void askToOpen(pane, person.id).catch((e: unknown) => setError(String(e)));
             setBusy(true);
-            void switchProfile(pane, person.id)
+            void switchPerson(pane, person.id)
               .then((opened) => opened || go({ is: 'card', person }), (e: unknown) => setError(String(e)))
               .finally(() => setBusy(false));
           }}

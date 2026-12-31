@@ -1,4 +1,4 @@
-// One family: its profiles, its computers, and what is waiting for an adult.
+// One family: its people, its computers, and what is waiting for an adult.
 // It runs in the family's Durable Object, and on Node's SQLite in the local
 // server and the tests, so it knows only the two calls of `FamilyStorage`.
 //
@@ -12,7 +12,7 @@ export interface FamilyStorage {
 }
 
 const SCHEMA = `
-CREATE TABLE profile (
+CREATE TABLE person (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   player_key BLOB NOT NULL UNIQUE,
   is_child INTEGER NOT NULL CHECK (is_child IN (0, 1)),
@@ -36,7 +36,7 @@ CREATE TABLE device (
   seen_ms INTEGER NOT NULL,
   removed_ms INTEGER
 );
-CREATE TABLE profile_request (
+CREATE TABLE person_request (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   device_id INTEGER NOT NULL REFERENCES device (id),
   name TEXT NOT NULL,
@@ -45,13 +45,13 @@ CREATE TABLE profile_request (
   is_approved INTEGER NOT NULL DEFAULT 0 CHECK (is_approved IN (0, 1)),
   CHECK (is_approved = 0 OR email IS NOT NULL)
 );
-CREATE UNIQUE INDEX profile_request_child ON profile_request (name) WHERE email IS NULL;
-CREATE UNIQUE INDEX profile_request_adult ON profile_request (email) WHERE email IS NOT NULL;
+CREATE UNIQUE INDEX person_request_child ON person_request (name) WHERE email IS NULL;
+CREATE UNIQUE INDEX person_request_adult ON person_request (email) WHERE email IS NOT NULL;
 CREATE TABLE opening (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   code BLOB NOT NULL UNIQUE,
   device_id INTEGER NOT NULL REFERENCES device (id),
-  profile_id INTEGER NOT NULL REFERENCES profile (id) ON DELETE CASCADE,
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   is_approved INTEGER NOT NULL DEFAULT 0 CHECK (is_approved IN (0, 1)),
   expires_ms INTEGER NOT NULL
 );
@@ -70,7 +70,7 @@ const MOST_REQUESTS = 5;
 /** What the server emails for one family in a day: to its admins, and to people they invite. */
 const EMAILS = { request: { kind: 1, most: 10 }, invitation: { kind: 2, most: 20 } };
 
-/** For a profile made without a computer to pick its look: the app's own choices. */
+/** For someone added without a computer to pick their look: the app's own choices. */
 const AVATARS = ['🦊', '🐸', '🐙', '🦉', '🐝', '🐢', '🦄', '🐧'];
 const COLORS = [0xe2552d, 0x2d7be2, 0x2da84f, 0xa24bd6, 0xe2a52d, 0xd6408c, 0x1fa8a8, 0x7a6a58];
 
@@ -87,7 +87,7 @@ export interface Adult {
   id: number;
   name: string;
 }
-export interface Profile extends NewPerson {
+export interface Person extends NewPerson {
   id: number;
   isChild: boolean;
   /** Whose it is, in Postgres. Null for a child. */
@@ -114,12 +114,12 @@ export interface Join {
   os: string;
   version: string;
   adult: Adult;
-  /** The adult's own profile, for one new to the family. */
+  /** The adult, if new to the family. */
   you: NewPerson | null;
   children: NewPerson[];
   /** People the family has, as the adult made them on the way. */
   changed: (Look & { id: number; name: string })[];
-  /** Every profile the adult was shown, and matched against. */
+  /** Everyone the adult was shown, and matched profiles to. */
   known: number[];
 }
 export interface Sync {
@@ -141,32 +141,32 @@ export class Family {
     private readonly storage: FamilyStorage,
     private readonly now: () => number = Date.now,
   ) {
-    this.exists = this.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profile'").length > 0;
+    this.exists = this.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'person'").length > 0;
   }
 
   /**
-   * Gives each adult Postgres lists a profile, so one a lost write left without
-   * gets theirs. The list may be older than a removal, which stands.
+   * Adds each adult Postgres lists, so one a lost write left out is
+   * here too. The list may be older than a removal, which stands.
    */
-  people(adults: Adult[]): Profile[] {
+  people(adults: Adult[]): Person[] {
     return this.write(() => {
       for (const adult of adults) this.addAdult(adult, null);
-      return this.profiles();
+      return this.everyone();
     });
   }
 
-  overview(adults: Adult[]): { profiles: Profile[]; computers: Computer[]; requests: Request[] } {
-    const profiles = this.people(adults);
+  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[] } {
+    const people = this.people(adults);
     this.sweep();
     return {
-      profiles,
+      people,
       computers: this.rows('SELECT id, name, seen_ms FROM device WHERE removed_ms IS NULL ORDER BY id').map((row) => ({
         id: row.id as number,
         name: row.name as string,
         seenMs: row.seen_ms as number,
       })),
       requests: this.rows(
-        'SELECT r.id, r.name, r.email, d.name AS computer FROM profile_request r JOIN device d ON d.id = r.device_id ORDER BY r.id',
+        'SELECT r.id, r.name, r.email, d.name AS computer FROM person_request r JOIN device d ON d.id = r.device_id ORDER BY r.id',
       ) as unknown as Request[],
     };
   }
@@ -176,33 +176,33 @@ export class Family {
    * and gets the same answer, so one that lost it can ask. `changed` means the
    * family is not the one the adult matched against.
    */
-  join(join: Join): { state: 'joined'; deviceId: number; you: number; profiles: Profile[] } | { state: 'changed' | 'removed' } {
+  join(join: Join): { state: 'joined'; deviceId: number; you: number; people: Person[] } | { state: 'changed' | 'removed' } {
     return this.write(() => {
       const known = this.device(join.tokenHash);
       if (known?.removed) return { state: 'removed' };
       let deviceId = known?.id;
       if (deviceId === undefined) {
         if (this.isRemoved(join.adult.id)) return { state: 'changed' };
-        // Someone gone has no profile to keep, and someone new may be a child this would add twice.
-        const here = this.profiles().map((profile) => profile.id);
+        // Someone gone can be given no profile, and someone new may be a child this would add twice.
+        const here = this.everyone().map((person) => person.id);
         const known = new Set(join.known);
         if (known.size !== here.length || here.some((id) => !known.has(id))) return { state: 'changed' };
         this.addAdult(join.adult, join.you);
-        for (const child of join.children) this.addProfile(child, null);
+        for (const child of join.children) this.addPerson(child, null);
         for (const { id, name, avatar, color } of join.changed)
-          this.rows('UPDATE profile SET nickname = ?, avatar = ?, color = ?, last_changed_ms = ? WHERE id = ?', name, avatar, color, this.now(), id);
+          this.rows('UPDATE person SET nickname = ?, avatar = ?, color = ?, last_changed_ms = ? WHERE id = ?', name, avatar, color, this.now(), id);
         deviceId = this.rows(
           'INSERT INTO device (token_hash, name, os, app_version, seen_ms) VALUES (?, ?, ?, ?, ?) RETURNING id',
           buffer(join.tokenHash), join.name, join.os, join.version, this.hour(),
         )[0]!.id as number;
       }
-      const profiles = this.profiles();
-      const you = profiles.find((profile) => profile.adultId === join.adult.id);
-      return you ? { state: 'joined', deviceId, you: you.id, profiles } : { state: 'changed' };
+      const people = this.everyone();
+      const you = people.find((person) => person.adultId === join.adult.id);
+      return you ? { state: 'joined', deviceId, you: you.id, people } : { state: 'changed' };
     });
   }
 
-  sync(tokenHash: string, sync: Sync): { state: 'ok'; name: string; profiles: Profile[] } | NotJoined {
+  sync(tokenHash: string, sync: Sync): { state: 'ok'; name: string; people: Person[] } | NotJoined {
     return this.asDevice(tokenHash, (device) => {
       this.rows(
         `UPDATE device SET os = ?1, app_version = ?2, seen_ms = ?3
@@ -211,10 +211,10 @@ export class Family {
       );
       for (const change of sync.changed)
         this.rows(
-          'UPDATE profile SET avatar = ?1, color = ?2, last_changed_ms = ?3 WHERE id = ?4 AND last_changed_ms < ?3',
+          'UPDATE person SET avatar = ?1, color = ?2, last_changed_ms = ?3 WHERE id = ?4 AND last_changed_ms < ?3',
           change.avatar, change.color, Math.min(change.lastChangedMs, this.now()), change.id,
         );
-      return { state: 'ok', name: device.name, profiles: this.profiles() };
+      return { state: 'ok', name: device.name, people: this.everyone() };
     });
   }
 
@@ -222,36 +222,36 @@ export class Family {
   request(tokenHash: string, name: string, email: string | null): { state: 'ok'; notify: boolean; computer: string } | { state: 'full' } | NotJoined {
     return this.asDevice(tokenHash, (device) => {
       this.sweep();
-      const again = this.rows('SELECT 1 FROM profile_request WHERE email IS ?1 AND (email IS NOT NULL OR name = ?2)', email, name);
+      const again = this.rows('SELECT 1 FROM person_request WHERE email IS ?1 AND (email IS NOT NULL OR name = ?2)', email, name);
       if (again.length) return { state: 'ok', notify: false, computer: device.name };
-      if ((this.rows('SELECT count(*) AS n FROM profile_request')[0]!.n as number) >= MOST_REQUESTS) return { state: 'full' };
-      this.rows('INSERT INTO profile_request (device_id, name, email, asked_ms) VALUES (?, ?, ?, ?)', device.id, name, email, this.now());
+      if ((this.rows('SELECT count(*) AS n FROM person_request')[0]!.n as number) >= MOST_REQUESTS) return { state: 'full' };
+      this.rows('INSERT INTO person_request (device_id, name, email, asked_ms) VALUES (?, ?, ?, ?)', device.id, name, email, this.now());
       return { state: 'ok', notify: this.mayEmail('request'), computer: device.name };
     });
   }
 
   /**
-   * The first answer stands. Yes to a child makes the profile. Yes to an adult
+   * The first answer stands. Yes to a child adds them. Yes to an adult
    * keeps the request, approved, until `invited` says the invitation is sent,
    * so that a failure in between can be tried again but not turned into a no.
    */
   answer(id: number, yes: boolean): { state: 'done' } | { state: 'invite'; name: string; email: string } | { state: 'gone' } {
     return this.write(() => {
       this.sweep();
-      const [request] = this.rows('SELECT name, email, is_approved FROM profile_request WHERE id = ?', id);
+      const [request] = this.rows('SELECT name, email, is_approved FROM person_request WHERE id = ?', id);
       if (!request || (request.is_approved && !yes)) return { state: 'gone' };
       if (yes && request.email !== null) {
-        this.rows('UPDATE profile_request SET is_approved = 1 WHERE id = ?', id);
+        this.rows('UPDATE person_request SET is_approved = 1 WHERE id = ?', id);
         return { state: 'invite', name: request.name as string, email: request.email as string };
       }
       if (yes) this.addChild(request.name as string);
-      this.rows('DELETE FROM profile_request WHERE id = ?', id);
+      this.rows('DELETE FROM person_request WHERE id = ?', id);
       return { state: 'done' };
     });
   }
 
   invited(requestId: number): void {
-    this.write(() => this.rows('DELETE FROM profile_request WHERE id = ? AND is_approved = 1', requestId));
+    this.write(() => this.rows('DELETE FROM person_request WHERE id = ? AND is_approved = 1', requestId));
   }
 
   /** Counts one email of a kind, unless the day's are used up. */
@@ -272,9 +272,9 @@ export class Family {
 
   addChild(name: string): number {
     return this.write(() => {
-      const taken = this.profiles();
+      const taken = this.everyone();
       const free = <T>(all: T[], used: T[]) => all.find((one) => !used.includes(one)) ?? all[taken.length % all.length]!;
-      return this.addProfile(
+      return this.addPerson(
         {
           playerKey: randomCode(),
           name,
@@ -286,14 +286,14 @@ export class Family {
     });
   }
 
-  /** False when there is no such profile, or a child's would leave kid safe. */
+  /** False when there is no such person, or a child would leave kid safe. */
   edit(id: number, change: { name?: string; kidSafe?: boolean }): boolean {
     return this.write(() => {
-      const profile = this.profiles().find((one) => one.id === id);
-      if (!profile || (profile.isChild && change.kidSafe === false)) return false;
+      const person = this.everyone().find((one) => one.id === id);
+      if (!person || (person.isChild && change.kidSafe === false)) return false;
       this.rows(
-        'UPDATE profile SET nickname = ?, kid_safe = ? WHERE id = ?',
-        change.name ?? profile.name, Number(change.kidSafe ?? profile.kidSafe), id,
+        'UPDATE person SET nickname = ?, kid_safe = ? WHERE id = ?',
+        change.name ?? person.name, Number(change.kidSafe ?? person.kidSafe), id,
       );
       return true;
     });
@@ -304,56 +304,56 @@ export class Family {
     return this.write(
       () =>
         this.rows(
-          'UPDATE profile SET card_code = ? WHERE id = ? AND is_child = 1 RETURNING id',
+          'UPDATE person SET card_code = ? WHERE id = ? AND is_child = 1 RETURNING id',
           wanted ? buffer(randomCode()) : null, id,
         ).length > 0,
     );
   }
 
   removeChild(id: number): boolean {
-    return this.write(() => this.rows('DELETE FROM profile WHERE id = ? AND is_child = 1 RETURNING id', id).length > 0);
+    return this.write(() => this.rows('DELETE FROM person WHERE id = ? AND is_child = 1 RETURNING id', id).length > 0);
   }
 
   /** After Postgres has let them go, or their next page would make it again. */
   removeAdult(adultId: number): boolean {
     return this.write(() => {
       this.rows('INSERT INTO removed_adult (id) VALUES (?) ON CONFLICT DO NOTHING', adultId);
-      return this.rows('DELETE FROM profile WHERE adult_id = ? RETURNING id', adultId).length > 0;
+      return this.rows('DELETE FROM person WHERE adult_id = ? RETURNING id', adultId).length > 0;
     });
   }
 
   /** Its row stays, so that the computer can be told to erase itself however late it asks. */
   removeComputer(id: number): boolean {
     return this.write(() => {
-      this.rows('DELETE FROM profile_request WHERE device_id = ?', id);
+      this.rows('DELETE FROM person_request WHERE device_id = ?', id);
       this.rows('DELETE FROM opening WHERE device_id = ?', id);
       return this.rows('UPDATE device SET removed_ms = ? WHERE id = ? AND removed_ms IS NULL RETURNING id', this.now(), id).length > 0;
     });
   }
 
   /** Asks for an adult's profile. The code goes in the QR code on the computer. */
-  askToOpen(tokenHash: string, profileId: number): { state: 'ok'; code: string } | { state: 'gone' } | NotJoined {
+  askToOpen(tokenHash: string, personId: number): { state: 'ok'; code: string } | { state: 'gone' } | NotJoined {
     return this.asDevice(tokenHash, (device) => {
       this.sweep();
-      if (!this.rows('SELECT 1 FROM profile WHERE id = ? AND is_child = 0', profileId).length) return { state: 'gone' };
+      if (!this.rows('SELECT 1 FROM person WHERE id = ? AND is_child = 0', personId).length) return { state: 'gone' };
       const code = randomCode();
       this.rows(
-        'INSERT INTO opening (code, device_id, profile_id, expires_ms) VALUES (?, ?, ?, ?)',
-        buffer(code), device.id, profileId, this.now() + OPENING_LASTS,
+        'INSERT INTO opening (code, device_id, person_id, expires_ms) VALUES (?, ?, ?, ?)',
+        buffer(code), device.id, personId, this.now() + OPENING_LASTS,
       );
       return { state: 'ok', code };
     });
   }
 
   /** What the computer hears. `open` is said once. */
-  checkOpening(tokenHash: string, code: string): { state: 'waiting' } | { state: 'open'; profileId: number } | { state: 'gone' } | NotJoined {
+  checkOpening(tokenHash: string, code: string): { state: 'waiting' } | { state: 'open'; personId: number } | { state: 'gone' } | NotJoined {
     return this.asDevice(tokenHash, (device) => {
       this.sweep();
-      const [opening] = this.rows('SELECT id, profile_id, is_approved FROM opening WHERE code = ? AND device_id = ?', buffer(code), device.id);
+      const [opening] = this.rows('SELECT id, person_id, is_approved FROM opening WHERE code = ? AND device_id = ?', buffer(code), device.id);
       if (!opening) return { state: 'gone' };
       if (!opening.is_approved) return { state: 'waiting' };
       this.rows('DELETE FROM opening WHERE id = ?', opening.id as number);
-      return { state: 'open', profileId: opening.profile_id as number };
+      return { state: 'open', personId: opening.person_id as number };
     });
   }
 
@@ -362,7 +362,7 @@ export class Family {
     return this.write(() => {
       this.sweep();
       const [opening] = this.rows(
-        `SELECT o.id, d.name FROM opening o JOIN device d ON d.id = o.device_id JOIN profile p ON p.id = o.profile_id
+        `SELECT o.id, d.name FROM opening o JOIN device d ON d.id = o.device_id JOIN person p ON p.id = o.person_id
          WHERE o.code = ? AND p.adult_id = ?`,
         buffer(code), adultId,
       );
@@ -404,8 +404,8 @@ export class Family {
     return this.write(() => action(device));
   }
 
-  private profiles(): Profile[] {
-    return this.rows('SELECT * FROM profile ORDER BY id').map((row) => ({
+  private everyone(): Person[] {
+    return this.rows('SELECT * FROM person ORDER BY id').map((row) => ({
       id: row.id as number,
       playerKey: text(row.player_key),
       isChild: row.is_child === 1,
@@ -419,9 +419,9 @@ export class Family {
     }));
   }
 
-  private addProfile(person: NewPerson, adultId: number | null): number {
+  private addPerson(person: NewPerson, adultId: number | null): number {
     return this.rows(
-      'INSERT INTO profile (player_key, is_child, adult_id, nickname, avatar, color, last_changed_ms) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id',
+      'INSERT INTO person (player_key, is_child, adult_id, nickname, avatar, color, last_changed_ms) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id',
       buffer(person.playerKey), adultId === null ? 1 : 0, adultId, person.name, person.avatar, person.color, this.now(),
     )[0]!.id as number;
   }
@@ -431,9 +431,9 @@ export class Family {
   }
 
   private addAdult(adult: Adult, you: NewPerson | null) {
-    if (this.isRemoved(adult.id) || this.rows('SELECT 1 FROM profile WHERE adult_id = ?', adult.id).length) return;
-    const taken = this.profiles().length;
-    this.addProfile(
+    if (this.isRemoved(adult.id) || this.rows('SELECT 1 FROM person WHERE adult_id = ?', adult.id).length) return;
+    const taken = this.everyone().length;
+    this.addPerson(
       you ?? {
         playerKey: randomCode(),
         name: adult.name,
@@ -449,7 +449,7 @@ export class Family {
   }
 
   private sweep() {
-    this.rows('DELETE FROM profile_request WHERE asked_ms < ?', this.now() - REQUEST_LASTS);
+    this.rows('DELETE FROM person_request WHERE asked_ms < ?', this.now() - REQUEST_LASTS);
     this.rows('DELETE FROM opening WHERE expires_ms < ?', this.now());
   }
 }

@@ -106,8 +106,8 @@ export const acceptInvitation = (code: string) => send('POST', 'invitation/accep
 export const getOpening = (code: string) => send<{ computer: string }>('POST', 'opening', { code });
 export const approveOpening = (code: string) => send('POST', 'opening/approve', { code });
 export const addChild = (name: string) => send('POST', 'family/children', { name });
-export const rename = (id: number, name: string) => send('PATCH', `family/profiles/${id}`, { name });
-export const setKidSafe = (id: number, kidSafe: boolean) => send('PATCH', `family/profiles/${id}`, { kidSafe });
+export const rename = (id: number, name: string) => send('PATCH', `family/people/${id}`, { name });
+export const setKidSafe = (id: number, kidSafe: boolean) => send('PATCH', `family/people/${id}`, { kidSafe });
 export const setCard = (id: number, wanted: boolean) => send(wanted ? 'PUT' : 'DELETE', `family/children/${id}/card`);
 export const removeChild = (id: number) => send('DELETE', `family/children/${id}`);
 export const removeAdult = (id: number) => send('DELETE', `family/adults/${id}`);

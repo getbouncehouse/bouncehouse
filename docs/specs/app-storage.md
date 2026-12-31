@@ -10,10 +10,10 @@ A document of an app (see "Apps") has `window.bounce`:
 | Member | Contract |
 |---|---|
 | `version` | `1`. |
-| `player.id` | 32 hex digits. Stable for one profile in one app, different in every other app, and never an ID the store keeps. |
-| `player.color` | The profile's color, as `#rrggbb` in lowercase. |
-| `player.avatar` | The profile's avatar: exactly one grapheme cluster. |
-| `storage`, `shared` | This profile's entries for this app, and the computer's. Each has the five methods below. |
+| `player.id` | 32 hex digits. Stable for one person in one app, different in every other app, and never an ID the store keeps. |
+| `player.color` | The person's color, as `#rrggbb` in lowercase. |
+| `player.avatar` | The person's avatar: exactly one grapheme cluster. |
+| `storage`, `shared` | This person's entries for this app, and the computer's. Each has the five methods below. |
 | `get(key)` | Resolves to the value, or `undefined` when the key has none. |
 | `set(key, value)` | Resolves once the value is durable on this device. Rejects, writing nothing, with a `DOMException` named `QuotaExceededError` over a size limit, or a `TypeError` for a bad key or value. |
 | `delete(key)` | Resolves whether or not the key had a value. |
@@ -23,14 +23,14 @@ A document of an app (see "Apps") has `window.bounce`:
 
 - **Must define `bounce` at document start, complete and frozen, as a property the page can neither write nor reconfigure** (rationale).
 - **Must define `bounce` only in a top-level document inside an app's URL scope, and in that document's same-origin frames.** Every other document has no `bounce` property at all. A frame's `bounce` belongs to the top document's app whatever the frame's own URL, and is made of the frame's own window's objects.
-- **Never give an app the profile's nickname, or anything about the profile beyond the three `player` members.**
+- **Never give an app the person's nickname, or anything about them beyond the three `player` members.**
 - **Never call `onChange` for a document's own writes.** A frame and its top document are two documents, and hear each other.
-- **Must reload every pane on a profile that shows an app when that profile's color or avatar changes**, so `player` is never stale. A nickname change reloads nothing.
+- **Must reload every pane a person is in that shows an app when their color or avatar changes**, so `player` is never stale. A nickname change reloads nothing.
 - **Never change what an existing member means.** A new capability is a new member; there are no transactions, queries or messaging.
 - **Must reject every call with an `Error` once the document's URL is outside its app's scope**, as after `history.pushState`.
 - **Must keep `sdk/bounce.js` to this table**: outside Bounce House it defines the same object over `localStorage` with one placeholder player, and where `bounce` already exists it does nothing. `sdk/README.md` describes the API to a page's author.
 
-**Must make `player.id` from the profile's and the app's `player_key` alone** (rationale), 16 random bytes each, so that joining a family changes no player but one given to someone it already has.
+**Must make `player.id` from the person's and the app's `player_key` alone** (rationale), 16 random bytes each, so that joining a family changes no player but one given to someone it already has.
 
 Source of truth: `install` in `app/src-tauri/shim/bounce.js`; `player_id` in `crates/bounce-store/src/lib.rs`; `area` in `sdk/bounce.js`. `app/storagetest.html` exercises every member in a pane.
 
@@ -48,7 +48,7 @@ A page becomes an app by an **offer**: a top-level document outside every app ca
 
 - **Must add an app only for a page that offered, in the pane it offered from, while that pane still shows a page in the offered scope.** Nothing else adds one: not a page, and not the toolbar by itself.
 - **Must take the app's scope and title in Rust**, the scope from the origin and directory of the pane's URL and the title from its document; an offer carries nothing (rationale).
-- **Must make allowing and stopping computer-wide**: one answer covers every profile, and stopping removes the app.
+- **Must make allowing and stopping computer-wide**: one answer covers everyone, and stopping removes the app.
 - **Must say, wherever the toolbar asks, that the page will see each player's avatar and color and nothing else about them, and that the answer is a parent's.** Nothing checks that a parent answered (**storage-next**).
 - **Never copy what `sdk/bounce.js` kept in `localStorage` into the app's entries** (rationale).
 
@@ -56,18 +56,18 @@ Source of truth: `resolve` in `crates/bounce-store/src/scope.rs`; `add_app` and 
 
 ## Entries
 
-An **entry** is one stored value, addressed by app, scope (`storage` or `shared`), owner (a profile, or everyone on the computer) and key.
+An **entry** is one stored value, addressed by app, scope (`storage` or `shared`), owner (a person, or everyone on the computer) and key.
 
 | Part | Rule |
 |---|---|
 | Key | A string of 1 to 256 UTF-8 bytes, with no lone surrogate. |
 | Value | Anything `JSON.stringify` writes, kept as that text, or a `Uint8Array`. It comes back as the same kind. Another typed array or an `ArrayBuffer` is a bad value. |
-| Size | 1,048,576 bytes a value. 5 × 1,048,576 bytes per profile per app in `storage`, and per app in `shared`, counting the keys and values of entries that have a value. |
+| Size | 1,048,576 bytes a value. 5 × 1,048,576 bytes per person per app in `storage`, and per app in `shared`, counting the keys and values of entries that have a value. |
 | Metadata | Modified time, the writing device's number, none before it joined a family, and whether it is a deletion. |
 
 - **Must check keys, values and sizes in the store**, whatever the shim already refused: a page can send a call without it.
 - **Never count a deletion or a prior version against a quota.**
-- **A `shared` entry is seen by every document of the app; a `storage` entry by the app's documents in panes on its profile.** Two panes on one profile share that profile's entries, and `onChange` carries each one's writes to the other.
+- **A `shared` entry is seen by every document of the app; a `storage` entry by the app's documents in panes its person is in.** Two panes with one person share that person's entries, and `onChange` carries each one's writes to the other.
 
 Reserved: a deletion stays as a row, and every entry carries its modified time and writing device, so that devices can later merge their entries without a migration (**storage-next**).
 
@@ -80,10 +80,10 @@ One SQLite database the app owns, `store/store.sqlite3` in its local data direct
 | Record | Holds |
 |---|---|
 | Device | Its name, the split, the default category, and in a family the family's number and its own. While it joins, what the adult chose. |
-| Profile | Its number here and the family's for it, `player_key`, nickname, color, avatar, whether it is a child's, a child's card, and whether kid safe is on (`docs/specs/kid-safe.md` -> "Which profiles"). |
-| Browsing data | The identifier a profile's webviews use, which outlives the profile until it is erased. |
-| Pane | The profile it is on, or none. |
-| Site tally | Time each profile had a site open (`docs/specs/family-data.md` -> "Matching the profiles"). |
+| Person | Their number here and the family's for them, `player_key`, nickname, color, avatar, whether it is a child's, a child's card, and whether kid safe is on (`docs/specs/kid-safe.md` -> "Whose it is"). |
+| Profile | Its person, and the identifier its webviews use. It outlives the person until it is erased. |
+| Pane | The person in it, or none. |
+| Site tally | Time each person had a site open (`docs/specs/family-data.md` -> "Matching the profiles"). |
 | App | Its number, `player_key`, title and URL scope. |
 | Entry | The current value or deletion, with its metadata. |
 | Prior version | The last five values an entry had on this device. |
@@ -93,10 +93,10 @@ One SQLite database the app owns, `store/store.sqlite3` in its local data direct
 - **Never store an entry in a webview profile.**
 - **Never show an app a prior version.** Nothing reads them yet (**storage-next**).
 - **Must accept any single grapheme cluster as an avatar**, including one this system cannot draw, and reject anything longer or empty.
-- **Must create the pilot profile with the store, and any other profile only when a person adds one** (`docs/specs/panes.md` -> "Profiles") or a family has it.
-- **Must give a new profile a nickname, a color and an avatar that no profile has yet, while the built-in ones last**: `Player N`, and the first unused of `COLORS` and of `AVATARS`, which are single emoji of Unicode 9 or older (rationale).
-- **Must run on a store in memory when the store won't open, and leave the file as it was** (rationale): every pane on the pilot profile and no apps, so no page has `bounce` and `sdk/bounce.js` keeps its entries in `localStorage`; no page is offered, and adding an app or a profile or changing one is refused with an error that says saving is off. Nothing outlives the run. The toolbar says so (`docs/specs/startup.md` -> "Degraded start").
-- **Must accept as a nickname 1 to 40 characters, trimmed.** The toolbar's profile bar edits a profile's nickname, color and avatar.
+- **Must create the first person with the store, on the pilot profile, and any other only when someone adds one** (`docs/specs/panes.md` -> "Profiles") or a family has them.
+- **Must give a new person a nickname, a color and an avatar that nobody has yet, while the built-in ones last**: `Player N`, and the first unused of `COLORS` and of `AVATARS`, which are single emoji of Unicode 9 or older (rationale).
+- **Must run on a store in memory when the store won't open, and leave the file as it was** (rationale): every pane on the pilot profile and no apps, so no page has `bounce` and `sdk/bounce.js` keeps its entries in `localStorage`; no page is offered, and adding an app or a person or changing one is refused with an error that says saving is off. Nothing outlives the run. The toolbar says so (`docs/specs/startup.md` -> "Degraded start").
+- **Must accept as a nickname 1 to 40 characters, trimmed.** The toolbar's player bar edits a person's nickname, color and avatar.
 
 **Must leave a store of another version as it was, and open none of it** (`AGENTS.md` -> "Compatibility").
 
@@ -107,10 +107,10 @@ Source of truth: `Store` in `crates/bounce-store/src/lib.rs`; `Storage` in `app/
 A page's call leaves through the webview's `postMessage` channel as one Tauri command, `bounce_call`. The answer, and other documents' changes, come back as script the app evaluates in the pane's top frame, which calls `window.__bouncehouseStore`.
 
 - **Must give panes `bounce_call` and nothing else.** `app/src-tauri/capabilities/panes.json` names the pane webviews and that one permission, and no toolbar command ever joins it. An offer ("Apps") is a `bounce_call` too, the only one served outside an app.
-- **Must stamp the app and the profile in Rust, from the pane's label and its top-level URL as the message arrives**, on the main thread before any other thread touches it, and never from anything the page sends (rationale).
+- **Must stamp the app and the person in Rust, from the pane's label and its top-level URL as the message arrives**, on the main thread before any other thread touches it, and never from anything the page sends (rationale).
 - **Must refuse a call that does not carry the token issued to that pane for that app.** A token is random, made per run and again when the pane's webview is replaced, and narrows the stamp without replacing it: it keeps a document that was unloaded, or that moved its URL into another app's scope, from being taken for the app now showing (rationale).
 - **Never depend on a request the page's Content-Security-Policy can veto**: no `fetch`, no custom protocol (rationale).
-- **Must replace each pane's document-start script when an app or a profile changes**, through the webview's native handle; it runs in every frame, after the gamepad shim (rationale).
+- **Must replace each pane's document-start script when an app or a person changes**, through the webview's native handle; it runs in every frame, after the gamepad shim (rationale).
 - **Must run store work on one thread, in the order calls arrived**, so a document's calls take effect in the order it made them.
 - **Never load the storage shim into the toolbar.**
 
@@ -124,7 +124,7 @@ Source of truth: `call` in `app/src-tauri/src/storage.rs`; `DocumentScript` in `
 
 1. **Run it on macOS.** Nothing in "Bridge" has run on WKWebView; check it there with `app/storagetest.html` before a release.
 2. **A parent gate**: a parent's approval on their phone, which the toolbar waits for before it allows or stops an app. It needs a computer in a family.
-3. **Parent settings** in place of the toolbar's profile bar: an app's title and scope, a profile's role, an avatar picker whose emoji Windows 10 and macOS 14 both draw.
+3. **Parent settings** in place of the toolbar's player bar: an app's title and scope, a person's role, an avatar picker whose emoji Windows 10 and macOS 14 both draw.
 4. **Prior versions for a parent**: restore and export.
 5. **Sync** between the devices of a family ("Syncing entries"), with the second step of **family-data**.
 6. **A window a page opens** is a top-level document of its own: decide whether it has `bounce` once `docs/specs/panes.md` settles where it opens.

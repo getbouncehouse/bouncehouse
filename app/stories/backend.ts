@@ -4,7 +4,7 @@
 // docs/specs/titles.md says; nothing is counted down.
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { Category, CategoryChoice, PaneName, PaneState, ProfileSummary, Route, SplitName, ToolbarState } from '../src/api';
+import type { Category, CategoryChoice, PaneName, PaneState, PersonSummary, Route, SplitName, ToolbarState } from '../src/api';
 import { PANES, openPanes } from '../src/split';
 
 /** What a story's backend starts from, and how it answers what the fixture alone cannot. */
@@ -65,7 +65,7 @@ export function mockBackend(backend: Backend) {
     settle(state, backend.played);
     void emit('state', structuredClone(state));
   };
-  let nextProfile = 1;
+  let nextPerson = 1;
 
   mockIPC(
     (cmd, payload) => {
@@ -98,14 +98,14 @@ export function mockBackend(backend: Backend) {
         case 'remove_app':
           Object.assign(p!, { app: null, category: null, request: null, playing: null });
           break;
-        case 'switch_profile':
-          p!.profile = Number(args.profile);
+        case 'switch_person':
+          p!.person = Number(args.person);
           push();
           return true;
         case 'check_family':
           return;
-        case 'leave_profile':
-          p!.profile = null;
+        case 'leave_person':
+          p!.person = null;
           break;
         case 'start_joining':
           state.family = { joined: false, step: 'scan', url: 'https://bouncehou.se/join#a-code' };
@@ -119,27 +119,27 @@ export function mockBackend(backend: Backend) {
         case 'finish_joining':
           backend.finished?.(args.chosen as Record<string, unknown>);
           state.family = { joined: true, step: 'none' };
-          for (const each of PANES) state[each].profile = null;
+          for (const each of PANES) state[each].person = null;
           break;
         case 'ask_to_open':
-          p!.opening = { profile: Number(args.profile), url: 'https://bouncehou.se/open#a-code', error: null };
+          p!.opening = { person: Number(args.person), url: 'https://bouncehou.se/open#a-code', error: null };
           break;
         case 'cancel_opening':
           p!.opening = null;
           break;
-        case 'request_profile':
+        case 'request_person':
           return;
-        case 'add_profile': {
-          const added: ProfileSummary = { id: 100 + nextProfile, nickname: `Player ${state.profiles.length + 1}`, color: '#2c9a4b', avatar: '🐢', opens: 'click' };
-          nextProfile += 1;
-          state.profiles.push(added);
-          p!.profile = added.id;
+        case 'add_person': {
+          const added: PersonSummary = { id: 100 + nextPerson, nickname: `Player ${state.people.length + 1}`, color: '#2c9a4b', avatar: '🐢', opens: 'click' };
+          nextPerson += 1;
+          state.people.push(added);
+          p!.person = added.id;
           break;
         }
-        case 'set_profile': {
-          const profile = state.profiles.find((x) => x.id === p!.profile)!;
+        case 'set_person': {
+          const person = state.people.find((x) => x.id === p!.person)!;
           for (const key of ['nickname', 'avatar', 'color'] as const) {
-            if (typeof args[key] === 'string') profile[key] = args[key] as string;
+            if (typeof args[key] === 'string') person[key] = args[key] as string;
           }
           break;
         }

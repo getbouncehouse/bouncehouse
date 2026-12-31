@@ -36,14 +36,14 @@ mod shared {
     #[derive(Default)]
     pub struct Proxies {
         started: OnceLock<Result<Proxy, String>>,
-        /// Each profile's pass and switch, by its ID, from the first pane opened on it.
+        /// Each profile's pass and switch, by its person, from the first pane opened on it.
         passes: Mutex<HashMap<i64, (String, Switch)>>,
     }
 
     struct Proxy {
         url: Url,
         realm: String,
-        profiles: Arc<Profiles>,
+        people: Arc<Profiles>,
     }
 
     /// What a profile's webviews sign in to the proxy with.
@@ -66,16 +66,16 @@ mod shared {
         /// The proxy's address and a profile's sign-in there, with kid safe
         /// on or off, and `on_blocked` called for each connection it is
         /// refused. An error is why the proxy didn't start.
-        pub fn for_pane(&self, profile: i64, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> (Url, Result<Login, String>) {
-            (self.address(), self.login(profile, on, on_blocked))
+        pub fn for_pane(&self, person: i64, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> (Url, Result<Login, String>) {
+            (self.address(), self.login(person, on, on_blocked))
         }
 
-        fn login(&self, profile: i64, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> Result<Login, String> {
+        fn login(&self, person: i64, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> Result<Login, String> {
             let proxy = self.started().as_ref().map_err(Clone::clone)?;
             let mut passes = lock(&self.passes);
-            let (pass, switch) = passes.entry(profile).or_insert_with(|| {
+            let (pass, switch) = passes.entry(person).or_insert_with(|| {
                 let (pass, switch) = (bounce_store::new_id(), Switch::new(on));
-                proxy.profiles.add(&pass, &switch, Arc::new(on_blocked));
+                proxy.people.add(&pass, &switch, Arc::new(on_blocked));
                 (pass, switch)
             });
             switch.set(on);
@@ -83,8 +83,8 @@ mod shared {
         }
 
         /// Turns kid safe on or off for a profile, ending the connections it has open.
-        pub fn set(&self, profile: i64, on: bool) {
-            if let Some((_, switch)) = lock(&self.passes).get(&profile) {
+        pub fn set(&self, person: i64, on: bool) {
+            if let Some((_, switch)) = lock(&self.passes).get(&person) {
                 switch.set(on);
             }
         }
@@ -97,8 +97,8 @@ mod shared {
     fn start() -> Result<Proxy, String> {
         let (listener, url) = listen()?;
         let filter = Arc::new(Filter::new()?);
-        let proxy = Proxy { url, realm: bounce_store::new_id(), profiles: Arc::default() };
-        run(bounce_kidsafe::serve_shared(listener, proxy.realm.clone(), proxy.profiles.clone(), filter));
+        let proxy = Proxy { url, realm: bounce_store::new_id(), people: Arc::default() };
+        run(bounce_kidsafe::serve_shared(listener, proxy.realm.clone(), proxy.people.clone(), filter));
         Ok(proxy)
     }
 }
@@ -125,7 +125,7 @@ fn run(serving: impl Future<Output = std::io::Result<()>> + Send + 'static) {
     });
 }
 
-/// Each profile's proxy, by its ID, from the first pane opened on it.
+/// Each profile's proxy, by its person, from the first pane opened on it.
 #[cfg(target_os = "macos")]
 #[derive(Default)]
 pub struct Proxies {
@@ -139,15 +139,15 @@ impl Proxies {
     /// The address of a profile's proxy, started if it isn't running, which
     /// then calls `on_blocked` for each connection it refuses. When it won't
     /// start, where nothing listens, and why: a pane never goes around it.
-    pub fn for_pane(&self, profile: i64, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> (Url, Result<(), String>) {
+    pub fn for_pane(&self, person: i64, on: bool, on_blocked: impl Fn(&str, Why) + Send + Sync + 'static) -> (Url, Result<(), String>) {
         let mut running = lock(&self.running);
-        if let Some((url, switch)) = running.get(&profile) {
+        if let Some((url, switch)) = running.get(&person) {
             switch.set(on);
             return (url.clone(), Ok(()));
         }
         match self.start(on, on_blocked) {
             Ok((url, switch)) => {
-                running.insert(profile, (url.clone(), switch));
+                running.insert(person, (url.clone(), switch));
                 (url, Ok(()))
             }
             Err(e) => (nowhere(), Err(e)),
@@ -155,8 +155,8 @@ impl Proxies {
     }
 
     /// Turns kid safe on or off for a profile, ending the connections it has open.
-    pub fn set(&self, profile: i64, on: bool) {
-        if let Some((_, switch)) = lock(&self.running).get(&profile) {
+    pub fn set(&self, person: i64, on: bool) {
+        if let Some((_, switch)) = lock(&self.running).get(&person) {
             switch.set(on);
         }
     }

@@ -4,9 +4,9 @@ import type { ReactNode } from 'react';
 import { providerNames } from '../../../server/src/api';
 import { ProviderIcon } from '../../../server/src/ProviderIcon';
 import { Titlebar } from '../../src/Titlebar';
-import type { ProfileSummary, Whose } from '../../src/api';
+import type { PersonSummary, Whose } from '../../src/api';
 import { MatchProfiles as AppMatchProfiles } from '../../src/family/MatchProfiles';
-import { Face, NewProfile as AppNewProfile, Qr, Scan as AppScan, WhosPlaying as AppWhosPlaying } from '../../src/family/screens';
+import { Face, NewPerson as AppNewPerson, Qr, Scan as AppScan, WhosPlaying as AppWhosPlaying } from '../../src/family/screens';
 import { household } from '../fixtures';
 
 /** The saves, or with none the three sites it spent longest on. */
@@ -71,18 +71,18 @@ export const Playing = ({ person }: { person: Person }) => (
 );
 
 /** People as the app has them. Two may share a name, so each goes by their place. */
-const summaries = (people: Person[]): ProfileSummary[] =>
+const summaries = (people: Person[]): PersonSummary[] =>
   people.map((p, id) => ({ id, nickname: p.name, avatar: p.avatar, color: p.color, opens: p.adult ? 'phone' : p.card ? 'card' : 'click' }));
 
 export const WhosPlaying = ({ people }: { people: Person[] }) => <AppWhosPlaying people={summaries(people)} />;
-export const NewProfile = ({ name, email }: { name: string; email?: string }) => <AppNewProfile adult={email !== undefined} name={name} email={email} />;
+export const NewPerson = ({ name, email }: { name: string; email?: string }) => <AppNewPerson adult={email !== undefined} name={name} email={email} />;
 export const Scan = ({ opens }: { opens?: Person }) => <AppScan url={`https://bouncehou.se/${opens ? 'open' : 'join'}#an-example`} opens={opens?.name} />;
 export { AdultOrChild, Message, TypeDigits } from '../../src/family/screens';
 
 /** When these stories are, so that "today" stays today. */
 const NOW = new Date(2026, 10, 14, 17).getTime();
 
-/** `people`: those being added have no profile in the family yet. `start`: whose each profile starts as, by the two names. */
+/** `people`: those being added are not in the family yet. `start`: whose each profile starts as, by the two names. */
 export function MatchProfiles({ people, profiles, start = {} }: { people: Person[]; profiles: Person[]; start?: Record<string, string> }) {
   const known = people.filter((p) => !p.isNew).map((p, i) => ({ id: i + 1, name: p.name, avatar: p.avatar, color: p.color, isChild: !p.adult }));
   const children = people.filter((p) => p.isNew && !p.adult).map((p) => p.name);

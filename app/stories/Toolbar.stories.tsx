@@ -4,7 +4,7 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
 import { emit } from '@tauri-apps/api/event';
 import { expect, fn, waitFor, within } from 'storybook/test';
-import type { ProfileSummary, ToolbarState } from '../src/api';
+import type { PersonSummary, ToolbarState } from '../src/api';
 import { Toolbar } from '../src/Toolbar';
 import toolbarCss from '../src/toolbar.css?inline';
 import familyCss from '../src/family/family.css?inline';
@@ -76,7 +76,7 @@ export const ControllerAsMouse: Story = {
 export const OnePlayerInBothPanes: Story = { parameters: backend({ state: household({ left: pane(fox.id), right: pane(fox.id) }) }) };
 
 export const PickingAPlayer: Story = {
-  parameters: backend({ state: household({ profiles: [fox, frog, unicorn] }) }),
+  parameters: backend({ state: household({ people: [fox, frog, unicorn] }) }),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole('button', { name: /left pane player/ }));
     await expect(canvas.getByRole('dialog', { name: 'left pane player' })).toBeVisible();
@@ -259,9 +259,9 @@ export const ShowingAGrownUp: Story = {
 
 // --- A family --------------------------------------------------------------
 
-const dana: ProfileSummary = { ...fox, nickname: 'Dana', opens: 'phone' };
+const dana: PersonSummary = { ...fox, nickname: 'Dana', opens: 'phone' };
 const family = [dana, { ...frog, opens: 'card' as const }, unicorn];
-const joined = (over: Partial<ToolbarState> = {}) => household({ profiles: family, left: pane(null), right: pane(unicorn.id), family: { joined: true, step: 'none' }, ...over });
+const joined = (over: Partial<ToolbarState> = {}) => household({ people: family, left: pane(null), right: pane(unicorn.id), family: { joined: true, step: 'none' }, ...over });
 
 /** One pane asks who is playing; the other goes on. */
 export const WhosPlaying: Story = { parameters: backend({ state: joined() }) };
@@ -291,7 +291,7 @@ export const OpenAnAdult: Story = {
 };
 
 export const AnAdultSaidNo: Story = {
-  parameters: backend({ state: joined({ left: pane(null, { opening: { profile: dana.id, url: null, error: 'Can’t reach Bounce House. Check the internet, then try again.' } }) }) }),
+  parameters: backend({ state: joined({ left: pane(null, { opening: { person: dana.id, url: null, error: 'Can’t reach Bounce House. Check the internet, then try again.' } }) }) }),
 };
 
 /** Where there is no camera, as in a story's test. */
@@ -303,7 +303,7 @@ export const NoCamera: Story = {
   },
 };
 
-export const AskForAProfile: Story = {
+export const AskForAPerson: Story = {
   parameters: backend({ state: joined() }),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole('button', { name: '+ Add new profile' }));
@@ -314,7 +314,7 @@ export const AskForAProfile: Story = {
   },
 };
 
-const twoProfiles: Backend['match'] = {
+const twoPeople: Backend['match'] = {
   you: null,
   name: '',
   isAdmin: true,
@@ -329,7 +329,7 @@ const finished = fn();
 
 /** From the title bar's button to "Who's playing?", as an adult would. */
 export const SetUpAFamily: Story = {
-  parameters: backend({ state: household(), match: twoProfiles, finished }),
+  parameters: backend({ state: household(), match: twoPeople, finished }),
   play: async ({ canvas, userEvent }) => {
     finished.mockClear();
     await userEvent.click(await canvas.findByRole('button', { name: 'Set up family' }));
@@ -374,7 +374,7 @@ export const SetUpAFamily: Story = {
 export const JoinWithoutAdmin: Story = {
   parameters: backend({
     state: household({
-      family: { joined: false, step: 'match', ...twoProfiles, you: 7, name: 'Alex', isAdmin: false, people: [{ id: 7, name: 'Alex', avatar: '🐻', color: '#8a5a2b', isChild: false }, { id: 8, name: 'Mia', avatar: '🦄', color: '#9b51e0', isChild: true }], message: 'Your family changed. Match the profiles again.' },
+      family: { joined: false, step: 'match', ...twoPeople, you: 7, name: 'Alex', isAdmin: false, people: [{ id: 7, name: 'Alex', avatar: '🐻', color: '#8a5a2b', isChild: false }, { id: 8, name: 'Mia', avatar: '🦄', color: '#9b51e0', isChild: true }], message: 'Your family changed. Match the profiles again.' },
     }),
   }),
   play: async ({ canvas }) => {

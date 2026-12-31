@@ -1,5 +1,5 @@
 //! Titles: things inside an app that a parent allows one by one, such as a
-//! game file in an emulator, and the play time each profile has had with
+//! game file in an emulator, and the play time each person has had with
 //! each one, per day.
 
 use rusqlite::{OptionalExtension, params};
@@ -18,10 +18,10 @@ pub struct Title {
     /// What the app calls it: for an emulator, a hash of the game file.
     pub id: String,
     pub name: String,
-    /// How long each profile may play it a day. `None`: no limit.
+    /// How long each person may play it a day. `None`: no limit.
     /// Its own category. `None`: its app's.
     pub category: Option<Category>,
-    /// How long each profile may play it a day, on top of its category's limit. `None`: no limit of its own.
+    /// How long each person may play it a day, on top of its category's limit. `None`: no limit of its own.
     pub daily_limit_ms: Option<i64>,
 }
 
@@ -64,7 +64,7 @@ impl Store {
         Ok(row)
     }
 
-    /// Allows a title for every profile, in its own category or its app's,
+    /// Allows a title for everyone, in its own category or its app's,
     /// with a daily limit of its own or none. Allowing one that is already
     /// allowed changes its name, category and limit.
     pub fn allow_title(&mut self, app: i64, id: &str, name: &str, category: Option<Category>, daily_limit_ms: Option<i64>) -> Result<Title> {
@@ -95,30 +95,30 @@ impl Store {
         Ok(self.conn.execute("DELETE FROM title WHERE app_id = ?1 AND app_title_id = ?2", params![app, id])? > 0)
     }
 
-    /// How long a profile has played a title on a day, a `Day`.
-    pub fn played_ms(&self, app: i64, id: &str, profile: i64, day: i64) -> Result<i64> {
+    /// How long a person has played a title on a day, a `Day`.
+    pub fn played_ms(&self, app: i64, id: &str, person: i64, day: i64) -> Result<i64> {
         let ms = self
             .conn
             .query_row(
                 "SELECT d.ms FROM title_day d JOIN title t ON t.id = d.title_id
-                 WHERE t.app_id = ?1 AND t.app_title_id = ?2 AND d.profile_id = ?3 AND d.day = ?4",
-                params![app, id, profile, day],
+                 WHERE t.app_id = ?1 AND t.app_title_id = ?2 AND d.person_id = ?3 AND d.day = ?4",
+                params![app, id, person, day],
                 |r| r.get(0),
             )
             .optional()?;
         Ok(ms.unwrap_or(0))
     }
 
-    /// Adds play time for a profile on a day. Nothing for a title that is not allowed.
-    pub fn add_play_time(&mut self, app: i64, id: &str, profile: i64, day: i64, ms: i64) -> Result<()> {
+    /// Adds play time for a person on a day. Nothing for a title that is not allowed.
+    pub fn add_play_time(&mut self, app: i64, id: &str, person: i64, day: i64, ms: i64) -> Result<()> {
         if ms <= 0 {
             return Ok(());
         }
         self.conn.execute(
-            "INSERT INTO title_day (title_id, profile_id, day, ms)
+            "INSERT INTO title_day (title_id, person_id, day, ms)
              SELECT id, ?3, ?4, ?5 FROM title WHERE app_id = ?1 AND app_title_id = ?2
-             ON CONFLICT (profile_id, title_id, day) DO UPDATE SET ms = ms + excluded.ms",
-            params![app, id, profile, day, ms],
+             ON CONFLICT (person_id, title_id, day) DO UPDATE SET ms = ms + excluded.ms",
+            params![app, id, person, day, ms],
         )?;
         Ok(())
     }
@@ -135,8 +135,8 @@ mod tests {
     fn store() -> (Store, i64, i64) {
         let mut store = Store::open_in_memory().unwrap();
         let app = store.add_app("Retro", UrlScope::of_page("https://retro.example/").unwrap()).unwrap();
-        let profile = store.add_profile().unwrap();
-        (store, app.id, profile.id)
+        let person = store.add_person().unwrap();
+        (store, app.id, person.id)
     }
 
     #[test]
@@ -169,32 +169,32 @@ mod tests {
     }
 
     #[test]
-    fn play_time_adds_up_per_profile_per_day() {
-        let (mut store, app, profile) = store();
+    fn play_time_adds_up_per_person_per_day() {
+        let (mut store, app, person) = store();
         store.allow_title(app, "abc", "Game", None, None).unwrap();
-        store.add_play_time(app, "abc", profile, DAY, 1_000).unwrap();
-        store.add_play_time(app, "abc", profile, DAY, 2_500).unwrap();
-        store.add_play_time(app, "abc", profile, DAY + 1, 7).unwrap();
-        store.add_play_time(app, "abc", profile, DAY, 0).unwrap();
-        assert_eq!(store.played_ms(app, "abc", profile, DAY).unwrap(), 3_500);
-        assert_eq!(store.played_ms(app, "abc", profile, DAY + 1).unwrap(), 7);
+        store.add_play_time(app, "abc", person, DAY, 1_000).unwrap();
+        store.add_play_time(app, "abc", person, DAY, 2_500).unwrap();
+        store.add_play_time(app, "abc", person, DAY + 1, 7).unwrap();
+        store.add_play_time(app, "abc", person, DAY, 0).unwrap();
+        assert_eq!(store.played_ms(app, "abc", person, DAY).unwrap(), 3_500);
+        assert_eq!(store.played_ms(app, "abc", person, DAY + 1).unwrap(), 7);
         assert_eq!(store.played_ms(app, "abc", 99, DAY).unwrap(), 0);
         // A title nobody allowed records nothing.
-        store.add_play_time(app, "other", profile, DAY, 5).unwrap();
-        assert_eq!(store.played_ms(app, "other", profile, DAY).unwrap(), 0);
+        store.add_play_time(app, "other", person, DAY, 5).unwrap();
+        assert_eq!(store.played_ms(app, "other", person, DAY).unwrap(), 0);
     }
 
     #[test]
     fn disallowing_a_title_or_removing_its_app_forgets_it() {
-        let (mut store, app, profile) = store();
+        let (mut store, app, person) = store();
         store.allow_title(app, "abc", "Game", None, None).unwrap();
-        store.add_play_time(app, "abc", profile, DAY, 1_000).unwrap();
+        store.add_play_time(app, "abc", person, DAY, 1_000).unwrap();
         assert!(store.disallow_title(app, "abc").unwrap());
         assert!(!store.disallow_title(app, "abc").unwrap());
-        assert_eq!(store.played_ms(app, "abc", profile, DAY).unwrap(), 0);
+        assert_eq!(store.played_ms(app, "abc", person, DAY).unwrap(), 0);
 
         store.allow_title(app, "abc", "Game", None, None).unwrap();
-        store.add_play_time(app, "abc", profile, DAY, 1_000).unwrap();
+        store.add_play_time(app, "abc", person, DAY, 1_000).unwrap();
         store.remove_app(app).unwrap();
         let count = |table: &str| store.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!((count("title"), count("title_day")), (0, 0));
