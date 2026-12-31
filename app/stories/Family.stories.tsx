@@ -5,7 +5,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, within } from 'storybook/test';
 import { Sequence, sequenceCss } from './flows/Sequence';
 import {
-  AdultOrChild, Card, Computer, Family, HowToStart, Invite, Invited, MatchProfiles, Message, NewPerson, Page, Phone, Playing, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
+  AdultOrChild, ChildPage, Computer, Family, Invite, Invited, MatchProfiles, Message, NewPerson, Page, Phone, Playing, Scan, ShowDigits, SignIn, TypeDigits, WhosPlaying,
   type Person,
 } from './flows/screens';
 
@@ -132,8 +132,8 @@ export const SetUpAFamily: Story = {
         text: 'A child clicks their name unless Dana, on the phone, gives them a card.',
         screens: (
           <>
-            <Phone name={DANAS}><HowToStart name="Sam" /></Phone>
-            <Phone name={DANAS}><Card person={sam} /></Phone>
+            <Phone name={DANAS}><ChildPage person={{ ...sam, card: false }} /></Phone>
+            <Phone name={DANAS}><ChildPage person={sam} /></Phone>
           </>
         ),
         stored: [['Family', 'person 3: + card_code']],
@@ -271,7 +271,7 @@ export const WhenJoiningGoesWrong: Story = {
         screens: (
           <>
             <Computer name={PC}><Message title="That code ran out" action="Show a new QR code">Codes work for 10 minutes.</Message></Computer>
-            <Phone name={DANAS}><Page title="That code ran out">Press “Show a new QR code” on the computer, then scan it.</Page></Phone>
+            <Phone name={DANAS}><Page title="Not added" no="Your family">That code ran out. Show a new QR code on the computer.</Page></Phone>
           </>
         ),
       },
@@ -281,7 +281,7 @@ export const WhenJoiningGoesWrong: Story = {
         screens: (
           <>
             <Computer name={PC}><Message title="That’s not the number" action="Show a new QR code">Scan again to get a new one.</Message></Computer>
-            <Phone name={DANAS}><Page title="Not added">The wrong number was typed. Scan the new QR code on the computer.</Page></Phone>
+            <Phone name={DANAS}><Page title="Not added" no="Your family">That code ran out. Show a new QR code on the computer.</Page></Phone>
           </>
         ),
         stored: [['Postgres', '− pairing']],
@@ -295,7 +295,7 @@ export const WhenJoiningGoesWrong: Story = {
       {
         title: 'Someone else scanned it first',
         text: 'This is what the digits are for. The computer wants the number on the other phone, which Dana doesn’t have, so it can’t join the wrong family. Dana cancels and starts again.',
-        screens: <Phone name={DANAS}><Page title="That code is already in use">Press Cancel on the computer, then scan the new QR code.</Page></Phone>,
+        screens: <Phone name={DANAS}><Page title="Not added" no="Your family">That code is already in use. Press Cancel on the computer, then scan the new QR code.</Page></Phone>,
       },
       {
         title: 'The computer is offline',
