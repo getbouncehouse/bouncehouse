@@ -1,5 +1,9 @@
 # Gamepad routing: rationale
 
+## Routes
+
+Measured on Windows, 2026-12, with two Xbox 360 pads sharing a USB receiver and one Bluetooth Xbox pad. Swapping the sole powered 360 left the same RawGameController NonRoamableId. Both reported 045e:0000 through extended XInput capabilities. The Bluetooth pad kept its ID when its XInput slot changed. Enumeration order cannot associate identical pads. Use `scripts/controller-check.ps1` in a fresh process for each connection order.
+
 ## Device reader
 
 On Windows in December 2026, two Xbox controllers appeared in the toolbar but the controller check stayed still. During the same stick movements a separate gilrs Windows.Gaming.Input reader reported only connections while XInput returned changing positions for both pads. The player confirmed that both controllers worked in the XInput build. Microsoft documents that an app must have focus to receive Windows.Gaming.Input input (https://learn.microsoft.com/en-us/uwp/api/windows.gaming.input); focus sitting in a pane's WebView2 process is the suspected cause, not a confirmed one, and the probe itself ran in the background. XInput reads at most four controllers and does not recognize DirectInput-only devices (https://learn.microsoft.com/en-us/windows/win32/xinput/xinput-and-directinput). One reader was chosen over a build option so that every build is the one that was tested.

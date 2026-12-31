@@ -8,6 +8,7 @@ export type Route = 'off' | PaneName | 'all';
 export type SplitName = 'one' | 'cols2' | 'rows2' | 'cols3' | 'big-left' | 'big-right' | 'big-top' | 'big-bottom' | 'cols4' | 'grid';
 
 export interface PadSummary {
+  identity?: string | null;
   id: number;
   name: string;
   /** Where it reaches now: an open pane, all of them, or none. */
@@ -185,6 +186,8 @@ export const askToOpen = (pane: PaneName, person: number) => invoke<void>('ask_t
 export const cancelOpening = (pane: PaneName) => invoke<void>('cancel_opening', { pane });
 /** Opens the profile of the child whose card says this. */
 export const showCard = (pane: PaneName, text: string) => invoke<void>('show_card', { pane, text });
+export const onPadPress = (handler: (id: number) => void) =>
+  listen<number>('pad-press', (event) => handler(event.payload));
 export const onState = (handler: (state: ToolbarState) => void): Promise<UnlistenFn> =>
   listen<ToolbarState>('state', (event) => handler(event.payload));
 export const allowTitle = (pane: PaneName, category: Category | null, limitMinutes: number | null) =>
@@ -202,8 +205,8 @@ export const toggleScreens = () => invoke<void>('toggle_screens');
 export const closeScreens = (refocus: boolean) => invoke<void>('close_screens', { refocus });
 /** Splits the window another way, which closes the panel. */
 export const setSplit = (split: SplitName) => invoke<void>('set_split', { split });
-/** Gives a pane's bar this height, out of the pane's own room; with no pane, every bar its usual height. */
-export const growBar = (pane: PaneName | null, height: number) => invoke<void>('grow_bar', { pane, height });
+/** Gives a pane's bar this height, out of the pane's own room. Zero restores its usual height. */
+export const growBar = (pane: PaneName, height: number) => invoke<void>('grow_bar', { pane, height });
 /** Moves the panes down while the toolbar shows what isn't working. */
 export const showReport = (open: boolean) => invoke<void>('show_report', { open });
 /** Opens the issue search for a problem's code in the system browser. */

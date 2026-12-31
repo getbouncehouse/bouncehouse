@@ -183,9 +183,8 @@ impl Layout {
     /// The panes and their bars share what is under the title bar, and under
     /// the report while it shows, as the split says, with no gap: what does
     /// not divide goes to the ones further left and up. Each pane's bar is
-    /// along the top or bottom of its part, `BAR_HEIGHT` high but for the one
-    /// `grown` names. Never negative.
-    pub fn new(width: f64, height: f64, report: bool, grown: Option<(Pane, f64)>, split: Split) -> Layout {
+    /// along the top or bottom of its part, at least `BAR_HEIGHT` high where space permits.
+    pub fn new(width: f64, height: f64, report: bool, grown: [f64; Pane::COUNT], split: Split) -> Layout {
         let width = width.max(0.0);
         let height = height.max(0.0);
         let top = (TITLEBAR_HEIGHT + if report { REPORT_HEIGHT } else { 0.0 }).min(height);
@@ -196,7 +195,7 @@ impl Layout {
             let at = |size: f64, part: f64| (size * part / 12.0).ceil().min(size);
             let (x, y) = (at(width, *x0), at(shared, *y0));
             let part = at(shared, *y1) - y;
-            let bar = grown.filter(|(p, _)| *p == pane).map_or(BAR_HEIGHT, |(_, h)| h.max(BAR_HEIGHT)).min(part);
+            let bar = grown[pane.index()].max(BAR_HEIGHT).min(part);
             let above = if split.bar_at_bottom(pane) { 0.0 } else { bar };
             panes[pane.index()] = Rect { x, y: top + y + above, width: at(width, *x1) - x, height: part - bar };
         }
@@ -282,7 +281,7 @@ mod tests {
     use super::*;
 
     fn plain(width: f64, height: f64, split: Split) -> Layout {
-        Layout::new(width, height, false, None, split)
+        Layout::new(width, height, false, [0.0; Pane::COUNT], split)
     }
 
     /// The top of what the panes and their bars share.
@@ -317,17 +316,18 @@ mod tests {
 
     #[test]
     fn a_report_moves_the_panes_down_and_a_grown_bar_shrinks_only_its_own() {
-        let l = Layout::new(1280.0, 800.0, true, None, Split::Columns2);
+        let l = Layout::new(1280.0, 800.0, true, [0.0; Pane::COUNT], Split::Columns2);
         assert_eq!(l.pane(Pane::Left).y, TOP + REPORT_HEIGHT + BAR_HEIGHT);
-        assert_eq!(Layout::new(1280.0, 200.0, true, None, Split::Columns2).pane(Pane::Left).height, 0.0);
-        let (was, l) = (plain(1280.0, 800.0, Split::Grid), Layout::new(1280.0, 800.0, false, Some((Pane::Third, 148.0)), Split::Grid));
+        assert_eq!(Layout::new(1280.0, 200.0, true, [0.0; Pane::COUNT], Split::Columns2).pane(Pane::Left).height, 0.0);
+        let (was, l) = (plain(1280.0, 800.0, Split::Grid), Layout::new(1280.0, 800.0, false, [0.0, 0.0, 148.0, 0.0], Split::Grid));
         assert_eq!((l.pane(Pane::Third).y, l.pane(Pane::Third).height), (was.pane(Pane::Third).y, was.pane(Pane::Third).height - 100.0));
         assert_eq!(l.pane(Pane::Fourth), was.pane(Pane::Fourth));
-        let l = Layout::new(1280.0, 800.0, false, Some((Pane::Left, 148.0)), Split::Grid);
+        let l = Layout::new(1280.0, 800.0, false, [148.0, 0.0, 118.0, 0.0], Split::Grid);
         assert_eq!((l.pane(Pane::Left).y, l.pane(Pane::Left).height), (TOP + 148.0, was.pane(Pane::Left).height - 100.0));
+        assert_eq!(l.pane(Pane::Third).height, was.pane(Pane::Third).height - 70.0);
         // Never thinner than a bar, nor taller than the pane's part.
-        assert_eq!(Layout::new(1280.0, 800.0, false, Some((Pane::Left, 1.0)), Split::Grid), was);
-        assert_eq!(Layout::new(1280.0, 800.0, false, Some((Pane::Left, 9e9)), Split::Grid).pane(Pane::Left).height, 0.0);
+        assert_eq!(Layout::new(1280.0, 800.0, false, [1.0, 0.0, 0.0, 0.0], Split::Grid), was);
+        assert_eq!(Layout::new(1280.0, 800.0, false, [9e9, 0.0, 0.0, 0.0], Split::Grid).pane(Pane::Left).height, 0.0);
     }
 
     #[test]

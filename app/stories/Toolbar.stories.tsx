@@ -9,6 +9,7 @@ import { Toolbar } from '../src/Toolbar';
 import toolbarCss from '../src/toolbar.css?inline';
 import familyCss from '../src/family/family.css?inline';
 import { mockBackend, type Backend } from './backend';
+import { dragPad } from './dragPad';
 import { pagesCss } from './pages';
 import { fox, frog, game, household, pane, problem, retro, unicorn } from './fixtures';
 
@@ -38,6 +39,60 @@ export const TwoPlayers: Story = { parameters: backend({ state: household() }) }
 
 export const NoController: Story = { parameters: backend({ state: household({ pads: [] }) }) };
 
+export const GlobalControllers: Story = {
+  parameters: backend({ state: household({ pads: [
+    { id: 0, name: 'Xbox Controller', route: 'left', pointer: false },
+    { id: 1, name: 'Xbox Controller', route: 'right', pointer: false },
+    { id: 2, name: 'Xbox Controller', identity: 'device-045e-0b13-story', route: 'all', pointer: false },
+  ] }) }),
+  play: async ({ canvas, userEvent }) => {
+    const toggle = await canvas.findByRole('button', { name: 'Controllers' });
+    await userEvent.click(toggle);
+    const panels = () => canvas.queryAllByRole('region', { name: /controllers$/ });
+    await expect(panels()).toHaveLength(2);
+    for (const panel of panels()) {
+      await expect(within(panel).getAllByRole('group', { name: 'Xbox Controller' })).toHaveLength(2);
+    }
+    const shared = panels().map((panel) => within(panel).getAllByRole('group', { name: 'Xbox Controller' })[1]);
+    const family = (group: HTMLElement) => within(group).getByRole('combobox', { name: 'Controller family' });
+    await userEvent.selectOptions(family(shared[0]), 'Xbox One');
+    await expect(family(shared[1])).toHaveValue('Xbox One');
+    await userEvent.selectOptions(family(shared[0]), '');
+    await emit('pad-press', 2);
+    await waitFor(() => expect(shared[1]).toHaveClass('lit'));
+    await expect(shared[0]).toHaveClass('lit');
+    const first = within(panels()[0]).getAllByRole('group', { name: 'Xbox Controller' })[0];
+    await dragPad(userEvent, first, () => panels()[1]);
+    await waitFor(() => expect(within(panels()[1]).getAllByRole('group', { name: 'Xbox Controller' })).toHaveLength(3));
+    await expect(within(panels()[0]).getAllByRole('group', { name: 'Xbox Controller' })).toHaveLength(1);
+    await userEvent.keyboard('{Escape}');
+    await expect(panels()).toHaveLength(0);
+    await userEvent.click(toggle);
+  },
+};
+
+export const DragControllers: Story = {
+  parameters: backend({ state: household({ pads: [
+    { id: 0, name: 'Shared', route: 'all', pointer: false },
+    { id: 1, name: 'Spare', route: 'off', pointer: false },
+  ] }) }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Controllers' }));
+    const [left, right] = canvas.getAllByRole('region', { name: /controllers$/ });
+    async function move(name: string, to: HTMLElement | string) {
+      const source = within(left).getByRole('group', { name });
+      await dragPad(userEvent, source, () => typeof to === 'string' ? canvas.getByText(to) : to);
+    }
+    await move('Spare', canvas.getByRole('button', { name: 'Done' }));
+    await expect(within(left).getByText('Unassigned')).toBeVisible();
+    await move('Spare', right);
+    await expect(await within(right).findByRole('group', { name: 'Spare' })).toBeVisible();
+    await move('Shared', right);
+    await waitFor(() => expect(within(left).queryByRole('group', { name: 'Shared' })).toBeNull());
+    await expect(within(right).getByRole('group', { name: 'Shared' })).toBeVisible();
+  },
+};
+
 export const ManyControllers: Story = {
   parameters: backend({
     state: household({
@@ -51,7 +106,8 @@ export const ManyControllers: Story = {
   }),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole('button', { name: 'right pane controllers: DualSense Wireless Controller, 8BitDo SN30 Pro' }));
-    await expect(within(canvas.getByRole('group', { name: 'Nintendo Switch Pro Controller' })).getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(canvas.getByText('Unassigned')).toBeVisible();
+    await expect(canvas.getByRole('group', { name: 'Nintendo Switch Pro Controller' })).toBeVisible();
   },
 };
 

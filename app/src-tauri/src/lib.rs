@@ -4,6 +4,8 @@
 //! docs/specs/startup.md.
 
 mod alert;
+#[cfg(windows)]
+mod controller_identity;
 mod family;
 mod gamepad;
 #[cfg(any(windows, target_os = "macos"))]
@@ -50,6 +52,7 @@ const PANEL_CHECK: Duration = Duration::from_millis(100);
 /// State shared by the commands and the gamepad thread.
 pub struct Shared {
     router: Mutex<Router>,
+    identities: Mutex<Vec<(PadId, String)>>,
     /// Each pane's pointer, while a pad there is being a mouse, and whether
     /// it is drawn.
     pointers: Mutex<[(Pointer, bool); Pane::COUNT]>,
@@ -72,8 +75,8 @@ pub struct Shared {
     temporary: Mutex<[bool; Pane::COUNT]>,
     /// Whether the toolbar shows what isn't working, over the panes' room.
     report_open: AtomicBool,
-    /// The pane whose bar has something open, and how tall that makes it.
-    grown: Mutex<Option<(Pane, f64)>>,
+    /// Each open bar reports its height independently.
+    grown: Mutex<[f64; Pane::COUNT]>,
     /// The proxies the panes' connections go through.
     #[cfg(any(windows, target_os = "macos"))]
     proxies: kidsafe::Proxies,
@@ -87,6 +90,7 @@ impl Shared {
     fn new(storage: storage::Storage) -> Shared {
         Shared {
             router: Mutex::new(Router::new()),
+            identities: Mutex::default(),
             pointers: Mutex::default(),
             layout: Mutex::new(None),
             started: Instant::now(),
@@ -101,7 +105,7 @@ impl Shared {
             problems: Mutex::new(Vec::new()),
             temporary: Mutex::default(),
             report_open: AtomicBool::new(false),
-            grown: Mutex::new(None),
+            grown: Mutex::new([0.0; Pane::COUNT]),
             #[cfg(any(windows, target_os = "macos"))]
             proxies: Default::default(),
             #[cfg(windows)]
@@ -151,10 +155,17 @@ struct PaneState {
     opening: Option<family::Opening>,
 }
 
+#[derive(Clone, Serialize)]
+struct ToolbarPad {
+    #[serde(flatten)]
+    pad: PadSummary,
+    identity: Option<String>,
+}
+
 /// What the toolbar shows.
 #[derive(Clone, Serialize)]
 struct ToolbarState {
-    pads: Vec<PadSummary>,
+    pads: Vec<ToolbarPad>,
     /// Everyone, oldest first.
     people: Vec<storage::PersonSummary>,
     /// Each pane by its name: while it is closed, who is in it and nothing of a page.
@@ -178,6 +189,13 @@ struct ToolbarState {
 
 fn toolbar_state(shared: &Shared) -> ToolbarState {
     let pads = lock(&shared.router).pads();
+    let pads = {
+        let identities = lock(&shared.identities);
+        pads.into_iter().map(|pad| {
+            let identity = identities.iter().find(|(id, _)| *id == pad.id).map(|(_, key)| key.clone());
+            ToolbarPad { pad, identity }
+        }).collect()
+    };
     let urls = lock(&shared.urls).clone();
     let temporary = *lock(&shared.temporary);
     let state = |pane: Pane| {
@@ -267,11 +285,13 @@ fn show_report<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, op
 }
 
 /// Gives a pane's bar the height what is open in it needs, out of that pane's
-/// own room; with no pane, every bar is its usual height again.
+/// own room. Zero restores that pane's usual bar.
 #[tauri::command]
-fn grow_bar<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: Option<String>, height: f64) -> Result<(), String> {
-    let grown = pane.map(|pane| parse_pane(&pane)).transpose()?.filter(|_| height.is_finite()).map(|pane| (pane, height));
-    if std::mem::replace(&mut *lock(&shared.grown), grown) != grown
+fn grow_bar<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, height: f64) -> Result<(), String> {
+    let index = parse_pane(&pane)?.index();
+    let height = if height.is_finite() { height } else { 0.0 };
+    let previous = std::mem::replace(&mut lock(&shared.grown)[index], height);
+    if previous != height
         && let Some(window) = app.get_window(WINDOW)
     {
         apply_layout(&window, &shared).map_err(|e| e.to_string())?;

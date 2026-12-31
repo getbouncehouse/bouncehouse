@@ -4,11 +4,13 @@
 
 ## Window
 
-One native window holds a child webview for the **toolbar**, which fills it, and over that one for each of up to four **panes**: `left`, `right`, `third` and `fourth`, in the order a split opens them. Each is its own webview, so a game is a top-level page in its own view, never a frame of the app's page.
+One window holds a full-window **toolbar** webview beneath up to four **panes**: `left`, `right`, `third` and `fourth`, in the order a split opens them. Each is its own webview, so a game is a top-level page in its own view, never a frame of the app's page.
 
 - **Must lay out from `Layout::new` on every resize and scale change**: the panes split what is under the title bar ("Screens"), each with its **bar**, and move down while the toolbar shows a problem (`docs/specs/startup.md` -> "Telling a parent").
 - **Must put a pane's bar on that pane's own edge**: along its top if the pane touches the top of the window, along its bottom if not. The bar has the pane's player, its address and the pads that reach it.
-- **Must open what a bar opens in that bar**, taking the room from that pane alone: its players, a question about its page, and the routes of every pad.
+- **Must keep players and page questions in their own pane's bar.**
+- **Must toggle Controllers globally** from the title bar or any pane. Each bar expands within its pane. The first lists unassigned pads too.
+- **Must route manually only by dragging** to a pane, all screens or unassigned. Other drops preserve routes.
 - **Must add the toolbar's webview before any pane's**: a webview added later covers it.
 - **Must draw the title bar in the toolbar**, with its controls at the right. A Mac draws its own window buttons over the left; on Windows the window is undecorated and the title bar has the buttons.
 - **Must give the window the system's title bar when the toolbar can't open**, so it can still be moved and closed.

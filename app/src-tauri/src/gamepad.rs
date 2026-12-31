@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use bounce_input::{Changed, InputEvent, PadId, Pane, Router};
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Emitter, EventTarget, Runtime};
 
 use crate::Shared;
 use crate::problems::{Code, Problem, forced, lock, panic_message};
@@ -123,6 +123,18 @@ fn release_all<R: Runtime>(app: &AppHandle<R>, shared: &Shared) {
     crate::drive_pointers(app, shared, false);
 }
 
+#[cfg(windows)]
+fn refresh_identities(shared: &Shared) -> bool {
+    let pads = lock(&shared.router).pads();
+    let identities = crate::controller_identity::identify(&pads);
+    let mut current = lock(&shared.identities);
+    if *current == identities {
+        return false;
+    }
+    *current = identities;
+    true
+}
+
 /// Reads pads until it fails.
 fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert::Infallible, String> {
     forced("pads")?;
@@ -140,7 +152,11 @@ fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert:
             pads_changed = true;
         }
     }
+    #[cfg(windows)]
+    let mut recheck = pads_changed.then(Instant::now);
     if pads_changed {
+        #[cfg(windows)]
+        refresh_identities(shared);
         crate::notify_toolbar(app, shared);
     }
     if forced("pads-panic").is_err() {
@@ -153,10 +169,15 @@ fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert:
     loop {
         let mut changed = Changed::NONE;
         let pads = lock(&shared.router).pads();
+        let mut topology_changed = false;
         let wait = if crate::pointers_moving(shared) { POINTER_INTERVAL } else { RESEND_INTERVAL };
         let mut next = gilrs.next_event_blocking(Some(wait));
         while let Some(event) = next {
             let pad = pad_id(event.id);
+            topology_changed |= matches!(event.event, EventType::Connected | EventType::Disconnected);
+            if matches!(event.event, EventType::ButtonPressed(..)) {
+                let _ = app.emit_to(EventTarget::webview(crate::TOOLBAR), "pad-press", pad.0);
+            }
             let events = match event.event {
                 EventType::Connected => vec![connected(&gilrs, event.id)],
                 EventType::Disconnected => vec![InputEvent::Disconnected { pad }],
@@ -195,7 +216,19 @@ fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert:
             last_push = now;
         }
         // One came, went, or was made a mouse from its own buttons.
-        if lock(&shared.router).pads() != pads {
+        // Windows enumerates raw devices asynchronously. Recheck on the
+        // normal reader loop without sleeping through any input.
+        #[cfg(windows)]
+        {
+            if topology_changed {
+                recheck = Some(now);
+                refresh_identities(shared);
+            } else if recheck.is_some_and(|start| now - start >= Duration::from_secs(2)) {
+                recheck = None;
+                topology_changed = refresh_identities(shared);
+            }
+        }
+        if topology_changed || lock(&shared.router).pads() != pads {
             crate::notify_toolbar(app, shared);
         }
         let since = Instant::now() - now;

@@ -11,6 +11,7 @@ import type { Platform } from '../src/Titlebar';
 import { Toolbar } from '../src/Toolbar';
 import toolbarCss from '../src/toolbar.css?inline';
 import { mockBackend } from './backend';
+import { dragPad } from './dragPad';
 import { pagesCss } from './pages';
 import { fox, frog, game, household, pane, retro, robot, unicorn } from './fixtures';
 
@@ -88,7 +89,8 @@ export const OneScreen: Story = {
     await expect(canvas.queryByRole('dialog')).toBeNull();
     await expect(canvas.getAllByRole('textbox')).toHaveLength(1);
     await userEvent.click(canvas.getByRole('button', { name: /pane controllers/ }));
-    for (const on of canvas.getAllByRole('button', { name: 'On' })) await expect(on).toHaveAttribute('aria-pressed', 'true');
+    await expect(canvas.queryByText('Unassigned')).toBeNull();
+    await expect(canvas.getAllByRole('button', { name: 'Use as a mouse' })).toHaveLength(4);
   },
 };
 
@@ -97,14 +99,15 @@ export const OffAndOnWithOneScreen: Story = {
   args: { split: 'one' },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole('button', { name: /pane controllers/ }));
-    const pad = () => within(canvas.getByRole('group', { name: 'DualSense Wireless Controller' }));
-    await userEvent.click(pad().getByRole('button', { name: 'Off' }));
-    await waitFor(() => expect(pad().getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true'));
-    await userEvent.click(pad().getByRole('button', { name: 'On' }));
+    const pad = () => canvas.getByRole('group', { name: 'DualSense Wireless Controller' });
+    await dragPad(userEvent, pad(), () => canvas.getByText('Unassign'));
+    await expect(await canvas.findByText('Unassigned')).toBeVisible();
+    await dragPad(userEvent, pad(), () => canvas.getByRole('region', { name: /controllers$/ }));
+    await waitFor(() => expect(canvas.queryByText('Unassigned')).toBeNull());
     await userEvent.click(canvas.getByRole('button', { name: '1 screen' }));
     await userEvent.click(await canvas.findByRole('button', { name: 'Side by side' }));
-    await waitFor(() => expect(pad().getByRole('button', { name: 'L' })).toHaveAttribute('aria-pressed', 'true'));
-    await expect(pad().getByRole('button', { name: 'Both' })).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(canvas.getByRole('button', { name: /left pane controllers:.*DualSense/ })).toBeVisible());
+    await expect(canvas.queryByRole('button', { name: /right pane controllers:.*DualSense/ })).toBeNull();
   },
 };
 
@@ -183,8 +186,8 @@ export const FourControllers: Story = {
   args: { split: 'grid' },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole('button', { name: /screen 2 controllers/ }));
-    const pad = within(canvas.getByRole('group', { name: '8BitDo SN30 Pro' }));
-    await userEvent.click(pad.getByRole('button', { name: 'All' }));
-    await waitFor(() => expect(pad.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true'));
+    const pad = canvas.getByRole('group', { name: '8BitDo SN30 Pro' });
+    await dragPad(userEvent, pad, () => canvas.getByText('All screens'));
+    await waitFor(() => expect(canvas.getAllByRole('group', { name: '8BitDo SN30 Pro' })).toHaveLength(4));
   },
 };
