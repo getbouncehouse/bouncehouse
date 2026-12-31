@@ -39,7 +39,7 @@ Source of truth: `server/migrations/001_family.sql`; `Family` in `server/worker/
 - **Must take a press before a phone that is already signed in shows digits**, so that opening a link starts nothing.
 - **Must keep a pairing for the first adult whose phone shows its digits**, and refuse anyone else who scans it.
 - **Never tell the computer the digits**, only that a phone shows them.
-- **Must end a pairing after 10 minutes**, which begin again once, when the digits are right.
+- **Must end a pairing after 10 minutes**, which begin again when the digits are right and whenever a finish finds the family changed, to match again.
 - **Never make a family before the adult finishes**, so that giving up leaves an adult free to join another.
 - **Must answer a computer that finishes twice as the first time**, adding nothing, for 30 days: the answer it lost has the family's number.
 - **Must refuse to finish unless the family is exactly the one the adult was shown**, so that they match again. Two computers set up side by side would otherwise add each child twice.
@@ -81,7 +81,7 @@ On the computer, which syncs at start, after a change, when someone signs in or 
 - **Must sync before a profile opens, and wait at most two seconds for it**: a card an adult has just made or replaced counts at once, and with no internet what is here decides.
 - **Must have one sync under way at a time**, and apply only its whole answer: an older answer arriving late would delete a new child's saves.
 - **Must take the server's answer as it is**, except a look changed while it was on its way, and remove a person it does not list, with their profile. A computer in a family never adds one.
-- **Must erase the family only when the server says `removed`**, never for an error, a missing token or no internet: every person, profile, app, `shared` entry and limit. It starts again with a new person, whose profile has a new identifier, since the old one may still be on disk.
+- **Must erase the family only when the server says `removed`**, never for an error, a missing token or no internet: every person, profile, app, `shared` entry and limit. It takes back the system's name for itself, and starts again with a new person, whose profile has a new identifier, since the old one may still be on disk.
 - **Must keep trying to erase a profile that was in use** (rationale).
 - **Must keep the computer's token in the system's keychain**, under the bundle identifier (`docs/specs/build.md` -> "Identifiers").
 - **Must keep a development server's families apart from the real one's**: `BOUNCEHOUSE_SERVER` names one, in development builds only, and with it the store and the token go by other names.
