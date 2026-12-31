@@ -14,3 +14,8 @@ minimumReleaseAgeExclude:
   - pgstencil
   - "@pgstencil/*"
   - selfie.dev
+overrides:
+  # GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234: miniflare pins ws 8.23.1. Remove once miniflare depends on ws 8.23.2 or later.
+  "miniflare>ws": 8.23.2
+  # GHSA-ph72-6qx5-m2gq: node-pg-migrate 9 takes glob ~14.0.0, and the fix is only in 15. Remove once node-pg-migrate accepts glob 15.0.5 or later.
+  "node-pg-migrate>glob": ^15.0.5
