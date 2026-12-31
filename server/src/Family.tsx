@@ -37,21 +37,24 @@ function Page({ title, children, yes, no = 'Cancel', danger, busy, onYes, onNo }
   );
 }
 
-/** Loads once, and shows what the server says when it can't. */
+/** Loads once, and shows what the server says when it can't. `poll` loads it again, and only the server's own no ends that. */
 function useLoaded<T>(load: () => Promise<T>) {
   const [value, setValue] = useState<T>();
   const [failed, setFailed] = useState('');
-  const reload = useCallback(async () => {
+  // Each page is made for one code, so what it loads never changes.
+  const get = useCallback(async (isPoll: boolean) => {
     try {
       setValue(await load());
       setFailed('');
     } catch (error) {
+      if (isPoll && !(error instanceof ShownError && error.isAnswer)) return;
       setFailed(error instanceof ShownError ? error.message : 'That did not work. Try again.');
     }
-    // Each page is made for one code, so what it loads never changes.
   }, []);
+  const reload = useCallback(() => get(false), [get]);
+  const poll = useCallback(() => get(true), [get]);
   useEffect(() => void reload(), [reload]);
-  return { value, failed, reload, setValue };
+  return { value, failed, reload, poll, setValue };
 }
 const Loading = () => <p role="status">Loading…</p>;
 
@@ -64,14 +67,14 @@ interface ErrandProps extends Shared {
 }
 
 function JoinComputer({ code, done, act, busy }: ErrandProps) {
-  const { value: pairing, failed, reload, setValue } = useLoaded<Pairing>(() => getPairing(code));
+  const { value: pairing, failed, poll, setValue } = useLoaded<Pairing>(() => getPairing(code));
   useEnded(!!failed || pairing?.state === 'joined');
   const watching = pairing?.state === 'claimed' || pairing?.state === 'verified';
   useEffect(() => {
     if (!watching || failed) return;
-    const timer = setInterval(() => document.visibilityState === 'visible' && void reload(), 2000);
+    const timer = setInterval(() => document.visibilityState === 'visible' && void poll(), 2000);
     return () => clearInterval(timer);
-  }, [watching, failed, reload]);
+  }, [watching, failed, poll]);
   if (failed) return <Page title="Not added" no="Your family" onNo={done}>{failed}</Page>;
   if (!pairing) return <Loading />;
   const { computer, digits } = pairing;

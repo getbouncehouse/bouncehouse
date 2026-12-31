@@ -1,6 +1,6 @@
 // What a family does as days pass, on Node's SQLite with a clock of its own.
 import { expect, test } from 'vitest';
-import { Family, randomCode } from '../worker/family.ts';
+import { Family, MOST_PEOPLE, randomCode } from '../worker/family.ts';
 import { nodeStorage } from '../worker/local-families.ts';
 
 const HOUR = 3_600_000;
@@ -99,7 +99,28 @@ test('a sync with no news writes nothing, and asking about no family stores noth
 
 test('a removed child’s number is never used again', () => {
   const { one } = family();
-  const first = one.addChild('Sam');
+  const first = one.addChild('Sam')!;
   expect(one.removeChild(first)).toBe(true);
   expect(one.addChild('Leo')).toBeGreaterThan(first);
+});
+
+test('a full family takes nobody more, until there is room', () => {
+  const { one, tokenHash } = family();
+  const join = (children: number) => one.join({
+    tokenHash: randomCode(32), name: 'Laptop', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, changed: [],
+    children: Array.from({ length: children }, () => ({ playerKey: randomCode(), name: 'Mia', avatar: '🦄', color: 1 })),
+    known: one.people([]).map((person) => person.id),
+  });
+  while (one.people([]).length < MOST_PEOPLE - 1) one.addChild('Sam');
+  expect(join(2)).toEqual({ state: 'full' });
+  expect(one.people([])).toHaveLength(MOST_PEOPLE - 1);
+  expect(join(1)).toMatchObject({ state: 'joined' });
+  expect(one.addChild('Leo')).toBeNull();
+  // A computer still joins, adding nobody.
+  expect(join(0)).toMatchObject({ state: 'joined' });
+  one.request(tokenHash, 'Leo', null);
+  const [request] = one.overview([]).requests;
+  expect(one.answer(request!.id, true)).toEqual({ state: 'full' });
+  one.removeChild(one.people([]).at(-1)!.id);
+  expect(one.answer(request!.id, true)).toEqual({ state: 'done' });
 });

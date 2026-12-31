@@ -8,7 +8,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { EmailSender } from 'pgstencil/email';
 import { connectDatabase } from 'pgstencil/postgres';
-import { randomCode, type Adult, type NewPerson, type Sync } from './family.ts';
+import { MOST_PEOPLE, randomCode, type Adult, type NewPerson, type Sync } from './family.ts';
 import { invitationEmail, requestEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
 
@@ -31,6 +31,9 @@ interface Member extends Adult {
 type Db = Kysely<unknown> | Transaction<unknown>;
 type Vars = { Variables: { services: FamilyServices; db: Kysely<unknown> } };
 type Ctx = Context<Vars>;
+
+/** What a list of a family's people may hold: a few more, since two people added at once can both find the last place. */
+const MOST_LISTED = MOST_PEOPLE + 20;
 
 /** A refusal, with a message that can be shown as it is. */
 class Refused extends Error {
@@ -124,6 +127,7 @@ async function member(c: Ctx): Promise<Member> {
   return found;
 }
 const onlyAdmins = () => new Refused(403, 'Only an admin of the family can do that.', 'admin');
+const full = () => new Refused(409, `That family is full. It can have ${MOST_PEOPLE} people.`, 'full');
 async function admin(c: Ctx): Promise<Member> {
   const found = await member(c);
   if (!found.isAdmin) throw onlyAdmins();
@@ -177,6 +181,7 @@ function invitee(value: unknown): Invitee {
 /** Sends an invitation, or a new link in place of an earlier one to the same address. One that can't be sent is gone. */
 async function invite(c: Ctx, by: Member, to: Invitee) {
   const { services, db } = c.var;
+  if (!(await services.family(by.familyId).hasRoom())) throw full();
   if (!(await services.family(by.familyId).mayEmail('invitation')))
     throw new Refused(429, 'That’s a lot of invitations for one day. Try again tomorrow.');
   const code = randomCode(32);
@@ -278,8 +283,8 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const system = systemOf(input);
     const you = input.you === null || input.you === undefined ? null : person(input.you);
     const children = list(input.children, 20, person);
-    const known = list(input.known, 100, (one) => number(one));
-    const changed = list(input.changed, 100, (value) => {
+    const known = list(input.known, MOST_LISTED, (one) => number(one));
+    const changed = list(input.changed, MOST_LISTED, (value) => {
       const one = object(value);
       return { id: number(one.id), name: nameOf(one.name), ...look(one) };
     });
@@ -317,10 +322,10 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       changed,
       known,
     });
-    if (answer.state === 'changed') {
+    if (answer.state === 'changed' || answer.state === 'full') {
       // Not joined after all, so the adult can match again.
       await sql`UPDATE pairing SET family_id = NULL, expires_at = now() + interval '10 minutes' WHERE token_hash = ${token}`.execute(c.var.db);
-      throw new Refused(409, 'Your family has changed. Match the profiles again.', 'changed');
+      throw answer.state === 'full' ? full() : new Refused(409, 'Your family has changed. Match the profiles again.', 'changed');
     }
     const { state: _, ...result } = joined(answer);
     // The computer has joined whatever happens to these: it hears who to invite again.
@@ -348,7 +353,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
 
   app.post('/api/computer/sync', async (c) => {
     const { token, input, family } = await computer(c);
-    const changed: Sync['changed'] = list(input.changed, 100, (value) => {
+    const changed: Sync['changed'] = list(input.changed, MOST_LISTED, (value) => {
       const one = object(value);
       return { id: number(one.id), ...look(one), lastChangedMs: number(one.lastChangedMs, 0, Number.MAX_SAFE_INTEGER) };
     });
@@ -457,7 +462,9 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
 
   app.post('/api/family/children', async (c) => {
     const you = await admin(c);
-    return c.json({ id: await familyOf(c, you).addChild(nameOf((await body(c)).name)) }, 201);
+    const child = await familyOf(c, you).addChild(nameOf((await body(c)).name));
+    if (child === null) throw full();
+    return c.json({ id: child }, 201);
   });
   app.patch('/api/family/people/:id', async (c) => {
     const you = await member(c);
@@ -499,6 +506,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const family = familyOf(c, you);
     const answer = await family.answer(id(c), yes);
     if (answer.state === 'gone') throw new Refused(409, 'Another admin has answered that.', 'gone');
+    if (answer.state === 'full') throw full();
     if (answer.state === 'invite') {
       await invite(c, you, { name: answer.name, email: answer.email, makesAdmin: false });
       await family.invited(id(c));
@@ -540,6 +548,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       if (await memberOf(db, user.id)) throw inFamily();
       const found = await invitation(db, code, true);
       if (!found) throw noInvitation();
+      if (!(await c.var.services.family(found.family_id).hasRoom())) throw full();
       await sql`INSERT INTO adult (family_id, user_id, name, is_admin) VALUES (${found.family_id}, ${user.id}, ${found.name}, ${found.makes_admin})`.execute(db);
       await sql`DELETE FROM invitation WHERE id = ${found.id}`.execute(db);
       return found.family_id;

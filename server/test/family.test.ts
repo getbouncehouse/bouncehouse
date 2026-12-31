@@ -277,6 +277,49 @@ async function joinedBy(server: Server, dana: Browser, makesAdmin: boolean, logi
   return { alex, alexId: adults.find((one: { name: string }) => one.name === 'Alex').id as number };
 }
 
+test('an invitation whose email can’t be sent is gone, and stops no computer joining', async () => {
+  const server = await start();
+  const { dana, danaId, miaId } = await family(server);
+  server.unreachable.add('alex@example.test');
+  const alex = { name: 'Alex', email: 'alex@example.test', makesAdmin: false };
+  const refused = await phone(dana, 'POST', '/api/family/invitations', alex);
+  expect(refused).toEqual({ status: 502, body: { message: 'The email could not be sent. Try again.' } });
+  const invitations = async () => (await phone(dana, 'GET', '/api/family')).body.invitations;
+  expect(await invitations()).toEqual([]);
+  const { pc } = await verified(server, dana, 'Kitchen laptop');
+  const sam = { name: 'Sam', email: 'sam@example.test', makesAdmin: false };
+  const joined = await pc.finish({ known: [danaId, miaId], invitations: [alex, sam] });
+  expect(joined).toMatchObject({ status: 200, body: { notInvited: ['Alex'] } });
+  expect(await invitations()).toEqual([{ name: 'Sam', email: 'sam@example.test' }]);
+});
+
+test('a full family still syncs, and refuses anyone more', async () => {
+  const server = await start();
+  const { dana, pc, familyId, danaId, miaId } = await family(server);
+  const alex = await signedIn(server, 'alex@example.test');
+  await phone(dana, 'POST', '/api/family/invitations', { name: 'Alex', email: 'alex@example.test', makesAdmin: false });
+  const code = linkIn(server.mails.at(-1)!.TextBody);
+  let known = [danaId, miaId];
+  while (known.length < 100) {
+    const { pc: another } = await verified(server, dana, 'Another');
+    const joined = await another.finish({ known, children: Array.from({ length: Math.min(20, 100 - known.length) }, () => someone('Sam')) });
+    known = (joined.body.people as Person[]).map((p) => p.id);
+  }
+  expect((await phone(dana, 'POST', '/api/family/children', { name: 'Leo' })).body.code).toBe('full');
+  expect((await phone(dana, 'POST', '/api/family/invitations', { name: 'Eve', email: 'eve@example.test', makesAdmin: false })).body.code).toBe('full');
+  expect((await phone(alex, 'POST', '/api/invitation/accept', { code })).body.code).toBe('full');
+  expect((await phone(alex, 'GET', '/api/family')).body).toBeNull();
+  const { people } = (await pc.sync(familyId)).body;
+  expect((await pc.sync(familyId, people)).body.people).toHaveLength(100);
+  // One too many children is not joined, and the same computer can match again.
+  const { pc: late } = await verified(server, dana, 'Late');
+  expect((await late.finish({ known, children: [someone('Leo')] })).body.code).toBe('full');
+  expect((await late.finish({ known })).status).toBe(200);
+  // Room again, and the invitation still works.
+  await phone(dana, 'DELETE', `/api/family/children/${miaId}`);
+  expect((await phone(alex, 'POST', '/api/invitation/accept', { code })).status).toBe(200);
+});
+
 test('only an admin adds or deletes people', async () => {
   const server = await start();
   const { dana, danaId, miaId } = await family(server);

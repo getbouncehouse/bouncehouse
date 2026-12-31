@@ -313,6 +313,11 @@ export const WhenJoiningGoesWrong: Story = {
         screens: <Computer name={PC}><Message title="Almost there">Waiting for the internet to finish.</Message></Computer>,
         stored: [['Family', 'nothing new: token_hash and player_key are unique']],
       },
+      {
+        title: 'The computer itself fails',
+        text: 'Its keychain won’t give up the token, or its store can’t be written. Asking again won’t mend that, so it forgets what Dana chose and says so. The family may list the computer already.',
+        screens: <Computer name={PC}><Message title="That didn’t work" action="Show a new QR code">Something went wrong on this computer. Try again. If your phone lists this computer in your family, remove it there first.</Message></Computer>,
+      },
     ],
   },
 };

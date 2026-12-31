@@ -386,6 +386,7 @@ export const JoinWithoutAdmin: Story = {
 
 export const WrongNumber: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'failed', why: 'wrong', message: '' } }) }) };
 export const JoiningOffline: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'failed', why: 'offline', message: '' } }) }) };
+export const JoiningFailedHere: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'failed', why: 'refused', message: 'Something went wrong on this computer. Try again. If your phone lists this computer in your family, remove it there first.' } }) }) };
 export const AlmostThere: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'finishing', waiting: true } }) }) };
 export const InvitationNotSent: Story = { parameters: backend({ state: household({ family: { joined: true, step: 'notInvited', names: ['Alex'] } }) }) };
 export const LeftTheFamily: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'left' } }) }) };

@@ -65,6 +65,8 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const REQUEST_LASTS = 7 * DAY;
 const OPENING_LASTS = 10 * MINUTE;
+/** People in a family. */
+export const MOST_PEOPLE = 100;
 /** Requests waiting in a family at once. */
 const MOST_REQUESTS = 5;
 /** What the server emails for one family in a day: to its admins, and to people they invite. */
@@ -176,7 +178,7 @@ export class Family {
    * and gets the same answer, so one that lost it can ask. `changed` means the
    * family is not the one the adult matched against.
    */
-  join(join: Join): { state: 'joined'; deviceId: number; you: number; people: Person[] } | { state: 'changed' | 'removed' } {
+  join(join: Join): { state: 'joined'; deviceId: number; you: number; people: Person[] } | { state: 'changed' | 'full' | 'removed' } {
     return this.write(() => {
       const known = this.device(join.tokenHash);
       if (known?.removed) return { state: 'removed' };
@@ -187,6 +189,8 @@ export class Family {
         const here = this.everyone().map((person) => person.id);
         const known = new Set(join.known);
         if (known.size !== here.length || here.some((id) => !known.has(id))) return { state: 'changed' };
+        const isHere = this.rows('SELECT 1 FROM person WHERE adult_id = ?', join.adult.id).length > 0;
+        if (!this.hasRoom(join.children.length + (isHere ? 0 : 1))) return { state: 'full' };
         this.addAdult(join.adult, join.you);
         for (const child of join.children) this.addPerson(child, null);
         for (const { id, name, avatar, color } of join.changed)
@@ -235,7 +239,7 @@ export class Family {
    * keeps the request, approved, until `invited` says the invitation is sent,
    * so that a failure in between can be tried again but not turned into a no.
    */
-  answer(id: number, yes: boolean): { state: 'done' } | { state: 'invite'; name: string; email: string } | { state: 'gone' } {
+  answer(id: number, yes: boolean): { state: 'done' } | { state: 'invite'; name: string; email: string } | { state: 'gone' | 'full' } {
     return this.write(() => {
       this.sweep();
       const [request] = this.rows('SELECT name, email, is_approved FROM person_request WHERE id = ?', id);
@@ -244,7 +248,8 @@ export class Family {
         this.rows('UPDATE person_request SET is_approved = 1 WHERE id = ?', id);
         return { state: 'invite', name: request.name as string, email: request.email as string };
       }
-      if (yes) this.addChild(request.name as string);
+      // The request stays, for when there is room.
+      if (yes && this.addChild(request.name as string) === null) return { state: 'full' };
       this.rows('DELETE FROM person_request WHERE id = ?', id);
       return { state: 'done' };
     });
@@ -270,8 +275,15 @@ export class Family {
     });
   }
 
-  addChild(name: string): number {
+  /** Whether this many more people fit. */
+  hasRoom(more = 1): boolean {
+    return this.everyone().length + more <= MOST_PEOPLE;
+  }
+
+  /** Their number, or null in a full family. */
+  addChild(name: string): number | null {
     return this.write(() => {
+      if (!this.hasRoom()) return null;
       const taken = this.everyone();
       const free = <T>(all: T[], used: T[]) => all.find((one) => !used.includes(one)) ?? all[taken.length % all.length]!;
       return this.addPerson(
