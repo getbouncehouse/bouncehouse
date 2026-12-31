@@ -126,15 +126,15 @@ export const SignIn = ({ computer }: { computer: string }) => (
   </>
 );
 
-/** A page that says one thing. With `yes` it asks: on a phone already signed in, nothing happens until its owner presses. */
-export const Page = ({ title, children, yes, danger = false }: { title: string; children: ReactNode; yes?: string; danger?: boolean }) => (
+/** A page that says one thing. With `yes` it asks: on a phone already signed in, nothing happens until its owner presses. `no`: the way back, Cancel when it asks. */
+export const Page = ({ title, children, yes, no = yes ? 'Cancel' : undefined, danger = false }: { title: string; children: ReactNode; yes?: string; no?: string; danger?: boolean }) => (
   <>
     <h1>{title}</h1>
     <p>{children}</p>
-    {yes && (
+    {(yes || no) && (
       <div className="actions">
-        <button type="button" className={danger ? 'secondary danger' : 'primary'}>{yes}</button>
-        <button type="button" className="secondary">Cancel</button>
+        {yes && <button type="button" className={danger ? 'secondary danger' : 'primary'}>{yes}</button>}
+        {no && <button type="button" className="secondary">{no}</button>}
       </div>
     )}
   </>
@@ -160,40 +160,19 @@ export const Invite = ({ name, email }: { name: string; email: string }) => (
       <label className="choice">
         <input type="checkbox" readOnly checked={false} />
         Admin
-        <small>Can add and delete new accounts, and change billing details</small>
+        <small>Can add and delete accounts.</small>
       </label>
       <button type="button" className="primary">Send invitation</button>
+      <button type="button" className="secondary">Back</button>
     </form>
   </>
 );
 
 /** What an invitation's link opens, once signed in. */
 export const Invited = ({ by, email }: { by: string; email: string }) => (
-  <Page title={`Join ${by}’s family?`} yes="Join">
+  <Page title={`Join ${by}’s family?`} yes="Join" no="Not now">
     You’ll join as {email}. You’ll see the family’s children and computers, and help look after them.
   </Page>
-);
-
-export const HowToStart = ({ name }: { name: string }) => (
-  <>
-    <h1>{name}</h1>
-    <form>
-      <fieldset>
-        <legend>How does {name} start playing?</legend>
-        <label className="choice">
-          <input type="radio" readOnly checked={false} />
-          Clicks their name
-          <small>Brothers and sisters can click it too, and see what {name} has been doing.</small>
-        </label>
-        <label className="choice">
-          <input type="radio" readOnly checked />
-          Shows a card
-          <small>You print it, or show it on your phone.</small>
-        </label>
-      </fieldset>
-      <button type="button" className="primary">Make the card</button>
-    </form>
-  </>
 );
 
 const People = ({ people, says }: { people: Person[]; says: (person: Person) => string }) => (
@@ -241,37 +220,56 @@ export const Family = ({ people, computers, you, asked = [] }: FamilyProps) => (
     <section className="group" aria-label="Children">
       <h2>Children</h2>
       <People people={people.filter((p) => !p.adult)} says={(p) => (p.card ? 'Shows a card' : 'Clicks their name')} />
+      {people.some((p) => p.name === you && p.admin) && <button type="button" className="link">Add a child</button>}
     </section>
-    <h2>Computers</h2>
-    <ul className="rows">
-      {computers.map(([name, seen]) => (
-        <li key={name}>
-          <span>
-            {name}
-            <small>{seen}</small>
-          </span>
-        </li>
-      ))}
-    </ul>
-    {people.some((p) => p.name === you && p.admin) && (
-      <div className="actions">
-        <button type="button" className="secondary">Add a child</button>
-      </div>
-    )}
+    <section className="group" aria-label="Computers">
+      <h2>Computers</h2>
+      <ul className="rows">
+        {computers.map(([name, seen]) => (
+          <li key={name}>
+            <span>
+              {name}
+              <small>{seen}</small>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   </>
 );
 
-export const Card = ({ person }: { person: Person }) => (
+/** A child's page, as an admin sees it: with a card once `person.card`, and otherwise the way to give them one. */
+export const ChildPage = ({ person }: { person: Person }) => (
   <>
-    <h1>{person.name}’s card</h1>
-    <p>Hold it up to the computer’s camera. A new card stops this one.</p>
-    <div className="card" style={{ borderColor: person.color }}>
-      <span style={{ fontSize: 34 }}>{person.avatar}</span>
-      <Qr text={`card ${person.name}`} size={120} />
-      <strong>{person.name}</strong>
-    </div>
+    <h1>{person.name}</h1>
+    <form>
+      <label>Name</label>
+      <input readOnly aria-label="Name" value={person.name} />
+      <button type="button" className="primary">Save name</button>
+      <button type="button" className="secondary">Back</button>
+    </form>
+    {person.card ? (
+      <>
+        <div className="card" style={{ borderColor: person.color }}>
+          <span aria-hidden="true">{person.avatar}</span>
+          <Qr text={`card ${person.name}`} size={120} />
+          <strong>{person.name}</strong>
+        </div>
+        <div className="actions">
+          <button type="button" className="primary">Print the card</button>
+          <button type="button" className="secondary">Make a new card</button>
+          <button type="button" className="secondary">Click their name instead</button>
+        </div>
+        <p>A new card stops the old one on each computer once it is online.</p>
+      </>
+    ) : (
+      <div className="actions">
+        <button type="button" className="secondary">Start playing with a card</button>
+        <p>Now {person.name} clicks their name. Brothers and sisters can click it too.</p>
+      </div>
+    )}
     <div className="actions">
-      <button type="button" className="primary">Print</button>
+      <button type="button" className="secondary danger">Remove {person.name}</button>
     </div>
   </>
 );
