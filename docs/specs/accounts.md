@@ -1,7 +1,7 @@
 # Accounts
 
 > - Owns parent sign-in in `server/`: the page and Cloudflare Worker at `https://bouncehou.se`, who counts as one account, and what may share that address.
-> - What an adult does once signed in is `docs/specs/family-data.md`. The app does not use it yet, and nothing on a computer depends on an account.
+> - What an adult does once signed in is `docs/specs/family-data.md`.
 
 ## Sign-in
 
