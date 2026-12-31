@@ -95,7 +95,7 @@ impl Store {
         Ok(self.conn.execute("DELETE FROM title WHERE app_id = ?1 AND app_title_id = ?2", params![app, id])? > 0)
     }
 
-    /// How long a person has played a title on a day, a `Day`.
+    /// How long a person has played a title on a day, counted in local days since 1970-01-01.
     pub fn played_ms(&self, app: i64, id: &str, person: i64, day: i64) -> Result<i64> {
         let ms = self
             .conn
@@ -109,14 +109,16 @@ impl Store {
         Ok(ms.unwrap_or(0))
     }
 
-    /// Adds play time for a person on a day. Nothing for a title that is not allowed.
+    /// Adds play time for a person on a day. Nothing for a title that is not
+    /// allowed, or for a person a sync has just removed.
     pub fn add_play_time(&mut self, app: i64, id: &str, person: i64, day: i64, ms: i64) -> Result<()> {
         if ms <= 0 {
             return Ok(());
         }
         self.conn.execute(
             "INSERT INTO title_day (title_id, person_id, day, ms)
-             SELECT id, ?3, ?4, ?5 FROM title WHERE app_id = ?1 AND app_title_id = ?2
+             SELECT id, ?3, ?4, ?5 FROM title
+             WHERE app_id = ?1 AND app_title_id = ?2 AND EXISTS (SELECT 1 FROM person WHERE id = ?3)
              ON CONFLICT (person_id, title_id, day) DO UPDATE SET ms = ms + excluded.ms",
             params![app, id, person, day, ms],
         )?;
@@ -198,5 +200,20 @@ mod tests {
         store.remove_app(app).unwrap();
         let count = |table: &str| store.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
         assert_eq!((count("title"), count("title_day")), (0, 0));
+    }
+
+    #[test]
+    fn time_played_by_someone_a_sync_just_removed_is_dropped() {
+        // A pane's page is left only after the store has taken the family's
+        // answer, so its last play time arrives for a person who is gone.
+        let mut store = Store::open_in_memory().unwrap();
+        let person = store.add_person().unwrap().id;
+        store.leave().unwrap();
+        let app = store.add_app("Retro", UrlScope::of_page("https://retro.example/").unwrap()).unwrap().id;
+        store.allow_title(app, "rom", "Game", None, None).unwrap();
+        store.add_play_time(app, "rom", person, DAY, 60_000).unwrap();
+        store.add_category_time(person, DAY, crate::Category::Candy, 60_000).unwrap();
+        let count = |table: &str| store.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((count("title_day"), count("category_day")), (0, 0));
     }
 }

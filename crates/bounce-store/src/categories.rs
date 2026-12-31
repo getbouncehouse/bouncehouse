@@ -116,7 +116,7 @@ impl Store {
         if changed == 0 { Err(Error::NoSuchTitle) } else { Ok(()) }
     }
 
-    /// How long a person spent on a category on a day, a `Day`.
+    /// How long a person spent on a category on a day, counted in local days since 1970-01-01.
     pub fn category_played_ms(&self, person: i64, day: i64, category: Category) -> Result<i64> {
         let ms = self
             .conn
@@ -129,12 +129,15 @@ impl Store {
         Ok(ms.unwrap_or(0))
     }
 
+    /// Adds time on a category for a person on a day. Nothing for a person a
+    /// sync has just removed.
     pub fn add_category_time(&mut self, person: i64, day: i64, category: Category, ms: i64) -> Result<()> {
         if ms <= 0 {
             return Ok(());
         }
         self.conn.execute(
-            "INSERT INTO category_day (person_id, day, category, ms) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO category_day (person_id, day, category, ms)
+             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM person WHERE id = ?1)
              ON CONFLICT (person_id, category, day) DO UPDATE SET ms = ms + excluded.ms",
             params![person, day, category.number(), ms],
         )?;
