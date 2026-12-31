@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bounce House
+Comment=A split-screen browser for playing together on one computer
+Exec=bouncehouse
+Icon=com.bouncehousebrowser.BounceHouse
+Categories=Game;
+StartupWMClass=bouncehouse
+Terminal=false

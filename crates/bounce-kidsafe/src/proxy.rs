@@ -102,8 +102,7 @@ impl Profiles {
 
 /// Serves the connections of every profile in `profiles`, for as long as it
 /// is polled. One that names none of them is asked to sign in to `realm`, and
-/// opens nothing. A plain HTTP request is passed on too, as Chromium asks a
-/// proxy for a page with no encryption by a request and not by CONNECT.
+/// opens nothing.
 pub async fn serve_shared(listener: std::net::TcpListener, realm: String, profiles: Arc<Profiles>, filter: Arc<Filter>) -> io::Result<()> {
     let realm: Arc<str> = realm.into();
     accept_each(listener, move |client| {
@@ -114,31 +113,33 @@ pub async fn serve_shared(listener: std::net::TcpListener, realm: String, profil
 
 async fn shared(mut client: TcpStream, realm: Arc<str>, profiles: Arc<Profiles>, filter: Arc<Filter>) -> io::Result<()> {
     let Ok(Ok((head, early))) = timeout(HEAD_WAIT, read_head(&mut client)).await else { return Ok(()) };
-    let text = String::from_utf8_lossy(&head);
-    let connect = connect_target(&text);
-    let Some((host, port)) = connect.or_else(|| plain_target(&text)) else { return refuse(&mut client, "405 Method Not Allowed").await };
+    if target(&String::from_utf8_lossy(&head)).is_none() {
+        return refuse(&mut client, "405 Method Not Allowed").await;
+    }
     let Some((mut on, on_blocked)) = profiles.signed_in(&head) else {
         return refuse(&mut client, &format!("407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"{realm}\"")).await;
     };
     let filter = on.borrow_and_update().then_some(&*filter);
-    let carried = async {
-        let Some(server) = open(&mut client, host, port, filter, on_blocked).await? else { return Ok(()) };
-        if connect.is_some() { join(client, server, &early).await } else { pass_on(client, server, &head, &early).await }
-    };
     tokio::select! {
-        ended = carried => ended,
+        ended = carry(client, &head, &early, filter, on_blocked) => ended,
         _ = on.changed() => Ok(()),
     }
 }
 
-/// One connection: a CONNECT request, then bytes both ways until either ends.
-/// With no filter, kid safe is off.
+/// One connection of `serve`'s. With no filter, kid safe is off.
 async fn tunnel(mut client: TcpStream, filter: Option<&Filter>, on_blocked: OnBlocked) -> io::Result<()> {
     let Ok(Ok((head, early))) = timeout(HEAD_WAIT, read_head(&mut client)).await else { return Ok(()) };
-    let head = String::from_utf8_lossy(&head);
-    let Some((host, port)) = connect_target(&head) else { return refuse(&mut client, "405 Method Not Allowed").await };
+    carry(client, &head, &early, filter, on_blocked).await
+}
+
+/// A CONNECT request, then bytes both ways until either ends; or one plain
+/// HTTP request, which is how Chromium and WebKitGTK ask a proxy for a page
+/// with no encryption.
+async fn carry(mut client: TcpStream, head: &[u8], early: &[u8], filter: Option<&Filter>, on_blocked: OnBlocked) -> io::Result<()> {
+    let text = String::from_utf8_lossy(head);
+    let Some((host, port)) = target(&text) else { return refuse(&mut client, "405 Method Not Allowed").await };
     let Some(server) = open(&mut client, host, port, filter, on_blocked).await? else { return Ok(()) };
-    join(client, server, &early).await
+    if connect_target(&text).is_some() { join(client, server, early).await } else { pass_on(client, server, head, early).await }
 }
 
 /// A connection to a host, or to the safe server that answers for it. None
@@ -216,6 +217,11 @@ async fn read_head(client: &mut TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
             return Err(io::ErrorKind::InvalidData.into());
         }
     }
+}
+
+/// The host and port a request to a proxy names, of either kind.
+fn target(head: &str) -> Option<(&str, u16)> {
+    connect_target(head).or_else(|| plain_target(head))
 }
 
 /// The host and port a CONNECT request names.
@@ -403,10 +409,22 @@ mod tests {
     #[tokio::test]
     async fn a_blocked_host_is_refused_and_told_of_first() {
         for (host, why) in [("www.startpage.com", Why::Search), ("www.croxyproxy.com", Why::Proxy), ("bad.example", Why::Filter)] {
-            let (mut client, _switch, refused) = proxy(true).await;
-            assert!(answer(&mut client, &format!("CONNECT {host}:443 HTTP/1.1\r\n\r\n")).await.starts_with("HTTP/1.1 403 "), "{host}");
-            assert_eq!(*refused.lock().unwrap(), [(host.to_string(), why)]);
+            for request in [format!("CONNECT {host}:443"), format!("GET http://{host}/")] {
+                let (mut client, _switch, refused) = proxy(true).await;
+                assert!(answer(&mut client, &format!("{request} HTTP/1.1\r\n\r\n")).await.starts_with("HTTP/1.1 403 "), "{request}");
+                assert_eq!(*refused.lock().unwrap(), [(host.to_string(), why)]);
+            }
         }
+    }
+
+    #[tokio::test]
+    async fn a_plain_page_opens_through_a_profiles_own_proxy() {
+        let port = echo().await;
+        let (mut client, _switch, _) = proxy(true).await;
+        client.write_all(format!("GET http://localhost:{port}/a HTTP/1.1\r\n\r\n").as_bytes()).await.unwrap();
+        let mut start = [0; 16];
+        client.read_exact(&mut start).await.unwrap();
+        assert_eq!(&start, b"GET /a HTTP/1.1\r");
     }
 
     #[tokio::test]

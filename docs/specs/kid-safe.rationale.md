@@ -18,6 +18,8 @@ An app opened from the Finder may have 256 files open. A connection through the 
 
 One proxy per profile, and not two that every profile picks from, so that turning kid safe on or off needs no new webview: rebuilding one loses its history, and WebKit would have to take a new proxy on browsing data already in use.
 
+WebKitGTK keeps a proxy on a context, which is a profile's own, so Linux has the Mac's design. Its network library asks a proxy for a plain HTTP page by a request, where a WKWebView uses CONNECT: with a proxy that took only CONNECT, such a page was blank. Seen in the Flatpak on WebKitGTK 2.54.4, 2026-12: a blocked search engine, typed and redirected to, and a site on the filter's list each gave the blocked page, others opened, and with kid safe off for one of two people the same site opened only for them.
+
 Opening a second pane on a profile sets the proxy on its browsing data again. An event stream and a WebSocket already open in the first pane stayed open, 2026-12.
 
 ## One proxy on Windows

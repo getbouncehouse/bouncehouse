@@ -18,6 +18,7 @@ pnpm build       # build an installer for this machine
 |---|---|
 | `app` | `pnpm test` is its only type check. The shim test loads `app/src-tauri/shim/gamepad.js` into jsdom. Each story in `app/stories/` also runs as a test; a new notable state of a screen gets a story. The toolbar's stories answer its commands from `app/stories/backend.ts`. |
 | `app/src-tauri` | `pnpm dev` and `pnpm build` go through the Tauri CLI. On macOS 27 with Xcode's `ld-27200` they can fail to load proc macros (`docs/specs/build.md` -> "Targets", rationale); `cargo build -p bouncehouse --features tauri/custom-protocol` after `pnpm -C app build` gives a runnable `target/debug/bouncehouse`. |
+| `flatpak` | `./flatpak/build.sh` builds and installs it (`docs/specs/build.md` -> "Linux"). `flatpak kill` ends a build too: both run under the app's ID. |
 | `scripts` | The release script's tests skip on Windows; run them on macOS or Linux. |
 | `crates/*` | No Tauri; test with recorded input sequences, and the store against an in-memory database. |
 | `server` | `pnpm -C server dev` serves sign-in at `http://localhost:8790` and prints the emailed codes; `BOUNCEHOUSE_SERVER=http://localhost:8790 pnpm dev` runs the app against it, and prints what each QR code opens. It and `pnpm -C server test` need Docker, for Postgres. The root `pnpm test` leaves it out. Every email it sends has a story in `app/stories/Emails.stories.tsx`. |
@@ -34,6 +35,7 @@ pnpm build       # build an installer for this machine
 - **`retro/`** — The retro player: a static site that plays a player's own game files on emulator cores, which `pnpm -C retro cores` fetches.
 - **`server/`** — Parent accounts and families: the pages an adult's phone opens (`server/src/`), and the Cloudflare Worker and per-family Durable Object behind them (`server/worker/`).
 - **`sdk/`** — What a page's author takes: `bounce.js`, which defines `bounce` outside Bounce House, its types, and the API in half a page.
+- **`flatpak/`** — The test Flatpak for SteamOS, and the script that builds it.
 - **`scripts/`** — The spec and markdown lints, the markdown merge driver, and what makes a release: `sign-and-deploy.sh` and its helpers.
 
 ## Compatibility

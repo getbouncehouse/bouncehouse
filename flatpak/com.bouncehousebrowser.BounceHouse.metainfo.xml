@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.bouncehousebrowser.BounceHouse</id>
+  <name>Bounce House</name>
+  <summary>A split-screen browser for playing together</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary=https://github.com/getbouncehouse/bouncehouse/blob/main/LICENSE</project_license>
+  <developer id="com.bouncehousebrowser">
+    <name>DiffPlug LLC</name>
+  </developer>
+  <description>
+    <p>The window splits into one to four panes. Each has a browser of its own, and each controller goes to one of them or to all.</p>
+  </description>
+  <launchable type="desktop-id">com.bouncehousebrowser.BounceHouse.desktop</launchable>
+  <url type="homepage">https://github.com/getbouncehouse/bouncehouse</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-info">intense</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="0.2.0" date="2026-12-31" type="development" />
+  </releases>
+</component>

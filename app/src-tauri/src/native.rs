@@ -137,14 +137,59 @@ pub fn sign_in<R: Runtime>(webview: &Webview<R>, realm: String, pass: String) ->
 
 /// Erases one profile, by what the webview knows it by. It fails while a
 /// webview is still on the profile.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(not(target_os = "linux"))]
 pub async fn erase_profile<R: Runtime>(app: &tauri::AppHandle<R>, id: [u8; 16]) -> Result<(), String> {
     app.remove_profile(id).await.map_err(|e| e.to_string())
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
-pub async fn erase_profile<R: Runtime>(_: &tauri::AppHandle<R>, _: [u8; 16]) -> Result<(), String> {
-    Ok(())
+/// Erases one profile, by deleting its directory.
+#[cfg(target_os = "linux")]
+pub async fn erase_profile<R: Runtime>(app: &tauri::AppHandle<R>, id: [u8; 16]) -> Result<(), String> {
+    match std::fs::remove_dir_all(profile_directory(app, id)?) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Where a profile's browsing data is. Tauri keeps one WebKitGTK context for each
+/// directory, so panes on one profile share what is in it as it is written.
+#[cfg(target_os = "linux")]
+pub fn profile_directory<R: Runtime>(app: &tauri::AppHandle<R>, id: [u8; 16]) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    let name: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("profiles").join(name))
+}
+
+/// A directory no webview has been given before, which a temporary profile
+/// writes nothing to. Tauri tells contexts apart by it, and gives the app's own
+/// pages only to the first temporary webview on each: a second would open blank.
+#[cfg(target_os = "linux")]
+pub fn temporary_directory() -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let name = format!("bouncehouse-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    std::env::temp_dir().join(name)
+}
+
+/// Whether this is SteamOS's Game Mode, or another gamescope session.
+#[cfg(target_os = "linux")]
+pub fn in_game_mode() -> bool {
+    std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some() || std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.eq_ignore_ascii_case("gamescope"))
+}
+
+/// What the log starts a run with: what differs from one Linux to the next.
+#[cfg(target_os = "linux")]
+pub fn describe_session() -> String {
+    let vars = ["XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "GDK_BACKEND", "SteamDeck", "SteamGamepadUI", "SDL_GAMECONTROLLER_IGNORE_DEVICES", "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT"];
+    let set: Vec<String> = vars.iter().filter_map(|name| Some(format!("{name}={}", std::env::var(name).ok()?))).collect();
+    let webkit = tauri::webview_version().unwrap_or_else(|e| e.to_string());
+    format!(
+        "start: Bounce House {} on {}, WebKitGTK {webkit}, game mode {}, {}",
+        env!("CARGO_PKG_VERSION"),
+        crate::alert::os_version(),
+        if in_game_mode() { "on" } else { "off" },
+        set.join(" ")
+    )
 }
 
 /// The title of the document a webview shows, if it has one.
@@ -459,19 +504,90 @@ mod tests {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
 mod imp {
+    use bounce_input::PointerEvent;
+    use gtk::glib::object::ObjectExt;
+    use gtk::glib::translate::{IntoGlib, ToGlibPtr, ToGlibPtrMut};
+    use gtk::prelude::{SeatExt, WidgetExt};
+    use gtk::{gdk, glib};
     use tauri::webview::PlatformWebview;
+    use webkit2gtk::{UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebViewExt};
 
     use super::DocumentScript;
 
-    pub fn replace(_: &PlatformWebview, _: &DocumentScript, _: &str) -> Result<(), String> {
-        Err("no document-start scripts on this platform".into())
+    /// Where a webview's script manager keeps the script now installed.
+    const INSTALLED: &str = "bouncehouse-script";
+    /// How far WebKitGTK scrolls for a delta of one, in logical pixels, in a
+    /// webview this long that way: as GTK's own scrolled windows do.
+    fn scroll_step(length: i32) -> f64 {
+        f64::from(length.max(1)).powf(2.0 / 3.0)
     }
 
-    pub fn point(_: &PlatformWebview, _: bounce_input::PointerEvent) {}
+    pub fn replace(platform: &PlatformWebview, _slot: &DocumentScript, js: &str) -> Result<(), String> {
+        let manager = platform.inner().user_content_manager().ok_or("the webview has no script manager")?;
+        let script = UserScript::new(js, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]);
+        // Add before removing, so no document is created with neither. One
+        // created with both keeps the first: the script does nothing where
+        // `bounce` is already defined.
+        manager.add_script(&script);
+        // SAFETY: only this function uses the key, always with this type.
+        let old = unsafe { manager.steal_data::<UserScript>(INSTALLED) };
+        if let Some(old) = old {
+            manager.remove_script(&old);
+        }
+        unsafe { manager.set_data(INSTALLED, script) };
+        Ok(())
+    }
 
-    pub fn title(_: &PlatformWebview) -> Option<String> {
-        None
+    /// Hands the webview's widget the event GDK would for a mouse there.
+    pub fn point(platform: &PlatformWebview, event: PointerEvent) {
+        let webview = platform.inner();
+        let Some(window) = webview.window() else { return };
+        let Some(mouse) = webview.display().default_seat().and_then(|seat| seat.pointer()) else { return };
+        let (kind, x, y) = match event {
+            PointerEvent::Move { x, y, .. } => (gdk::EventType::MotionNotify, x, y),
+            PointerEvent::Press { x, y, .. } => (gdk::EventType::ButtonPress, x, y),
+            PointerEvent::Release { x, y, .. } => (gdk::EventType::ButtonRelease, x, y),
+            PointerEvent::Scroll { x, y, .. } => (gdk::EventType::Scroll, x, y),
+        };
+        let (left, top) = window.root_coords(0, 0);
+        let (x_root, y_root) = (f64::from(left) + x, f64::from(top) + y);
+        // The clock a real event's time is on. WebKit counts clicks by it.
+        let time = (glib::monotonic_time() / 1000) as u32;
+        let (none, left_button) = (gdk::ModifierType::empty().into_glib(), gdk::ModifierType::BUTTON1_MASK.into_glib());
+        let mut made = gdk::Event::new(kind);
+        // SAFETY: `made` is of the kind whose fields are set, and owns the
+        // reference to the window it is given.
+        unsafe {
+            let raw: *mut gdk::ffi::GdkEvent = made.to_glib_none_mut().0;
+            (*raw).any.window = window.to_glib_full();
+            match event {
+                PointerEvent::Move { held, .. } => {
+                    let to = &mut (*raw).motion;
+                    (to.time, to.x, to.y, to.x_root, to.y_root) = (time, x, y, x_root, y_root);
+                    to.state = if held { left_button } else { none };
+                }
+                PointerEvent::Press { .. } | PointerEvent::Release { .. } => {
+                    let to = &mut (*raw).button;
+                    (to.time, to.x, to.y, to.x_root, to.y_root) = (time, x, y, x_root, y_root);
+                    to.button = 1;
+                    // What was held just before the event.
+                    to.state = if kind == gdk::EventType::ButtonRelease { left_button } else { none };
+                }
+                PointerEvent::Scroll { dx, dy, .. } => {
+                    let to = &mut (*raw).scroll;
+                    (to.time, to.x, to.y, to.x_root, to.y_root) = (time, x, y, x_root, y_root);
+                    to.direction = gdk::ffi::GDK_SCROLL_SMOOTH;
+                    (to.delta_x, to.delta_y) = (f64::from(dx) / scroll_step(webview.allocated_width()), f64::from(dy) / scroll_step(webview.allocated_height()));
+                }
+            }
+        }
+        made.set_device(Some(&mouse));
+        webview.event(&made);
+    }
+
+    pub fn title(platform: &PlatformWebview) -> Option<String> {
+        platform.inner().title().map(|title| title.to_string())
     }
 }

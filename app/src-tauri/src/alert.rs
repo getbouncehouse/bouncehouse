@@ -9,8 +9,11 @@ use crate::problems::{self, Problem};
 
 /// Shows a problem in a native message box and returns once it is closed.
 /// Runs the box on a thread of its own, so a window on the calling thread is
-/// never pumped from inside it.
+/// never pumped from inside it, except on Linux, where GTK has only one thread.
 pub fn show(problem: &Problem) {
+    if cfg!(target_os = "linux") {
+        return imp::show(problem);
+    }
     let problem = problem.clone();
     let _ = std::thread::Builder::new().name("alert".into()).spawn(move || imp::show(&problem)).map(|thread| thread.join());
 }
@@ -227,25 +230,88 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
 mod imp {
     use std::process::Command;
+    use std::sync::mpsc;
 
-    use super::{Problem, caption};
+    use gtk::prelude::{DialogExt, GtkWindowExt, WidgetExtManual};
+    use gtk::{ButtonsType, DialogFlags, MessageDialog, MessageType, ResponseType, glib};
 
+    use super::{Problem, caption, problems};
+
+    const COPY: ResponseType = ResponseType::Other(1);
+    const SEARCH: ResponseType = ResponseType::Other(2);
+
+    /// Runs `f` on the thread GTK is on and returns what it answers. That
+    /// thread is the main one, which must not be waiting for the caller.
+    fn on_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        if gtk::is_initialized_main_thread() {
+            return Some(f());
+        }
+        if !gtk::is_initialized() {
+            return None;
+        }
+        let (done, wait) = mpsc::channel();
+        glib::MainContext::default().invoke(move || {
+            let _ = done.send(f());
+        });
+        wait.recv().ok()
+    }
+
+    /// A GTK message box with buttons to copy the details and to open the
+    /// search. It comes back after either, until it is closed with OK.
     pub fn show(problem: &Problem) {
-        eprintln!("{}\n\n{}", caption(problem), problem.text());
+        let boxed = problem.clone();
+        // With no GTK there is no display to show it on. It is in the log.
+        if (!gtk::is_initialized() && gtk::init().is_err()) || on_main(move || ask(&boxed)).is_none() {
+            eprintln!("{}\n\n{}", caption(problem), problem.text());
+        }
     }
 
-    pub fn copy(_: &str) -> Result<(), String> {
-        Err("no clipboard on this platform".into())
+    fn ask(problem: &Problem) {
+        let dialog = MessageDialog::new(None::<&gtk::Window>, DialogFlags::MODAL, MessageType::Error, ButtonsType::None, &problem.text());
+        dialog.set_title(caption(problem));
+        dialog.set_keep_above(true);
+        dialog.add_button("Copy details", COPY);
+        dialog.add_button("Search issues", SEARCH);
+        dialog.add_button("OK", ResponseType::Ok);
+        dialog.set_default_response(ResponseType::Ok);
+        loop {
+            let answer = dialog.run();
+            let done = match answer {
+                COPY => copy(&problem.details),
+                SEARCH => open_url(&problem.search),
+                _ => break,
+            };
+            if let Err(e) = done {
+                problems::log(&format!("alert: {answer:?} failed: {e}"));
+            }
+        }
+        // SAFETY: nothing else holds the dialog.
+        unsafe { dialog.destroy() };
     }
 
+    pub fn copy(text: &str) -> Result<(), String> {
+        let text = text.to_string();
+        on_main(move || gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(&text)).ok_or_else(|| "no display".into())
+    }
+
+    /// In a Flatpak, `xdg-open` asks the desktop to.
     pub fn open_url(url: &str) -> Result<(), String> {
-        Command::new("xdg-open").arg(url).status().map(drop).map_err(|e| e.to_string())
+        Command::new("xdg-open").arg(url).status().map_err(|e| e.to_string()).and_then(|s| if s.success() { Ok(()) } else { Err(s.to_string()) })
     }
 
+    /// A Flatpak's own `/etc/os-release` names its runtime, not the system.
     pub fn os_version() -> String {
-        std::env::consts::OS.into()
+        let name = |path: &str| {
+            let text = std::fs::read_to_string(path).ok()?;
+            let line = text.lines().find_map(|line| line.strip_prefix("PRETTY_NAME="))?;
+            Some(line.trim_matches(['"', '\'']).to_string())
+        };
+        match name("/run/host/os-release") {
+            Some(host) => format!("{host}, in Flatpak"),
+            None => name("/etc/os-release").unwrap_or_else(|| "Linux, version unknown".into()),
+        }
     }
 }

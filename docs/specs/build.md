@@ -12,7 +12,20 @@
 
 - **Must support macOS 14 and later**: profiles need `WKWebsiteDataStore(forIdentifier:)` (`docs/specs/panes.md` -> "Profiles").
 - **Must support the Evergreen WebView2 runtime at 101 and later** on Windows; the installer downloads it when missing.
-- Linux is not a target.
+- Linux has a test Flatpak and is no release target ("Linux").
+
+## Linux
+
+`flatpak/build.sh` builds the app as a Flatpak, installs it for the user, and writes `target/flatpak/bouncehouse.flatpak`, one file to copy to a Steam Deck. It is for finding out whether WebKitGTK is good enough on SteamOS: CI does not build it, and nothing signs or updates it.
+
+- **Must build on a GNOME runtime that has `webkit2gtk-4.1`**, which Tauri needs (rationale).
+- **Must default to X11**, in the manifest's `GDK_BACKEND`; Wayland is untested.
+- **Must open fullscreen in Game Mode**, where gamescope shows one window.
+- **Never run the app's own updater on Linux**: Flatpak updates it.
+- **Must log at each start what differs between Linux systems**, and every controller found with its IDs.
+- **Must let the app run with no keyring**: only joining a family needs one.
+
+Source of truth: `flatpak/com.bouncehousebrowser.BounceHouse.yml`; `in_game_mode` and `describe_session` in `app/src-tauri/src/native.rs`.
 
 ## CI
 
@@ -33,7 +46,7 @@
 
 ## Identifiers
 
-- **Never change the bundle identifier `com.bouncehousebrowser.desktop`**: it names the app's data directory on both platforms and the family token's keychain entry, so a new one starts every user with empty profiles.
+- **Never change the bundle identifier `com.bouncehousebrowser.desktop`**: it names the app's data directory on every platform and the family token's keychain entry, so a new one starts every user with empty profiles.
 - **Never change `publisher` or `productName` in `app/src-tauri/tauri.conf.json`**: they name the Windows registry keys an update finds the installed app by.
 
 ## Future
@@ -42,3 +55,4 @@
 
 1. **Windows on ARM**: `aarch64-pc-windows-msvc` as a fourth build row, tested on a `windows-11-arm` runner.
 2. **Run the Intel build**, on an Intel runner or a physical Mac.
+3. **Decide on SteamOS** from the test Flatpak on a Deck: WebGL speed in two panes, controllers through Steam Input, and Game Mode. A release would need offline sources, a signed repository, and the toolbar worked from a controller.

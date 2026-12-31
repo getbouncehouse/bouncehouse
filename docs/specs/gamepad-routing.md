@@ -32,6 +32,8 @@ Each pane numbers its own pads from 0, as the Gamepad API `index`.
 A thread reads gilrs events, maps them to the W3C standard gamepad layout (17 buttons, 4 axes), and folds them into the router. Sticks report Y positive down; a D-pad reported as an axis becomes its four buttons. A button reads as pressed above `PRESSED_THRESHOLD`.
 
 - **Must read pads through XInput on Windows**, never Windows.Gaming.Input: up to four pads, and only ones XInput recognizes (rationale).
+- **Must leave out, on Linux, a pad Steam gives a virtual one in place of** (`SDL_GAMECONTROLLER_IGNORE_DEVICES`), **and never the virtual one**, or one controller is two pads.
+- **Must leave out, on Linux, a device with no A button**: in a Flatpak the reader is given touchscreens and touchpads too.
 - **Must push a pane its whole snapshot after any change it can see**, at most every few milliseconds, and **must resend every pane's snapshot at least twice a second**, so a page that loaded between changes catches up without asking (rationale).
 - **Must release every pad in every pane when the reader can't start or stops**, from an error or a panic, and run on with no pads (`docs/specs/startup.md` -> "Degraded start").
 
@@ -48,7 +50,8 @@ A pad in **pointer mode** is a mouse in the panes it is routed to: the left stic
 - **Must cancel every drag the browser starts in a pane while a pad points there**, in every frame, before the page hears of it (rationale); the page gets plain moves in its place. The snapshot's `pointing` tells each frame.
 - **Must give the webview native input, never events a script makes** (rationale): a page sees trusted mouse events, in whichever frame is under the pointer.
 - **Must send a pushed stick's moves no faster than a mouse reports, and a button at once** (rationale).
-- **Must draw the pointer over the webview on macOS** (rationale). On Windows the page draws it: the app calls `window.__bouncehousePointer({x, y, held})` in the top frame, or passes `null` to take it away, and calls again with every resent snapshot.
+- **Must draw the pointer over the webview on macOS** (rationale). On Windows and Linux the page draws it: the app calls `window.__bouncehousePointer({x, y, held})` in the top frame, or passes `null` to take it away, and calls again with every resent snapshot.
+- **A press takes the keyboard to its pane on Linux**, where WebKitGTK gives the focus to what is clicked.
 
 Source of truth: `Pointer` in `crates/bounce-input/src/pointer.rs`; `drive_pointers` in `app/src-tauri/src/lib.rs`; `point` in `app/src-tauri/src/native.rs`; `app/src-tauri/shim/pointer.js`.
 

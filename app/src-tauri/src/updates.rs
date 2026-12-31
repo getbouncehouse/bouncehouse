@@ -106,8 +106,9 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
     if let Some(error) = forced("update").err().or(last) {
         return crate::report(&app, &shared, Problem::new(Code::Update, None, &error));
     }
-    // A development build is not an installed app, so there is nothing to replace.
-    if cfg!(debug_assertions) {
+    // A development build is not an installed app, so there is nothing to
+    // replace, and on Linux Flatpak updates the app.
+    if cfg!(any(debug_assertions, target_os = "linux")) {
         return;
     }
     in_background("update-check", move || {

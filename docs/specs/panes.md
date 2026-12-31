@@ -10,12 +10,12 @@ One native window holds a child webview for the **toolbar**, which fills it, and
 - **Must put a pane's bar on that pane's own edge**: along its top if the pane touches the top of the window, along its bottom if not. The bar has the pane's player, its address and the pads that reach it.
 - **Must open what a bar opens in that bar**, taking the room from that pane alone: its players, a question about its page, and the routes of every pad.
 - **Must add the toolbar's webview before any pane's**: a webview added later covers it.
-- **Must draw the title bar in the toolbar**, with its controls at the right. A Mac draws its own window buttons over the left; on Windows the window is undecorated and the title bar has the buttons.
+- **Must draw the title bar in the toolbar**, with its controls at the right. A Mac draws its own window buttons over the left; on Windows and Linux the window is undecorated and the title bar has the buttons.
 - **Must give the window the system's title bar when the toolbar can't open**, so it can still be moved and closed.
 - **Must run one copy of the app on Windows** (rationale): opening it again shows its window.
 - The proxy a webview needs on Windows: `docs/specs/kid-safe.md` -> "One proxy on Windows".
 - **Must pin Tauri to one minor version**: child webviews (`Window::add_child`) are behind its `unstable` feature, which may change in any minor release. Retest the panes after every Tauri or webview upgrade.
-- **Must send from every pane the user agent of the platform's own browser**, Safari on macOS and Edge on Windows, at its installed version: sites turn away a browser they do not recognize.
+- **Must send from every pane the user agent of the platform's own browser**, Safari on macOS, Edge on Windows and WebKitGTK's own on Linux, at its installed version: sites turn away a browser they do not recognize.
 
 Source of truth: `open_window` in `app/src-tauri/src/lib.rs`; `Layout` in `crates/bounce-core/src/lib.rs`; `Titlebar` in `app/src/Titlebar.tsx`; `PaneBar` in `app/src/Toolbar.tsx`.
 
@@ -63,7 +63,9 @@ A **profile** is one person's browser on one computer: its cookies, site storage
 |---|---|
 | macOS 14+ | `WKWebsiteDataStore(forIdentifier:)` |
 | Windows | A WebView2 profile named after the identifier, in the app's data directory; runtime 101+ |
+| Linux | A WebKitGTK context on a directory named after the identifier, in the app's data directory |
 | Temporary, macOS | A non-persistent `WKWebsiteDataStore` |
+| Temporary, Linux | An ephemeral WebKitGTK context, under a directory name used once (rationale) |
 | Temporary, Windows | A WebView2 profile named after the player's, InPrivate |
 
 A pane's pads stay with the pane: `docs/specs/gamepad-routing.md` -> "Routes".
@@ -119,6 +121,7 @@ The toolbar and the screens panel are the only trusted webviews. Panes load arbi
 2. **Popups and new windows.** A page's `window.open` currently follows the webview's default. Open it in the same pane instead.
 3. **Pane focus indicator.** Show which pane has keyboard focus, since the keyboard reaches only that one.
 4. **Remember each pane's last address** across restarts.
-5. **Run a profile change on macOS.** Check on WKWebView that a replaced pane shows the new profile's data, that two panes on one identifier share it, and that a temporary profile keeps nothing.
-6. **Delete a person** on a computer in no family, with their profile and their entries.
-7. **Run the title bar and the screens panel on Windows**: the window buttons, resizing by every edge, the panes over the toolbar and the panel over the panes are type-checked only.
+5. **Resize by the window's edges on Linux**: an undecorated window there has none to drag.
+6. **Run a profile change on macOS.** Check on WKWebView that a replaced pane shows the new profile's data, that two panes on one identifier share it, and that a temporary profile keeps nothing.
+7. **Delete a person** on a computer in no family, with their profile and their entries.
+8. **Run the title bar and the screens panel on Windows**: the window buttons, resizing by every edge, the panes over the toolbar and the panel over the panes are type-checked only.

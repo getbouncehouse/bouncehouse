@@ -6,7 +6,6 @@
 mod alert;
 mod family;
 mod gamepad;
-#[cfg(any(windows, target_os = "macos"))]
 mod kidsafe;
 mod native;
 mod problems;
@@ -75,7 +74,6 @@ pub struct Shared {
     /// The pane whose bar has something open, and how tall that makes it.
     grown: Mutex<Option<(Pane, f64)>>,
     /// The proxies the panes' connections go through.
-    #[cfg(any(windows, target_os = "macos"))]
     proxies: kidsafe::Proxies,
     /// The address each pane is opening, until a page there starts: WebView2
     /// gives the last page's as its own till then.
@@ -102,7 +100,6 @@ impl Shared {
             temporary: Mutex::default(),
             report_open: AtomicBool::new(false),
             grown: Mutex::new(None),
-            #[cfg(any(windows, target_os = "macos"))]
             proxies: Default::default(),
             #[cfg(windows)]
             opening: Mutex::default(),
@@ -502,14 +499,8 @@ fn pane_site<R: Runtime>(app: &AppHandle<R>, webview: &Webview<R>) -> Option<Url
 }
 
 /// The site that `page` says is blocked, if it is the app's page for that.
-#[cfg(any(windows, target_os = "macos"))]
 fn blocked_site<R: Runtime>(app: &AppHandle<R>, page: &Url) -> Option<Url> {
     kidsafe::blocked_site(&own_pages(app)?, page)
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-fn blocked_site<R: Runtime>(_: &AppHandle<R>, _: &Url) -> Option<Url> {
-    None
 }
 
 #[tauri::command]
@@ -654,13 +645,12 @@ fn own_pages<R: Runtime>(app: &AppHandle<R>) -> Option<Url> {
 
 /// Shows the page that says so in each pane `person` is in that is opening
 /// `host` itself. A part of a page that is blocked is only left out.
-#[cfg(any(windows, target_os = "macos"))]
 fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, person: i64, host: &str, why: bounce_kidsafe::Why) {
     let Some(home) = own_pages(app) else { return };
     for pane in Pane::ALL.into_iter().filter(|pane| shared.storage.pane_person(*pane) == Some(person)) {
         let Some(webview) = app.get_webview(pane.label()) else { continue };
-        // While a page is opening, its address is a WKWebView's already.
-        #[cfg(target_os = "macos")]
+        // While a page is opening, its address is a WebKit webview's already.
+        #[cfg(not(windows))]
         let Ok(site) = webview.url() else { continue };
         #[cfg(windows)]
         let Some(site) = lock(&shared.opening)[pane.index()].clone() else { continue };
@@ -677,16 +667,11 @@ fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, person: i64, ho
 #[tauri::command]
 async fn set_kid_safe<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, person: i64, on: bool) -> Result<(), String> {
     shared.storage.set_kid_safe(person, on)?;
-    #[cfg(any(windows, target_os = "macos"))]
-    {
-        shared.proxies.set(person, shared.storage.kid_safe(person));
-        let on_it = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_person(*pane) == Some(person));
-        for webview in on_it.filter_map(|pane| app.get_webview(pane.label())) {
-            reload(&app, &webview)?;
-        }
+    shared.proxies.set(person, shared.storage.kid_safe(person));
+    let on_it = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_person(*pane) == Some(person));
+    for webview in on_it.filter_map(|pane| app.get_webview(pane.label())) {
+        reload(&app, &webview)?;
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let _ = app;
     Ok(())
 }
 
@@ -785,7 +770,6 @@ fn take_people<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, name: &str,
     let was: Vec<Pane> = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_person(*pane).is_some()).collect();
     replace_panes(app, shared, |pane| was.contains(&pane) && shared.storage.pane_person(pane).is_none());
     shared.storage.install_scripts(app);
-    #[cfg(any(windows, target_os = "macos"))]
     for person in shared.storage.people() {
         shared.proxies.set(person.id, shared.storage.kid_safe(person.id));
     }
@@ -862,17 +846,13 @@ fn layout<R: Runtime>(window: &tauri::Window<R>, shared: &Shared) -> tauri::Resu
 fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane, person: i64, webview_id: Option<[u8; 16]>) -> Result<Webview<R>, String> {
     forced("webview")?;
     let rect = layout(window, shared).map_err(|e| e.to_string())?.pane(pane);
-    #[cfg(any(windows, target_os = "macos"))]
     let (proxy, login) = {
         let (app, on, owner) = (window.app_handle().clone(), shared.clone(), person);
         shared.proxies.for_pane(person, shared.storage.kid_safe(person), move |host, why| show_blocked(&app, &on, owner, host, why))
     };
-    #[cfg(any(windows, target_os = "macos"))]
     if let Err(e) = &login {
         shared.report(Problem::new(Code::KidSafe, None, e));
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let _ = person;
     let builder = webview_builder(shared, pane.label(), START_PAGE);
     let covered = shared.families.covers();
     #[cfg(windows)]
@@ -901,14 +881,22 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
         Some(agent) => builder.user_agent(&agent),
         None => builder,
     };
-    #[cfg(any(windows, target_os = "macos"))]
     let builder = builder.proxy_url(proxy);
     #[cfg(windows)]
     let builder = builder.on_navigation(move |url| {
         lock(&opening.opening)[pane.index()] = Some(url.clone());
         true
     });
+    // WebKitGTK has no profiles: each is a directory of its own.
+    #[cfg(target_os = "linux")]
+    let builder = builder.data_directory(match webview_id {
+        Some(webview_id) => native::profile_directory(window.app_handle(), webview_id)?,
+        None => native::temporary_directory(),
+    });
     let builder = match webview_id {
+        #[cfg(target_os = "linux")]
+        Some(_) => builder,
+        #[cfg(not(target_os = "linux"))]
         Some(webview_id) => builder.profile_identifier(webview_id),
         None => {
             let builder = builder.incognito(true);
@@ -1000,6 +988,9 @@ fn open_window<R: Runtime>(app: &tauri::App<R>, shared: &Arc<Shared>) -> Result<
             let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
             #[cfg(not(target_os = "macos"))]
             let builder = builder.decorations(false);
+            // Game Mode shows one window at a time, with nothing around it.
+            #[cfg(target_os = "linux")]
+            let builder = builder.fullscreen(native::in_game_mode());
             builder.build().map_err(|e| e.to_string())
         })
         .map_err(|e| Problem::new(Code::Window, None, &e))?;
@@ -1068,6 +1059,8 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
     if let Ok(dir) = &data {
         problems::set_log_dir(dir.join("logs"));
     }
+    #[cfg(target_os = "linux")]
+    problems::log(&native::describe_session());
     let opened = data.and_then(|dir| {
         // Beside the webview profiles, never inside one.
         let dir = dir.join("store");

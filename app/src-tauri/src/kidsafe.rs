@@ -1,12 +1,12 @@
 //! Kid safe's proxy (`bounce_kidsafe`), which every pane's webview is told to
-//! use when it is built, and which kid safe is switched at: on a Mac one for
+//! use when it is built, and which kid safe is switched at: on WebKit one for
 //! each profile that a pane has been on, on Windows one that each profile
 //! signs in to. Contract: docs/specs/kid-safe.md.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 use bounce_kidsafe::Filter;
 use bounce_kidsafe::{Switch, Why};
 use tauri::Url;
@@ -126,7 +126,7 @@ fn run(serving: impl Future<Output = std::io::Result<()>> + Send + 'static) {
 }
 
 /// Each profile's proxy, by its person, from the first pane opened on it.
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 #[derive(Default)]
 pub struct Proxies {
     running: Mutex<HashMap<i64, (Url, Switch)>>,
@@ -134,7 +134,7 @@ pub struct Proxies {
     filter: Mutex<Option<Arc<Filter>>>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 impl Proxies {
     /// The address of a profile's proxy, started if it isn't running, which
     /// then calls `on_blocked` for each connection it refuses. When it won't
@@ -175,9 +175,9 @@ impl Proxies {
     }
 }
 
-/// An app opened from the Finder may have 256 files open, and each connection
+/// An app may have 256 files open on a Mac and 1024 on Linux, and each connection
 /// a page makes now takes two of them: four panes of games use that up.
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 fn allow_many_connections() {
     const FILES: libc::rlim_t = 10_240;
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };

@@ -6,6 +6,8 @@ On Windows in December 2026, two Xbox controllers appeared in the toolbar but th
 
 Snapshots are pushed whole, not as diffs, so a lost or reordered push leaves nothing out of step: the next one is complete. The periodic resend covers the gap between a page's document start, when the shim installs with no pads, and the next change: a page that loads while nobody touches a pad would otherwise see no pads until someone does. The app also pushes on each page-load event, but a frame that loads later than its page is caught only by the resend or by asking its parent.
 
+In a Flatpak, gilrs-core 0.6.8 finds devices by watching `/dev/input`, with no udev to say which are joysticks, and takes any with a button and two axes. Steam Input gives a game a virtual pad (28de:11ff) for each real one, and tells SDL games which real ones to ignore. Both are read in source and documentation: no controller has been connected to the Linux app.
+
 ## Pointer mode
 
 Script-made events were weighed and dropped: they are untrusted, so they give no user activation (sound, fullscreen, pop-ups) and no default actions a game may count on, and the app can run script only in the top frame, so they never reach a cross-origin game frame. Moving the system's pointer was dropped because there is only one.
@@ -17,6 +19,8 @@ Pressing on a link, an image or a `draggable` element and moving makes WebKit st
 A hold is short and frequent, and a game may pause or ask for the controller each time one disconnects, so the pad stays connected through it. Only the left trigger is taken from games, so the right one still works in them.
 
 The first build moved the pointer on every stick reading and drew it in the page on both platforms, and it lagged in a real game. Measured on macOS 27.3, 2026-12, with two simulated pads: at 1,000 readings a second a light page got about 1,500 moves a second, where a mouse sends about 125; and on a page busy for 25 ms a frame, the page's call to draw the arrow came 12 ms late at the median and 24 ms at the 95th percentile, before the wait for its frame. A view of the app's own over the webview moves in 0.2 ms at the median whatever the page does. Nothing of the app's can lie over a WebView2 hosted in a window without a window of its own, so Windows keeps the page's arrow.
+
+On Linux the webview's widget is handed GDK events. In WebKitGTK 2.52.6 and 2.54.4 (2026-12) a page saw them as trusted, a drag kept `buttons` at 1, and two presses gave a `dblclick`. A smooth scroll by one moved a page by its webview's size in that direction to the power 2/3, which the deltas are divided by. Keeping the widget from taking the focus during a press did not keep the page from it: WebKit asks for it afterwards.
 
 ## What a page sees
 

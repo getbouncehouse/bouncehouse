@@ -2,6 +2,7 @@
 //! the router on a thread of their own, and each changed pane's snapshot
 //! pushed into its webview.
 
+use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use tauri::{AppHandle, Runtime};
 
 use crate::Shared;
-use crate::problems::{Code, Problem, forced, lock, panic_message};
+use crate::problems::{Code, Problem, forced, lock, log, panic_message};
 
 /// The fastest the reader pushes snapshots to the panes.
 const MIN_PUSH_INTERVAL: Duration = Duration::from_millis(4);
@@ -74,6 +75,39 @@ fn pad_id(id: GamepadId) -> PadId {
     PadId(usize::from(id) as u32)
 }
 
+/// Steam's vendor, and the product of the virtual pads Steam Input makes.
+const STEAM_VIRTUAL_PAD: (u16, u16) = (0x28de, 0x11ff);
+
+/// Whether a pad is one Steam tells games to leave alone, as it gives them a
+/// virtual pad in its place: `list` is `SDL_GAMECONTROLLER_IGNORE_DEVICES`,
+/// like `0x054c/0x0ce6,0x045e/0x028e`.
+fn steam_stands_in(list: &str, vendor: Option<u16>, product: Option<u16>) -> bool {
+    let (Some(vendor), Some(product)) = (vendor, product) else { return false };
+    let hex = |text: &str| u16::from_str_radix(text.trim().trim_start_matches("0x").trim_start_matches("0X"), 16).ok();
+    let listed = |entry: &str| entry.split_once('/').is_some_and(|(v, p)| (hex(v), hex(p)) == (Some(vendor), Some(product)));
+    (vendor, product) != STEAM_VIRTUAL_PAD && list.split(',').any(listed)
+}
+
+/// Whether a device gilrs found is not a pad to play with. Logs what it is,
+/// and why not.
+fn skipped(gilrs: &Gilrs, id: GamepadId) -> bool {
+    let pad = gilrs.gamepad(id);
+    let ignore = std::env::var("SDL_GAMECONTROLLER_IGNORE_DEVICES").unwrap_or_default();
+    let why = if steam_stands_in(&ignore, pad.vendor_id(), pad.product_id()) {
+        Some("Steam gives a virtual pad in its place")
+    // In a Flatpak gilrs takes anything with a button and two axes, a
+    // touchscreen or a pad's own touchpad too.
+    } else if cfg!(target_os = "linux") && pad.button_code(Button::South).is_none() {
+        Some("it has no A button")
+    } else {
+        None
+    };
+    let hex = |id: Option<u16>| id.map_or("????".into(), |id| format!("{id:04x}"));
+    let end = why.map_or_else(String::new, |why| format!(", skipped: {why}"));
+    log(&format!("pads: {} is {:?} ({}:{}){end}", usize::from(id), pad.name(), hex(pad.vendor_id()), hex(pad.product_id())));
+    why.is_some()
+}
+
 fn connected(gilrs: &Gilrs, id: GamepadId) -> InputEvent {
     let pad = gilrs.gamepad(id);
     InputEvent::Connected {
@@ -132,10 +166,15 @@ fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert:
         Err(e) => return Err(e.to_string()),
     };
     let initial: Vec<GamepadId> = gilrs.gamepads().map(|(id, _)| id).collect();
+    let mut skip: HashSet<GamepadId> = HashSet::new();
     let mut pads_changed = false;
     {
         let mut router = lock(&shared.router);
         for id in initial {
+            if skipped(&gilrs, id) {
+                skip.insert(id);
+                continue;
+            }
             router.apply(connected(&gilrs, id));
             pads_changed = true;
         }
@@ -157,7 +196,16 @@ fn read<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<std::convert:
         let mut next = gilrs.next_event_blocking(Some(wait));
         while let Some(event) = next {
             let pad = pad_id(event.id);
+            if event.event == EventType::Connected {
+                // Another device may have the ID of one that left.
+                if skipped(&gilrs, event.id) {
+                    skip.insert(event.id);
+                } else {
+                    skip.remove(&event.id);
+                }
+            }
             let events = match event.event {
+                _ if skip.contains(&event.id) => vec![],
                 EventType::Connected => vec![connected(&gilrs, event.id)],
                 EventType::Disconnected => vec![InputEvent::Disconnected { pad }],
                 EventType::ButtonChanged(button, value, _) => button_index(button)
@@ -220,6 +268,15 @@ mod tests {
         let mut seen: Vec<usize> = all.iter().filter_map(|b| button_index(*b)).collect();
         seen.sort();
         assert_eq!(seen, (0..bounce_input::BUTTONS).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_pad_steam_stands_in_for_is_left_out_and_its_virtual_one_never_is() {
+        let list = "0x054c/0x0ce6,0x28DE/0x1205, 0x28de/0x11ff";
+        for (vendor, product, out) in [(0x054c, 0x0ce6, true), (0x28de, 0x1205, true), (0x28de, 0x11ff, false), (0x045e, 0x028e, false)] {
+            assert_eq!(steam_stands_in(list, Some(vendor), Some(product)), out, "{vendor:04x}:{product:04x}");
+        }
+        assert!(!steam_stands_in("", Some(0x054c), Some(0x0ce6)) && !steam_stands_in(list, None, None));
     }
 
     #[test]

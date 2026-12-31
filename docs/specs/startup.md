@@ -40,7 +40,7 @@ Kids use the app, and a parent fixes it.
 - **Must copy through the system clipboard from Rust** (rationale), selecting the text for the keyboard where that fails.
 - **Must open only the issue search for a known code, and copy only a known problem's details**: the toolbar's two commands take a code and a pane, never a URL or text.
 
-On Windows the message box copies its whole text on Ctrl+C and offers to open the search; on macOS it has buttons for both (rationale).
+On Windows the message box copies its whole text on Ctrl+C and offers to open the search; on macOS and Linux it has buttons for both (rationale).
 
 Source of truth: `Problem` in `app/src-tauri/src/problems.rs`; `ReportBar` in `app/src/Toolbar.tsx`; `show` in `app/src-tauri/src/alert.rs`.
 

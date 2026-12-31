@@ -39,17 +39,19 @@ Source of truth: `Store::set_kid_safe` in `crates/bounce-store/src/lib.rs`; `set
 | Platform | Kid safe |
 |---|---|
 | macOS | A proxy for each profile ("The proxy") |
+| Linux | The same as macOS |
 | Windows | One proxy that every profile signs in to ("One proxy on Windows") |
 
 ## The proxy
 
-The app runs an HTTP CONNECT proxy on a loopback port, on macOS one for each profile a pane has been on, and every pane's webview is built to use it, whether kid safe is on or off. The page's encryption runs through it untouched.
+The app runs an HTTP CONNECT proxy on a loopback port, on macOS and Linux one for each profile a pane has been on, and every pane's webview is built to use it, whether kid safe is on or off. The page's encryption runs through it untouched.
 
-- **Must build every pane's webview on macOS with its profile's proxy**, on a temporary profile too: WebKit keeps it on the browsing data, which panes on one profile share.
+- **Must build every pane's webview on macOS and Linux with its profile's proxy**, on a temporary profile too: WebKit keeps it on the browsing data, which panes on one profile share.
 - **Never decrypt a page's connection, and never log a host a pane asks for.**
 - **Must fail closed**: with no proxy, a pane connects to no site, whether kid safe is on or off. It never connects around it, except on Windows to this computer.
-- **Must listen on loopback only, and answer nothing but CONNECT**, and on Windows a proxy's plain HTTP request, so a page that fetches the port gets an error.
-- **Must raise the limit on open files at start** on macOS (rationale).
+- **Must listen on loopback only, and answer nothing but CONNECT and a proxy's plain HTTP request**, which Windows and Linux send for a page with no encryption, so a page that fetches the port gets an error.
+- **Must pass on one plain HTTP request for each connection, and end it at a second**, which may be for another host.
+- **Must raise the limit on open files at start** on macOS and Linux (rationale).
 - **Must show `app/blocked.html` in a pane that was opening a blocked site itself**, with the reason, whether it was typed, linked or redirected to; going back returns to the page before. A blocked part of a page is only left out.
 - **Must try the site, not that page, when the pane is reloaded or opened again**: it may not be blocked for the person now there.
 
@@ -61,7 +63,6 @@ WebView2 takes a proxy for the app's whole browser process, not for a profile (r
 - **Must open nothing for a connection with no pass.**
 - **Never give the pass to a site that asks for a password**: a webview answers only the proxy's realm, which is random and which no page is told.
 - **Must name a temporary profile's browsing data after its profile**: InPrivate webviews that share a name share a pass.
-- **Must pass on one plain HTTP request for each connection, and end it at a second**, which may be for another host.
 
 Source of truth: `serve` and `serve_shared` in `crates/bounce-kidsafe/src/proxy.rs`; `Proxies` in `app/src-tauri/src/kidsafe.rs`; `sign_in` in `app/src-tauri/src/native.rs`; `open_pane` and `show_blocked` in `app/src-tauri/src/lib.rs`.
 

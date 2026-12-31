@@ -1,0 +1,62 @@
+# A test Flatpak for SteamOS on a Steam Deck: docs/specs/build.md -> "Linux".
+# Built by flatpak/build.sh.
+id: com.bouncehousebrowser.BounceHouse
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: bouncehouse
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  # Graphics, and the controllers in /dev/input as they come and go.
+  - --device=all
+  # The family token, where a keyring runs.
+  - --talk-name=org.freedesktop.secrets
+  # For Wayland instead: flatpak run --env=GDK_BACKEND=wayland
+  - --env=GDK_BACKEND=x11
+modules:
+  - name: bouncehouse
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/bouncehouse/.cargo-home
+        CI: 'true'
+      # For pnpm, the Node it pins, and crates, each checked against a lockfile.
+      build-args:
+        - --share=network
+    build-commands:
+      - PATH="$PWD/pnpm-bin:$PATH" pnpm install --frozen-lockfile
+      - PATH="$PWD/pnpm-bin:$PATH" pnpm -C app tauri build --no-bundle -- --locked
+      - install -Dm755 target/release/bouncehouse -t /app/bin
+      - install -Dm644 flatpak/$FLATPAK_ID.desktop -t /app/share/applications
+      - install -Dm644 flatpak/$FLATPAK_ID.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 app/src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/$FLATPAK_ID.png
+      - install -Dm644 app/src-tauri/icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/$FLATPAK_ID.png
+      - install -Dm644 app/src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/$FLATPAK_ID.png
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - .flatpak-builder
+          - target
+          - node_modules
+          - app/node_modules
+          - app/dist
+          - app/storybook-static
+          - retro/node_modules
+          - retro/cores
+          - retro/dist
+          - server/node_modules
+      - type: archive
+        # The version package.json names.
+        url: https://github.com/pnpm/pnpm/releases/download/v12.31.0/pnpm-linux-x64.tar.gz
+        sha256: d944b01e5fd762fef32b70e8ffcfbf52ff59d3c4d68f3c0b0122a4d24ca07c6a
+        dest: pnpm-bin
+        strip-components: 0

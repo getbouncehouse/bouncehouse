@@ -135,7 +135,9 @@ fn lock_adults(store: &mut Store) -> Result<(), Error> {
 fn computer_name() -> Option<String> {
     #[cfg(target_os = "macos")]
     let name = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output().ok().and_then(|o| String::from_utf8(o.stdout).ok());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").ok();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok();
     // The server takes 40 characters.
     name.map(|name| name.trim().chars().take(40).collect::<String>()).filter(|name| !name.is_empty())
@@ -249,7 +251,6 @@ impl Storage {
     }
 
     /// Whether kid safe is on for a person. For one who isn't here, it is.
-    #[cfg(any(windows, target_os = "macos"))]
     pub fn kid_safe(&self, person: i64) -> bool {
         read(&self.directory).people.iter().find(|p| p.id == person).is_none_or(|p| p.kid_safe)
     }
