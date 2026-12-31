@@ -31,8 +31,8 @@ const FRONT_AFTER: Duration = Duration::from_secs(5);
 /// How long someone who signs in waits for the family's news.
 const CHECK_WAIT: Duration = Duration::from_secs(2);
 const TALLY_EVERY: Duration = Duration::from_secs(10);
-/// The keychain's name for this computer's token.
-const KEYCHAIN: (&str, &str) = ("se.bouncehou.app", "family-token");
+/// The keychain's account name for this computer's token.
+const TOKEN: &str = "family-token";
 /// What a child's card says, before its code: `server/src/Family.tsx` prints it.
 const CARD: &str = "bouncehouse:card:";
 
@@ -212,17 +212,17 @@ impl Families {
     }
 
     /// The token, from the keychain the first time.
-    fn token(&self) -> Result<Token, String> {
+    fn token<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Token, String> {
         let mut token = lock(&self.token);
         if token.is_none() {
-            let text = keychain()?.get_password().map_err(|e| format!("the keychain: {e}"))?;
+            let text = keychain(app)?.get_password().map_err(|e| format!("the keychain: {e}"))?;
             *token = Some(Token::parse(&text).ok_or("the keychain's token is not one")?);
         }
         token.clone().ok_or_else(|| "no token".into())
     }
 
-    fn keep_token(&self, new: Option<Token>) -> Result<(), String> {
-        let entry = keychain()?;
+    fn keep_token<R: Runtime>(&self, app: &AppHandle<R>, new: Option<Token>) -> Result<(), String> {
+        let entry = keychain(app)?;
         match &new {
             Some(token) => entry.set_password(token.text()).map_err(|e| format!("the keychain: {e}"))?,
             None => match entry.delete_credential() {
@@ -235,8 +235,9 @@ impl Families {
     }
 }
 
-fn keychain() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYCHAIN.0, &kept_as(KEYCHAIN.1)).map_err(|e| format!("the keychain: {e}"))
+/// Kept under the bundle identifier, as the app's data directory is.
+fn keychain<R: Runtime>(app: &AppHandle<R>) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(&app.config().identifier, &kept_as(TOKEN)).map_err(|e| format!("the keychain: {e}"))
 }
 
 /// One server for the run.
@@ -285,7 +286,7 @@ pub async fn start_joining<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<
     set_step(&app, &shared, Step::Starting);
     let token = Token::new();
     let started = async {
-        shared.families.keep_token(Some(token.clone())).map_err(|e| {
+        shared.families.keep_token(&app, Some(token.clone())).map_err(|e| {
             log(&format!("family: {e}"));
             Failure::Refused { code: String::new(), message: "This computer’s keychain said no, and Bounce House keeps its key to your family there.".into() }
         })?;
@@ -343,8 +344,8 @@ pub async fn cancel_joining<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc
     if shared.storage.joined() {
         return Ok(());
     }
-    if let Ok(token) = shared.families.token() {
-        shared.families.keep_token(None)?;
+    if let Ok(token) = shared.families.token(&app) {
+        shared.families.keep_token(&app, None)?;
         // It runs out by itself if this doesn't arrive.
         if let Ok(server) = server() {
             let _ = server.cancel(&token).await;
@@ -365,7 +366,7 @@ pub async fn send_digits<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Sh
 }
 
 async fn check_digits<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, digits: &str, attempt: u64, message: Option<String>) -> Result<(), String> {
-    let token = shared.families.token()?;
+    let token = shared.families.token(app)?;
     set_step(app, shared, Step::Checking { waiting: false });
     loop {
         let answer = server()?.digits(&token, digits).await;
@@ -459,7 +460,7 @@ async fn finish<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>, setup: Setup
         }
     };
     loop {
-        let answer = match (shared.families.token(), server()) {
+        let answer = match (shared.families.token(&app), server()) {
             (Ok(token), Ok(server)) => server.finish(&token, &setup.choices).await,
             (Err(e), _) | (_, Err(e)) => Err(Failure::Offline(e)),
         };
@@ -554,7 +555,7 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
         (membership, looks)
     };
     // Without its token it can neither sync nor be told it was removed: it stays as it is.
-    let (token, server) = match (shared.families.token(), server()) {
+    let (token, server) = match (shared.families.token(app), server()) {
         (Ok(token), Ok(server)) => (token, server),
         (Err(e), _) | (_, Err(e)) => return log(&format!("family: no sync: {e}")),
     };
@@ -567,7 +568,7 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
         // The one answer that erases the family here.
         Err(e) if e.is("removed") => match crate::leave_family(app, shared) {
             Ok(()) => {
-                let _ = shared.families.keep_token(None);
+                let _ = shared.families.keep_token(app, None);
                 set_step(app, shared, Step::Left);
             }
             Err(e) => log(&format!("family: not erased: {e}")),
@@ -597,9 +598,9 @@ fn membership(shared: &Shared) -> Result<bounce_store::Membership, String> {
 
 /// Asks the family's admins for a new profile.
 #[tauri::command]
-pub async fn request_profile(shared: State<'_, Arc<Shared>>, name: String, email: Option<String>) -> Result<(), String> {
+pub async fn request_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, name: String, email: Option<String>) -> Result<(), String> {
     let family = membership(&shared)?.family;
-    server()?.request(&shared.families.token()?, family, &name, email.as_deref()).await.map_err(|e| e.message())
+    server()?.request(&shared.families.token(&app)?, family, &name, email.as_deref()).await.map_err(|e| e.message())
 }
 
 /// Shows a QR code that opens an adult's profile in a pane once their phone says so.
@@ -615,7 +616,7 @@ pub async fn ask_to_open<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Sh
     };
     show(None, None);
     let asked = async {
-        let (token, server) = (shared.families.token().map_err(Failure::Offline)?, server().map_err(Failure::Offline)?);
+        let (token, server) = (shared.families.token(&app).map_err(Failure::Offline)?, server().map_err(Failure::Offline)?);
         let (code, url) = server.open(&token, family, theirs).await?;
         Ok::<_, Failure>((token, server, code, url))
     }
