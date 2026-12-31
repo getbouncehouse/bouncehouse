@@ -1,6 +1,16 @@
 bot_name: bouncehousebot
 merge: restricted
 
+# Failures reviewed and accepted (#63). Each entry silences its whole check, so
+# reread what `tend check` covers before adding an environment that holds a
+# credential, or another job with `id-token: write`.
+checks:
+  accepted:
+    # tend credits only one ruleset over every tag. That can't work here: the
+    # tagger App would need a way past it, which would let it create `v*` tags.
+    tag-protection: "Tag operations covers every tag but server/**, which Server tag creation and Server tag history cover; only admins, and the tagger App for new server/ tags, get past them"
+    credential-environments: "release-attest admits only v* tags, which only admins can create; selfie.yml's token must be minted on every branch, and proves only which repository, branch and workflow it came from"
+
 # The pinned Node and the dependencies, so a session starts able to run the
 # checks. Its sandbox cannot reach a Docker daemon.
 setup:
