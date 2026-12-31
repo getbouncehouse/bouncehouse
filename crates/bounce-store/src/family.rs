@@ -157,9 +157,10 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// An adult removed this computer: everything of the family goes, and it
-    /// starts again with a new person, whose profile has a new identifier, since
-    /// the old one may still be on disk.
+    /// An adult removed this computer: everything of the family goes, its
+    /// name is the system's again, and it starts again with a new person,
+    /// whose profile has a new identifier, since the old one may still be on
+    /// disk.
     pub fn leave(&mut self) -> Result<()> {
         let tx = self.conn.transaction()?;
         // With each person go their entries, their play time and their tally.
@@ -167,6 +168,7 @@ impl Store {
             "DELETE FROM person; DELETE FROM app; DELETE FROM category_limit;
              UPDATE this_device SET family_id = NULL, device_id = NULL, joining = NULL, default_category = 1;",
         )?;
+        tx.execute("UPDATE this_device SET name = ?1", [&self.system_name])?;
         let pilot = insert_person(&tx, random_key())?;
         tx.execute("UPDATE pane SET person_id = ?1", [pilot])?;
         tx.commit()?;
@@ -445,8 +447,11 @@ mod tests {
     fn a_removed_computer_forgets_the_family_and_starts_again() {
         let (mut store, _, _) = joined();
         store.set_category_limit(crate::Category::Candy, Some(1)).unwrap();
+        store.take_people("Den PC", &family(), &[]).unwrap();
         store.leave().unwrap();
         assert_eq!(store.membership().unwrap(), None);
+        // Called what the system calls it again, not what the family did.
+        assert_eq!(store.device_name().unwrap(), "test device");
         let people = store.people().unwrap();
         assert_eq!(people.len(), 1);
         assert_eq!((people[0].nickname.as_str(), people[0].family_id), ("Player 1", None));

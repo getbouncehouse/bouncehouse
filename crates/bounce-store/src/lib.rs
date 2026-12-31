@@ -379,6 +379,8 @@ const PANES: i64 = 4;
 
 pub struct Store {
     conn: Connection,
+    /// What the system calls this computer, for when it leaves a family.
+    system_name: String,
 }
 
 impl Store {
@@ -413,7 +415,7 @@ impl Store {
         }
         // In a family it is called what an adult's phone calls it.
         conn.execute("UPDATE this_device SET name = ?1 WHERE family_id IS NULL AND joining IS NULL", [device_name])?;
-        Ok(Store { conn })
+        Ok(Store { conn, system_name: device_name.to_owned() })
     }
 
     /// A new person, with a profile of their own. In a family only the
