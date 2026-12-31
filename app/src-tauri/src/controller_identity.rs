@@ -39,13 +39,20 @@ fn devices() -> Vec<(Model, String)> {
 
 fn key(slot: u32, model: Model, slots: &[Model], raw: &[(Model, String)]) -> String {
     let (vendor, product) = model;
-    let mut matches = raw.iter().filter(|(m, _)| *m == model);
+    // A wired Xbox pad may expose the XInput HID interface's product ID
+    // instead of the composite device's. Never pair two candidates by order.
+    let compatible = |input: Model, device: Model| {
+        input == device || (input == (0x045e, 0x02ff) && device == (0x045e, 0x0b12))
+    };
+    let mut matches = raw.iter().filter(|(m, _)| compatible(model, *m));
     // The 360 receiver reports product zero. Its IDs describe receiver
     // positions, and enumeration order cannot pair them with XInput slots.
-    if vendor != 0 && product != 0 && slots.iter().filter(|m| **m == model).count() == 1
-        && let Some((_, id)) = matches.next()
+    if vendor != 0 && product != 0
+        && let Some(&(device, ref id)) = matches.next()
         && matches.next().is_none()
+        && slots.iter().filter(|m| compatible(**m, device)).count() == 1
     {
+        let (vendor, product) = device;
         return format!("device-{vendor:04x}-{product:04x}-{id}");
     }
     format!("slot-{vendor:04x}-{product:04x}-{slot}")
@@ -74,6 +81,19 @@ mod tests {
         for (slot, &m) in slots.iter().zip(&models) {
             println!("slot {slot} {}", key(*slot, m, &models, &raw));
         }
+    }
+
+    #[test]
+    fn wired_xbox_uses_the_usb_model_only_when_unambiguous() {
+        let hid = (0x045e, 0x02ff);
+        let usb = (0x045e, 0x0b12);
+        let bt = (0x045e, 0x0b13);
+        let receiver = (0x045e, 0);
+        let raw = [(usb, "wired".into()), (bt, "wireless".into()), (receiver, "slot".into())];
+        assert_eq!(key(0, hid, &[hid, receiver, bt], &raw), "device-045e-0b12-wired");
+        assert_eq!(key(0, hid, &[hid, usb], &raw), "slot-045e-02ff-0");
+        assert_eq!(key(0, hid, &[hid], &raw[1..]), "slot-045e-02ff-0");
+        assert_eq!(key(0, hid, &[hid], &[raw[0].clone(), raw[0].clone()]), "slot-045e-02ff-0");
     }
 
     #[test]

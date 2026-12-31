@@ -19,15 +19,15 @@ A **pad** is a gamepad for this run. Its **route** is a pane, `all` or `off`.
 The toolbar lists pads in connection order (`docs/specs/panes.md` -> "Window").
 
 - **Must highlight presses even on off or pointing pads.**
-- **Never expose appearance keys to pages.** Use slot preferences unless a nonzero vendor/product pair uniquely matches across XInput and RawGameController (rationale).
+- **Never expose appearance keys to pages.** Prefer slots unless a nonzero model uniquely matches across XInput and RawGameController, including USB aliases (rationale).
 
 Source of truth: `Router` in `crates/bounce-input/src/lib.rs`; `identify` in `app/src-tauri/src/controller_identity.rs`.
 
 ## Indices
 
-Each pane numbers its own pads from 0, as the Gamepad API `index`.
+**Must number pads from zero per pane.** Only Controller Check receives toolbar numbers, families and colors by index.
 
-- **A pad keeps its index in a pane while it stays routed there**; another pad's arriving or leaving never renumbers it.
+- **Must keep a pad's index while it stays routed there.**
 - **A pad joining a pane takes the lowest free index** in that pane.
 
 ## Device reader

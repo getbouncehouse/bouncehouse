@@ -53,6 +53,7 @@ const PANEL_CHECK: Duration = Duration::from_millis(100);
 pub struct Shared {
     router: Mutex<Router>,
     identities: Mutex<Vec<(PadId, String)>>,
+    appearances: Mutex<std::collections::BTreeMap<PadId, (String, String)>>,
     /// Each pane's pointer, while a pad there is being a mouse, and whether
     /// it is drawn.
     pointers: Mutex<[(Pointer, bool); Pane::COUNT]>,
@@ -91,6 +92,7 @@ impl Shared {
         Shared {
             router: Mutex::new(Router::new()),
             identities: Mutex::default(),
+            appearances: Mutex::default(),
             pointers: Mutex::default(),
             layout: Mutex::new(None),
             started: Instant::now(),
@@ -214,6 +216,7 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
 /// Tell the toolbar, and only the toolbar, what changed.
 pub(crate) fn notify_toolbar<R: Runtime>(app: &AppHandle<R>, shared: &Shared) {
     let _ = app.emit_to(EventTarget::webview(TOOLBAR), "state", toolbar_state(shared));
+    push_appearances(app, shared);
 }
 
 /// Send each changed pane its whole snapshot.
@@ -464,6 +467,38 @@ fn open_issue_search(code: Code) -> Result<(), String> {
 fn copy_details(shared: State<'_, Arc<Shared>>, code: Code, pane: Option<String>) -> Result<(), String> {
     let details = lock(&shared.problems).iter().find(|p| p.code == code && p.pane == pane).map(|p| p.details.clone());
     alert::copy(&details.ok_or("no such problem")?)
+}
+
+// Only the toolbar resolves saved preferences. A check page learns the
+// display number, illustration and paint for its own Gamepad API indices.
+#[tauri::command]
+fn set_pad_appearance<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pad: u32, family: String, fill: String) {
+    lock(&shared.appearances).insert(PadId(pad), (family, fill));
+    push_appearances(&app, &shared);
+}
+
+fn push_appearances<R: Runtime>(app: &AppHandle<R>, shared: &Shared) {
+    let Some(check) = own_pages(app).and_then(|base| base.join(START_PAGE).ok()) else { return };
+    let urls = lock(&shared.urls).clone();
+    for pane in Pane::ALL {
+        if urls[pane.index()] != check.as_str() { continue; }
+        let styles: Vec<_> = {
+            let router = lock(&shared.router);
+            let mut appearances = lock(&shared.appearances);
+            let pads = router.pads();
+            appearances.retain(|id, _| pads.iter().any(|p| p.id == *id));
+            appearances.iter().filter_map(|(&id, (family, fill))| {
+                let index = router.pad_index(pane, id)?;
+                Some(serde_json::json!({"index": index, "number": id.0 + 1, "family": family, "fill": fill}))
+            }).collect()
+        };
+        if let Some(view) = app.get_webview(pane.label())
+            && let Ok(url) = serde_json::to_string(check.as_str())
+            && let Ok(json) = serde_json::to_string(&styles)
+        {
+            let _ = view.eval(format!("if(location.href==={url})window.__bouncehouseAppearance?.({json})"));
+        }
+    }
 }
 
 #[tauri::command]
@@ -1123,6 +1158,7 @@ pub fn run() {
     let commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
         get_state,
         set_route,
+        set_pad_appearance,
         set_pointer,
         navigate,
         pane_history,

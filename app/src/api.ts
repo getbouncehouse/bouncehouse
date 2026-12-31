@@ -153,6 +153,7 @@ export interface ToolbarState extends Record<PaneName, PaneState> {
 }
 
 export const getState = () => invoke<ToolbarState>('get_state');
+export const setPadAppearance = (pad: number, family: string, fill: string) => invoke<void>('set_pad_appearance', { pad, family, fill });
 export const setRoute = (pad: number, route: Route) => invoke<void>('set_route', { pad, route });
 /** Makes a pad a mouse in the panes it is routed to, or a pad again. */
 export const setPointer = (pad: number, pointer: boolean) => invoke<void>('set_pointer', { pad, pointer });

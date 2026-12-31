@@ -442,6 +442,11 @@ impl Router {
         changed
     }
 
+    /// Where to draw a pad on the built-in controller check, including gaps.
+    pub fn pad_index(&self, pane: Pane, pad: PadId) -> Option<u32> {
+        self.slots[pane.index()].get(&pad).copied()
+    }
+
     /// Connected pads in connection order.
     pub fn pads(&self) -> Vec<PadSummary> {
         self.order

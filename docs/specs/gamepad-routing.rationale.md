@@ -2,7 +2,7 @@
 
 ## Routes
 
-Measured on Windows, 2026-12, with two Xbox 360 pads sharing a USB receiver and one Bluetooth Xbox pad. Swapping the sole powered 360 left the same RawGameController NonRoamableId. Both reported 045e:0000 through extended XInput capabilities. The Bluetooth pad kept its ID when its XInput slot changed. Enumeration order cannot associate identical pads. Use `scripts/controller-check.ps1` in a fresh process for each connection order.
+Measured on Windows, 2026-12, with two Xbox 360 pads sharing a USB receiver and one Bluetooth Xbox pad. Swapping the sole powered 360 left the same RawGameController NonRoamableId. Both reported 045e:0000 through extended XInput capabilities. The Bluetooth pad kept its ID when its XInput slot changed. With both 360s off, plugging that Bluetooth pad into USB yielded XInput 045e:02ff and RawGameController 045e:0b12 with a different NonRoamableId. Windows listed the former as the HID interface and the latter as the composite controller. Enumeration order cannot associate identical pads. Use `scripts/controller-check.ps1` in a fresh process for each connection order.
 
 ## Device reader
 

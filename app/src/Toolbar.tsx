@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { ControllerDrag } from './ControllerDrag';
-import { Appearance, Avatar, ControllerActivity, useController } from './Controller';
+import { Appearance, Avatar, CheckAppearance, ControllerActivity, useController } from './Controller';
 import { displayAddress } from './address';
 import { chipTitle, nicknameEdit, panePerson, panesOn, sharesPerson } from './people';
 import { ISSUES, TEMPORARY_TITLE, copyText, noticeTitle, padsHint, problemTitle } from './report';
@@ -749,6 +749,7 @@ export function Toolbar({ platform = thisPlatform() }: { platform?: Platform }) 
           <Joining family={state.family} />
         </div>
       )}
+      {state?.pads.map((pad) => <CheckAppearance key={pad.id} pad={pad} />)}
       <ControllerDrag state={state} enabled={controllers}>
         <ControllerActivity>
         {state &&

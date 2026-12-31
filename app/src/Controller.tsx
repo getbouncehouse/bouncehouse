@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { onPadPress, type PadSummary } from './api';
+import { onPadPress, setPadAppearance, type PadSummary } from './api';
 
 const families = ['Xbox 360', 'Xbox One', 'Xbox Series', 'DualShock 4', 'DualSense', 'Switch Pro', 'Generic'] as const;
 type Family = typeof families[number];
@@ -70,6 +70,12 @@ export function useController(pad: PadSummary) {
   return { active, auto, family, color, fill, save };
 }
 
+export function CheckAppearance({ pad }: { pad: PadSummary }) {
+  const { family, auto, fill } = useController(pad);
+  useEffect(() => { void setPadAppearance(pad.id, family ?? auto, fill); }, [pad.id, family, auto, fill]);
+  return null;
+}
+
 export function Avatar({ family, fill }: { family: Family; fill: string }) {
   const generic = family === 'Generic';
   const sony = family === 'DualSense' || family === 'DualShock 4';
@@ -85,9 +91,7 @@ export function Avatar({ family, fill }: { family: Family; fill: string }) {
       <path d="M12 14L15 6L28 5L30 12M50 12L52 5L65 6L68 14" fill="#252737" />
       <path d={body} fill={fill} stroke="#111827" strokeOpacity=".4" strokeWidth="1.5" />
       {family === 'DualSense' && <path d="M9 34Q40 56 71 34L55 45H25Z" fill="#161928" />}
-      {sony ? <rect x="29" y="13" width="22" height="13" rx="3" fill="#202331" /> :
-        <circle cx="40" cy="19" r={classic ? 6 : 4} fill={classic ? '#cced89' : '#f4f5fa'} />}
-      {family === 'Xbox Series' && <rect x="38" y="26" width="4" height="2" rx="1" fill="white" />}
+      {sony && <rect x="29" y="13" width="22" height="13" rx="3" fill="#202331" />}
       {!generic && [sony ? [29, 36] : [18, 22], [51, 36]].map(([cx, cy]) => (
         <circle key={cx} cx={cx} cy={cy} r="6.5" fill="#171a28" stroke="#ffffff80" strokeWidth="1.5" />
       ))}
