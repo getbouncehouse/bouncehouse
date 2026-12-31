@@ -51,7 +51,7 @@ const meta = {
       mockBackend({
         state: household({
           split: args.split,
-          profiles: [fox, frog, unicorn, robot],
+          people: [fox, frog, unicorn, robot],
           pads: [
             { id: 1, name: 'Xbox Wireless Controller', route: 'left', pointer: false },
             { id: 2, name: 'DualSense Wireless Controller', route: 'right', pointer: false },

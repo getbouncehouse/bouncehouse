@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
-use bounce_store::{FamilyLook, FamilyProfile, Membership};
+use bounce_store::{FamilyLook, FamilyPerson, Membership};
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -67,10 +67,10 @@ pub fn decode(text: &str) -> Option<[u8; 16]> {
     BASE64URL.decode(text).ok()?.try_into().ok()
 }
 
-/// A profile, in the server's words.
+/// A person, in the server's words.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WireProfile {
+pub struct WirePerson {
     id: i64,
     player_key: String,
     name: String,
@@ -82,13 +82,13 @@ pub struct WireProfile {
     last_changed_ms: i64,
 }
 
-fn profiles(wire: Vec<WireProfile>) -> Answer<Vec<FamilyProfile>> {
-    let one = |p: WireProfile| {
+fn people(wire: Vec<WirePerson>) -> Answer<Vec<FamilyPerson>> {
+    let one = |p: WirePerson| {
         let card_code = match p.card_code {
             Some(code) => Some(decode(&code)?),
             None => None,
         };
-        Some(FamilyProfile {
+        Some(FamilyPerson {
             id: p.id,
             player_key: decode(&p.player_key)?,
             is_child: p.is_child,
@@ -100,7 +100,7 @@ fn profiles(wire: Vec<WireProfile>) -> Answer<Vec<FamilyProfile>> {
             last_changed_ms: p.last_changed_ms,
         })
     };
-    wire.into_iter().map(one).collect::<Option<_>>().ok_or_else(|| Failure::Offline("a profile made no sense".into()))
+    wire.into_iter().map(one).collect::<Option<_>>().ok_or_else(|| Failure::Offline("a person made no sense".into()))
 }
 
 /// Someone new to the family. Its key is made here, so asking again adds nobody twice.
@@ -135,7 +135,7 @@ pub struct Invitee {
 /// sends the same people with the same keys.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Choices {
-    /// The adult's own profile, if they are new.
+    /// The adult, if they are new.
     pub you: Option<NewPerson>,
     pub children: Vec<NewPerson>,
     pub changed: Vec<Changed>,
@@ -147,17 +147,17 @@ pub struct Choices {
 /// Who is in the family of the adult whose digits were right.
 #[derive(Clone, Debug)]
 pub struct Verified {
-    /// The adult's own profile. None: they start a new family.
+    /// The adult's number. None: they start a new family.
     pub you: Option<i64>,
     pub name: String,
     pub is_admin: bool,
-    pub profiles: Vec<FamilyProfile>,
+    pub people: Vec<FamilyPerson>,
 }
 
 pub struct Finished {
     pub membership: Membership,
     pub you: i64,
-    pub profiles: Vec<FamilyProfile>,
+    pub people: Vec<FamilyPerson>,
     /// The names of those whose invitations could not be sent.
     pub not_invited: Vec<String>,
 }
@@ -233,7 +233,7 @@ impl Server {
 
     pub async fn digits(&self, token: &Token, digits: &str) -> Answer<Verified> {
         let answer = self.ask(Method::POST, "pairing/digits", token, Some(json!({ "digits": digits }))).await?;
-        Ok(Verified { you: field(&answer, "you")?, name: field(&answer, "name")?, is_admin: field(&answer, "isAdmin")?, profiles: profiles(field(&answer, "profiles")?)? })
+        Ok(Verified { you: field(&answer, "you")?, name: field(&answer, "name")?, is_admin: field(&answer, "isAdmin")?, people: people(field(&answer, "people")?)? })
     }
 
     pub async fn finish(&self, token: &Token, choices: &Choices) -> Answer<Finished> {
@@ -241,35 +241,35 @@ impl Server {
         Ok(Finished {
             membership: Membership { family: field(&answer, "familyId")?, device: field(&answer, "deviceId")? },
             you: field(&answer, "you")?,
-            profiles: profiles(field(&answer, "profiles")?)?,
+            people: people(field(&answer, "people")?)?,
             not_invited: field(&answer, "notInvited")?,
         })
     }
 
-    /// Sends each look, and takes this computer's name and every profile.
-    pub async fn sync(&self, token: &Token, family: i64, looks: &[FamilyLook]) -> Answer<(String, Vec<FamilyProfile>)> {
+    /// Sends each look, and takes this computer's name and everyone.
+    pub async fn sync(&self, token: &Token, family: i64, looks: &[FamilyLook]) -> Answer<(String, Vec<FamilyPerson>)> {
         let changed: Value = looks.iter().map(|l| json!({ "id": l.id, "avatar": l.avatar, "color": l.color, "lastChangedMs": l.last_changed_ms })).collect();
         let answer = self.ask(Method::POST, "sync", token, Some(with_system(json!({ "familyId": family, "changed": changed })))).await?;
-        Ok((field(&answer, "name")?, profiles(field(&answer, "profiles")?)?))
+        Ok((field(&answer, "name")?, people(field(&answer, "people")?)?))
     }
 
-    /// Asks the family's admins for a profile: a child's, or an adult's by their address.
+    /// Asks the family's admins to add someone: a child, or an adult by their address.
     pub async fn request(&self, token: &Token, family: i64, name: &str, email: Option<&str>) -> Answer<()> {
         self.ask(Method::POST, "requests", token, Some(json!({ "familyId": family, "name": name, "email": email }))).await.map(drop)
     }
 
     /// Asks for an adult's profile. Its code, and the address its QR code holds.
-    pub async fn open(&self, token: &Token, family: i64, profile: i64) -> Answer<(String, String)> {
-        let answer = self.ask(Method::POST, "openings", token, Some(json!({ "familyId": family, "profileId": profile }))).await?;
+    pub async fn open(&self, token: &Token, family: i64, person: i64) -> Answer<(String, String)> {
+        let answer = self.ask(Method::POST, "openings", token, Some(json!({ "familyId": family, "personId": person }))).await?;
         let code: String = field(&answer, "code")?;
         let page = self.page("open", &code);
         Ok((code, page))
     }
 
-    /// The profile a phone has approved opening, said once. None: not yet.
+    /// Whose profile a phone has approved opening, said once. None: not yet.
     pub async fn opened(&self, token: &Token, family: i64, code: &str) -> Answer<Option<i64>> {
         let answer = self.ask(Method::POST, "openings/check", token, Some(json!({ "familyId": family, "code": code }))).await?;
-        if field::<String>(&answer, "state")? == "open" { Ok(Some(field(&answer, "profileId")?)) } else { Ok(None) }
+        if field::<String>(&answer, "state")? == "open" { Ok(Some(field(&answer, "personId")?)) } else { Ok(None) }
     }
 }
 
@@ -325,11 +325,11 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_with_a_key_that_is_not_one_is_no_answer() {
-        let wire = |key: &str| serde_json::from_value::<WireProfile>(json!({
+    fn a_person_with_a_key_that_is_not_one_is_no_answer() {
+        let wire = |key: &str| serde_json::from_value::<WirePerson>(json!({
             "id": 2, "playerKey": key, "name": "Mia", "avatar": "🦄", "color": 1, "isChild": true, "adultId": null, "kidSafe": true, "cardCode": null, "lastChangedMs": 5
         })).unwrap();
-        assert_eq!(profiles(vec![wire(&encode(&[7; 16]))]).unwrap()[0].player_key, [7; 16]);
-        assert!(profiles(vec![wire("AAAA")]).is_err());
+        assert_eq!(people(vec![wire(&encode(&[7; 16]))]).unwrap()[0].player_key, [7; 16]);
+        assert!(people(vec![wire("AAAA")]).is_err());
     }
 }

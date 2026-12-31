@@ -21,7 +21,7 @@ export function noticeTitle(problems: Problem[], split: SplitName): string {
   return `${problems.map((problem) => problemTitle(problem, split)).join(' ')} Show this to a grown-up.`;
 }
 
-/** What a pane's profile chip says when pointed at, ahead of the rest. */
+/** What a pane's player chip says when pointed at, ahead of the rest. */
 export const TEMPORARY_TITLE = 'Temporary player: sign-ins and site data in this pane are gone when Bounce House closes.';
 
 /**

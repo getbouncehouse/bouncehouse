@@ -56,8 +56,8 @@ test('a removed adult stays removed, though a page that listed them loads late',
   const both = [{ id: 1, name: 'Dana' }, { id: 2, name: 'Alex' }];
   expect(one.people(both)).toHaveLength(2);
   expect(one.removeAdult(2)).toBe(true);
-  expect(one.people(both).map((profile) => profile.name)).toEqual(['Dana']);
-  expect(one.overview(both).profiles).toHaveLength(1);
+  expect(one.people(both).map((person) => person.name)).toEqual(['Dana']);
+  expect(one.overview(both).people).toHaveLength(1);
   // Nor does a computer they were joining get in.
   const late = one.join({
     tokenHash: randomCode(32), name: 'Laptop', os: 'os', version: '1', adult: both[1]!, you: null, children: [], changed: [], known: [you],
@@ -90,7 +90,7 @@ test('a sync with no news writes nothing, and asking about no family stores noth
   if (joined.state !== 'joined') throw new Error(joined.state);
   const before = changes();
   clock.ms += 60_000;
-  one.sync(tokenHash, { os: 'os', version: '1', changed: joined.profiles });
+  one.sync(tokenHash, { os: 'os', version: '1', changed: joined.people });
   expect(changes()).toBe(before);
   clock.ms += HOUR;
   one.sync(tokenHash, { os: 'os', version: '1', changed: [] });

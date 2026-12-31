@@ -1,22 +1,22 @@
 // The households the toolbar stories show.
-import type { PaneName, PaneState, Problem, ProfileSummary, ToolbarState } from '../src/api';
+import type { PaneName, PaneState, Problem, PersonSummary, ToolbarState } from '../src/api';
 
-export const fox: ProfileSummary = { id: 1, nickname: 'Player 1', color: '#e2552d', avatar: '🦊', opens: 'click' };
-export const frog: ProfileSummary = { id: 2, nickname: 'Sam', color: '#2d7be2', avatar: '🐸', opens: 'click' };
-export const unicorn: ProfileSummary = { id: 3, nickname: 'Mia', color: '#9b51e0', avatar: '🦄', opens: 'click' };
-export const robot: ProfileSummary = { id: 4, nickname: 'Alex', color: '#2c9a4b', avatar: '🤖', opens: 'click' };
+export const fox: PersonSummary = { id: 1, nickname: 'Player 1', color: '#e2552d', avatar: '🦊', opens: 'click' };
+export const frog: PersonSummary = { id: 2, nickname: 'Sam', color: '#2d7be2', avatar: '🐸', opens: 'click' };
+export const unicorn: PersonSummary = { id: 3, nickname: 'Mia', color: '#9b51e0', avatar: '🦄', opens: 'click' };
+export const robot: PersonSummary = { id: 4, nickname: 'Alex', color: '#2c9a4b', avatar: '🤖', opens: 'click' };
 
 /** The controller check every pane opens on: the address bar shows it as empty. */
 export const START = 'tauri://localhost/padtest.html';
 export const RETRO = 'https://retro.bouncehou.se/';
 
-export function pane(profile: number | null, over: Partial<PaneState> = {}): PaneState {
-  return { url: START, profile, app: null, offered: false, origin: null, category: null, request: null, playing: null, temporary: false, opening: null, ...over };
+export function pane(person: number | null, over: Partial<PaneState> = {}): PaneState {
+  return { url: START, person, app: null, offered: false, origin: null, category: null, request: null, playing: null, temporary: false, opening: null, ...over };
 }
 
 /** A page in the retro player, which saves here, in the default category. */
-export const retro = (profile: number, over: Partial<PaneState> = {}) =>
-  pane(profile, { url: RETRO, app: 'Retro', origin: 'https://retro.bouncehou.se', category: { own: null, inherited: 'candy' }, ...over });
+export const retro = (person: number, over: Partial<PaneState> = {}) =>
+  pane(person, { url: RETRO, app: 'Retro', origin: 'https://retro.bouncehou.se', category: { own: null, inherited: 'candy' }, ...over });
 
 /** A game being played in the retro player. Limits and time left are worked out by the backend. */
 export const game = (name: string, own: 'candy' | 'veggies' | null, ownLimitMs: number | null = null): PaneState['playing'] => ({
@@ -30,7 +30,7 @@ export const game = (name: string, own: 'candy' | 'veggies' | null, ownLimitMs: 
 export function household(over: Partial<ToolbarState> = {}): ToolbarState {
   return {
     pads: [{ id: 1, name: 'Xbox Wireless Controller', route: 'left', pointer: false }],
-    profiles: [fox, frog],
+    people: [fox, frog],
     left: pane(fox.id),
     right: pane(frog.id),
     third: pane(unicorn.id),

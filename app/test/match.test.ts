@@ -16,9 +16,9 @@ it('a profile is given by dragging it anywhere on a person, and people already i
   await act(async () => createRoot(host).render(createElement(MatchProfiles, { you: 7, name: 'Dana', isAdmin: true, people, profiles: [here(1, 'Player 1'), here(2, 'Player 2')], onFinish: finished })));
   const screen = within(host);
   const face = (name: string) => screen.getByRole('button', { name: `Change how ${name} looks` });
-  const drag = async (profile: string, to: Element | null, end: 'pointerUp' | 'pointerCancel' = 'pointerUp') => {
+  const drag = async (person: string, to: Element | null, end: 'pointerUp' | 'pointerCancel' = 'pointerUp') => {
     document.elementFromPoint = () => to;
-    const card = screen.getByRole('button', { name: new RegExp(profile) });
+    const card = screen.getByRole('button', { name: new RegExp(person) });
     await act(async () => void fireEvent.pointerDown(card, { button: 0, clientX: 10, clientY: 10 }));
     await act(async () => void fireEvent.pointerMove(window, { clientX: 60, clientY: 60 }));
     await act(async () => {

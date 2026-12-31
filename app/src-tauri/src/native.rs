@@ -135,15 +135,15 @@ pub fn sign_in<R: Runtime>(webview: &Webview<R>, realm: String, pass: String) ->
     ask(webview, move |platform| imp::sign_in(platform, realm, pass))?.map_err(|e| e.to_string())
 }
 
-/// Erases what one profile's pages kept on this computer. It fails while a
+/// Erases one profile, by what the webview knows it by. It fails while a
 /// webview is still on the profile.
 #[cfg(any(windows, target_os = "macos"))]
-pub async fn erase_browsing<R: Runtime>(app: &tauri::AppHandle<R>, id: [u8; 16]) -> Result<(), String> {
+pub async fn erase_profile<R: Runtime>(app: &tauri::AppHandle<R>, id: [u8; 16]) -> Result<(), String> {
     app.remove_profile(id).await.map_err(|e| e.to_string())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub async fn erase_browsing<R: Runtime>(_: &tauri::AppHandle<R>, _: [u8; 16]) -> Result<(), String> {
+pub async fn erase_profile<R: Runtime>(_: &tauri::AppHandle<R>, _: [u8; 16]) -> Result<(), String> {
     Ok(())
 }
 

@@ -5,7 +5,7 @@ import { origin, start } from './server.ts';
 
 type Server = Awaited<ReturnType<typeof start>>;
 type Browser = ReturnType<Server['browser']>;
-interface Profile {
+interface Person {
   id: number; name: string; playerKey: string; isChild: boolean; avatar: string; color: number; lastChangedMs: number; cardCode: string | null;
 }
 const system = { os: 'macOS 27.3', version: '1.4.0' };
@@ -65,10 +65,10 @@ async function family(server: Server) {
   const mia = someone('Mia');
   const joined = await pc.finish({ you: someone('Dana'), children: [mia] });
   expect(joined.status).toBe(200);
-  const profiles = joined.body.profiles as Profile[];
+  const people = joined.body.people as Person[];
   return {
     dana, pc, familyId: joined.body.familyId as number,
-    danaId: joined.body.you as number, miaId: profiles.find((p) => p.playerKey === mia.playerKey)!.id,
+    danaId: joined.body.you as number, miaId: people.find((p) => p.playerKey === mia.playerKey)!.id,
   };
 }
 const linkIn = (text: string) => text.match(/\/invitation#([\w-]+)/)![1]!;
@@ -90,7 +90,7 @@ test('a computer starts a family: scan, two digits, match', async () => {
   expect((await pc.send('GET', 'pairing')).body).toEqual({ state: 'claimed' });
   expect((await pc.finish({ you: someone('Dana') })).status).toBe(409);
 
-  const right = { you: null, name: '', isAdmin: true, profiles: [] };
+  const right = { you: null, name: '', isAdmin: true, people: [] };
   expect((await pc.send('POST', 'pairing/digits', { digits })).body).toEqual(right);
   expect((await pc.send('POST', 'pairing/digits', { digits })).body).toEqual(right);
   // Until the adult finishes there is no family, so giving up here leaves nothing.
@@ -100,7 +100,7 @@ test('a computer starts a family: scan, two digits, match', async () => {
   const mia = someone('Mia');
   const joined = await pc.finish({ you, children: [mia] });
   expect(joined.status).toBe(200);
-  expect(joined.body.profiles).toMatchObject([
+  expect(joined.body.people).toMatchObject([
     { id: joined.body.you, playerKey: you.playerKey, name: 'Dana', isChild: false },
     { playerKey: mia.playerKey, name: 'Mia', isChild: true, kidSafe: true },
   ]);
@@ -137,7 +137,7 @@ test('an adult renames people and invites another on the way in, once', async ()
   };
   const before = server.mails.length;
   const first = await pc.finish(finish);
-  expect(first.body).toMatchObject({ notInvited: [], profiles: [{ name: 'Dana' }, { id: miaId, name: 'Mimi', avatar: '🐳', color: 5 }] });
+  expect(first.body).toMatchObject({ notInvited: [], people: [{ name: 'Dana' }, { id: miaId, name: 'Mimi', avatar: '🐳', color: 5 }] });
   expect((await pc.finish(finish)).body).toEqual(first.body);
   // Nobody who is in the family already is invited, and nobody twice.
   expect(server.mails.slice(before).map((mail) => mail.To)).toEqual(['alex@example.test']);
@@ -185,13 +185,13 @@ test('another computer joins the same family, unless the family changed while it
   const server = await start();
   const { dana, danaId, miaId, familyId } = await family(server);
   const { pc: laptop, answer } = await verified(server, dana, 'Kitchen laptop');
-  expect(answer).toMatchObject({ you: danaId, profiles: [{ name: 'Dana' }, { name: 'Mia' }] });
+  expect(answer).toMatchObject({ you: danaId, people: [{ name: 'Dana' }, { name: 'Mia' }] });
   await phone(dana, 'DELETE', `/api/family/children/${miaId}`);
   expect((await laptop.finish({ known: [danaId, miaId] })).body.code).toBe('changed');
   const again = await laptop.send('POST', 'pairing/digits', { digits: '00' });
-  expect(again.body.profiles).toHaveLength(1);
+  expect(again.body.people).toHaveLength(1);
   const joined = await laptop.finish({ known: [danaId] });
-  expect(joined.body).toMatchObject({ familyId, you: danaId, profiles: [{ name: 'Dana' }] });
+  expect(joined.body).toMatchObject({ familyId, you: danaId, people: [{ name: 'Dana' }] });
   expect((await phone(dana, 'GET', '/api/family')).body.computers).toHaveLength(2);
 });
 
@@ -207,8 +207,8 @@ test('two computers set up side by side do not add the children twice', async ()
   const late = answers[0]!.status === 409 ? first.pc : second.pc;
   // The late one matches again, against the family there now is.
   const shown = (await late.send('POST', 'pairing/digits', { digits: '00' })).body;
-  expect(shown.profiles).toMatchObject([{ id: shown.you, name: 'Dana' }, { name: 'Mia' }]);
-  expect((await late.finish({ known: shown.profiles.map((p: Profile) => p.id) })).status).toBe(200);
+  expect(shown.people).toMatchObject([{ id: shown.you, name: 'Dana' }, { name: 'Mia' }]);
+  expect((await late.finish({ known: shown.people.map((p: Person) => p.id) })).status).toBe(200);
   expect((await phone(dana, 'GET', '/api/family')).body).toMatchObject({ adults: [{ name: 'Dana' }], children: [{ name: 'Mia' }], computers: [{}, {}] });
 });
 
@@ -219,9 +219,9 @@ test('the later avatar wins, and everything else comes from the server', async (
   expect((await laptop.finish({ known: [danaId, miaId] })).status).toBe(200);
   const later = Date.now() + 1;
   const change = (avatar: string, lastChangedMs: number) => [{ id: miaId, avatar, color: 1, lastChangedMs, name: 'Hacked' }];
-  const mia = (answer: { body: any }) => (answer.body.profiles as Profile[]).find((p) => p.id === miaId)!;
+  const mia = (answer: { body: any }) => (answer.body.people as Person[]).find((p) => p.id === miaId)!;
   await new Promise((resolve) => setTimeout(resolve, 20));
-  await phone(dana, 'PATCH', `/api/family/profiles/${miaId}`, { name: 'Mimi' });
+  await phone(dana, 'PATCH', `/api/family/people/${miaId}`, { name: 'Mimi' });
   expect(mia(await pc.sync(familyId, change('🦉', later + 5)))).toMatchObject({ avatar: '🦉', name: 'Mimi' });
   expect(mia(await laptop.sync(familyId, change('🐲', later)))).toMatchObject({ avatar: '🦉', lastChangedMs: later + 5 });
   // A clock that runs ahead counts as now, so the next change still beats it.
@@ -241,7 +241,7 @@ test('only a removed computer is told to erase itself', async () => {
   expect([refused.status, refused.body.code]).toEqual([410, 'removed']);
   expect((await pc.sync(familyId)).status).toBe(410);
   // Nor do the steps of joining let it back in, or tell it who is there.
-  expect((await pc.send('POST', 'pairing/digits', { digits: '00' })).body).not.toHaveProperty('profiles');
+  expect((await pc.send('POST', 'pairing/digits', { digits: '00' })).body).not.toHaveProperty('people');
   expect((await pc.finish({})).status).toBe(410);
 });
 
@@ -262,7 +262,7 @@ test('an invited adult joins once, with any sign-in, and an adult is in one fami
   const accepted = await Promise.all([1, 2].map(() => phone(alex, 'POST', '/api/invitation/accept', { code })));
   expect(accepted.map((answer) => answer.status).sort()).toEqual([200, 409]);
   expect((await phone(alex, 'GET', '/api/family')).body).toMatchObject({ isAdmin: false, adults: [{ name: 'Dana' }, { name: 'Alex', you: true }] });
-  expect((await pc.sync(familyId)).body.profiles).toHaveLength(3);
+  expect((await pc.sync(familyId)).body.people).toHaveLength(3);
   // Alex is no admin.
   expect((await phone(alex, 'POST', '/api/family/invitations', { name: 'Eve', email: 'eve@example.test', makesAdmin: true })).status).toBe(403);
 });
@@ -294,7 +294,7 @@ test('only an admin adds or deletes people', async () => {
   expect((await phone(dana, 'POST', '/api/family/children', { name: 'Leo' })).status).toBe(201);
 });
 
-test('a removed adult loses their profile and the family, and can be invited again', async () => {
+test('a removed adult is deleted and leaves the family, and can be invited again', async () => {
   const server = await start();
   const { dana, pc, familyId, danaId, miaId } = await family(server);
   const { alex, alexId } = await joinedBy(server, dana, false);
@@ -302,7 +302,7 @@ test('a removed adult loses their profile and the family, and can be invited aga
   expect((await phone(dana, 'DELETE', `/api/family/adults/${miaId}`)).status).toBe(404);
   expect((await phone(dana, 'DELETE', `/api/family/adults/${alexId}`)).status).toBe(200);
   expect((await phone(alex, 'GET', '/api/family')).body).toBeNull();
-  expect((await pc.sync(familyId)).body.profiles).toMatchObject([{ name: 'Dana' }, { name: 'Mia' }]);
+  expect((await pc.sync(familyId)).body.people).toMatchObject([{ name: 'Dana' }, { name: 'Mia' }]);
   await joinedBy(server, dana, false, alex);
 });
 
@@ -319,7 +319,7 @@ test('two admins removing each other leaves one', async () => {
   expect(left).toMatchObject({ isAdmin: true, adults: [{ you: true }] });
 });
 
-test('an adult whose profile was never made gets it when a page loads', async () => {
+test('an adult Postgres has and the family lacks is added when a page loads', async () => {
   const server = await start();
   const { dana } = await family(server);
   const alex = await signedIn(server, 'alex@example.test');
@@ -329,7 +329,7 @@ test('an adult whose profile was never made gets it when a page loads', async ()
   expect((await phone(dana, 'GET', '/api/family')).body.adults).toHaveLength(2);
 });
 
-test('a child asks for profiles, and only an admin answers', async () => {
+test('a child asks for people to be added, and only an admin answers', async () => {
   const server = await start();
   const { dana, pc, familyId } = await family(server);
   const ask = (name: string, email?: string) => pc.send('POST', 'requests', { familyId, name, email });
@@ -359,21 +359,21 @@ test('an adult’s profile opens once, and only from that adult’s phone', asyn
   const alex = await signedIn(server, 'alex@example.test');
   await phone(alex, 'POST', '/api/invitation/accept', { code: linkIn(server.mails.findLast((mail) => mail.TextBody.includes('/invitation#'))!.TextBody) });
 
-  expect((await pc.send('POST', 'openings', { familyId, profileId: miaId })).status).toBe(404);
-  const { code } = (await pc.send('POST', 'openings', { familyId, profileId: danaId })).body;
+  expect((await pc.send('POST', 'openings', { familyId, personId: miaId })).status).toBe(404);
+  const { code } = (await pc.send('POST', 'openings', { familyId, personId: danaId })).body;
   const check = () => pc.send('POST', 'openings/check', { familyId, code });
   expect((await phone(alex, 'POST', '/api/opening/approve', { code })).status).toBe(404);
   expect((await phone(dana, 'POST', '/api/opening', { code })).body).toEqual({ computer: 'Living room PC' });
   expect((await check()).body).toEqual({ state: 'waiting' });
   expect((await phone(dana, 'POST', '/api/opening/approve', { code })).status).toBe(200);
-  expect((await check()).body).toEqual({ state: 'open', profileId: danaId });
+  expect((await check()).body).toEqual({ state: 'open', personId: danaId });
   expect((await check()).status).toBe(404);
 });
 
 test('a new card stops the old one, and only a child has one', async () => {
   const server = await start();
   const { dana, pc, familyId, danaId, miaId } = await family(server);
-  const card = async () => ((await pc.sync(familyId)).body.profiles as Profile[]).find((p) => p.id === miaId)!.cardCode;
+  const card = async () => ((await pc.sync(familyId)).body.people as Person[]).find((p) => p.id === miaId)!.cardCode;
   await phone(dana, 'PUT', `/api/family/children/${miaId}/card`);
   const first = await card();
   expect(first).not.toBeNull();
@@ -382,7 +382,7 @@ test('a new card stops the old one, and only a child has one', async () => {
   await phone(dana, 'DELETE', `/api/family/children/${miaId}/card`);
   expect(await card()).toBeNull();
   expect((await phone(dana, 'PUT', `/api/family/children/${danaId}/card`)).status).toBe(404);
-  expect((await phone(dana, 'PATCH', `/api/family/profiles/${miaId}`, { kidSafe: false })).status).toBe(404);
+  expect((await phone(dana, 'PATCH', `/api/family/people/${miaId}`, { kidSafe: false })).status).toBe(404);
 });
 
 test('a phone’s requests need this origin and a login, and one family never reaches another', async () => {

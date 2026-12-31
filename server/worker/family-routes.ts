@@ -264,12 +264,12 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     });
     if (!claimed) throw new Refused(403, 'That’s not the number. Show a new QR code and scan it again.', 'wrong');
     const you = await memberOf(c.var.db, claimed.user_id!);
-    if (!you) return c.json({ you: null, name: await firstName(c.var.db, claimed.user_id!), isAdmin: true, profiles: [] });
-    const profiles = await c.var.services.family(you.familyId).people(plain(await adultsOf(c.var.db, you.familyId)));
-    const yours = profiles.find((profile) => profile.adultId === you.id);
+    if (!you) return c.json({ you: null, name: await firstName(c.var.db, claimed.user_id!), isAdmin: true, people: [] });
+    const people = await c.var.services.family(you.familyId).people(plain(await adultsOf(c.var.db, you.familyId)));
+    const yours = people.find((person) => person.adultId === you.id);
     // Removed since Postgres was read. Asked again, it says so too.
     if (!yours) throw new Refused(409, 'Your family has changed. Try again.', 'changed');
-    return c.json({ you: yours.id, name: you.name, isAdmin: you.isAdmin, profiles });
+    return c.json({ you: yours.id, name: you.name, isAdmin: you.isAdmin, people });
   });
 
   app.post('/api/computer/pairing/finish', async (c) => {
@@ -379,7 +379,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
 
   app.post('/api/computer/openings', async (c) => {
     const { token, input, family } = await computer(c);
-    const answer = joined(await family.askToOpen(token, number(input.profileId)));
+    const answer = joined(await family.askToOpen(token, number(input.personId)));
     if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
     return c.json({ code: answer.code }, 201);
   });
@@ -429,7 +429,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const you = await memberOf(c.var.db, user.id);
     if (!you) return c.json(null);
     const adults = await adultsOf(c.var.db, you.familyId);
-    const { profiles, computers, requests } = await c.var.services.family(you.familyId).overview(plain(adults));
+    const { people, computers, requests } = await c.var.services.family(you.familyId).overview(plain(adults));
     const invitations = you.isAdmin
       ? (await sql<{ name: string; email: string }>`
           SELECT name, email FROM invitation WHERE family_id = ${you.familyId} AND expires_at > now() ORDER BY id`.execute(c.var.db)).rows
@@ -437,10 +437,10 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const admins = new Set(adults.filter((adult) => adult.isAdmin).map((adult) => adult.id));
     return c.json({
       isAdmin: you.isAdmin,
-      adults: profiles
+      adults: people
         .filter((one) => one.adultId !== null)
         .map(({ id, name, avatar, color, kidSafe, adultId }) => ({ id, name, avatar, color, kidSafe, you: adultId === you.id, isAdmin: admins.has(adultId!) })),
-      children: profiles
+      children: people
         .filter((one) => one.isChild)
         .map(({ id, name, avatar, color, cardCode }) => ({ id, name, avatar, color, cardCode })),
       computers,
@@ -459,7 +459,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const you = await admin(c);
     return c.json({ id: await familyOf(c, you).addChild(nameOf((await body(c)).name)) }, 201);
   });
-  app.patch('/api/family/profiles/:id', async (c) => {
+  app.patch('/api/family/people/:id', async (c) => {
     const you = await member(c);
     const input = await body(c);
     if (input.kidSafe !== undefined && typeof input.kidSafe !== 'boolean') throw bad();
@@ -477,7 +477,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
   app.delete('/api/family/adults/:id', async (c) => {
     const you = await admin(c);
     const family = familyOf(c, you);
-    const adultId = (await family.people([])).find((profile) => profile.id === id(c))?.adultId ?? null;
+    const adultId = (await family.people([])).find((person) => person.id === id(c))?.adultId ?? null;
     if (adultId === null) return done(c, false);
     if (adultId === you.id) throw new Refused(409, 'You can’t remove yourself. Another admin can.');
     await c.var.db.transaction().execute(async (db) => {
@@ -487,7 +487,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       if (!rows.length) throw onlyAdmins();
       await sql`DELETE FROM adult WHERE id = ${adultId} AND family_id = ${you.familyId}`.execute(db);
     });
-    // Should this fail, the profile is still listed, and removing it again finishes.
+    // Should this fail, they are still listed, and removing them again finishes.
     return done(c, await family.removeAdult(adultId));
   });
   app.delete('/api/family/computers/:id', async (c) => done(c, await familyOf(c, await member(c)).removeComputer(id(c))));
@@ -544,7 +544,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       await sql`DELETE FROM invitation WHERE id = ${found.id}`.execute(db);
       return found.family_id;
     });
-    // Should this fail, their page makes the profile when it next loads.
+    // Should this fail, their page adds them when it next loads.
     await c.var.services.family(familyId).people(plain(await adultsOf(c.var.db, familyId)));
     return c.json({ ok: true });
   });
