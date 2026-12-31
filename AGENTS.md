@@ -28,7 +28,7 @@ pnpm build       # build an installer for this machine
 - **`crates/bounce-core/`** — Panes, their layout, and what the address bar accepts. No platform code.
 - **`crates/bounce-input/`** — The gamepad router: pad state, routes, per-pane indices and snapshots. Independent of Tauri and of the device reader.
 - **`crates/bounce-kidsafe/`** — Kid safe: its rules, the family filter, and the proxy that applies them. No Tauri.
-- **`crates/bounce-store/`** — The local store behind `window.bounce`: the family it is in, profiles, each pane's profile, apps and their entries in SQLite, with the limits and URL scopes. No Tauri.
+- **`crates/bounce-store/`** — The local store behind `window.bounce`: the family it is in, its people and their profiles, who is in each pane, apps and their entries in SQLite, with the limits and URL scopes. No Tauri.
 - **`app/`** — The trusted toolbar and screens panel (`app/src/`), the controller-check page panes open on (`app/padtest.html`), the page in place of a blocked site (`app/blocked.html`) and the storage check (`app/storagetest.html`).
   - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, joining and syncing a family, the problem report and its native message box, the updater, kid safe's proxy, and the scripts panes run: `shim/gamepad.js`, `shim/pointer.js` and `shim/bounce.js`.
 - **`retro/`** — The retro player: a static site that plays a player's own game files on emulator cores, which `pnpm -C retro cores` fetches.
@@ -47,14 +47,14 @@ A spec is the accurate reference for the current code: it states the invariants 
 **Must choose a `Files` / `Code Map` section or section-local `Source of truth:` pointers, never both.** Either way, name the entrypoint a reader starts from and follows through imports, not every file or symbol a rule touches.
 
 - **`docs/specs/panes.md`** — The window, the toolbar and the panes, the profile each pane is on, the address bar, and the trust boundary between the toolbar and the panes.
-- **`docs/specs/kid-safe.md`** — Kid safe, one switch for a profile: locked search, blocked sites and the family filter, and the proxy that applies them.
+- **`docs/specs/kid-safe.md`** — Kid safe, one switch for a person: locked search, blocked sites and the family filter, and the proxy that applies them.
 - **`docs/specs/gamepad-routing.md`** — Routes, per-pane indices, the device reader, a pad as a pane's mouse, and the Gamepad API a page in a pane sees. Read before touching the shim.
 - **`docs/specs/app-storage.md`** — `window.bounce`: which pages are apps, entries and their limits, the local store, and the bridge from a page to the app. Read before touching `shim/bounce.js` or a capability.
 - **`docs/specs/startup.md`** — What runs when a part fails to start or stops, what a parent sees, the log, and forcing a failure.
 - **`docs/specs/titles.md`** — `bounce.titles`: allowing an app's titles one by one, candy and veggies, daily play time, and stopping a page whose time is up.
 - **`docs/specs/retro.md`** — The retro player: its cores and their licenses, games and saves, controllers.
 - **`docs/specs/accounts.md`** — Parent sign-in at `bouncehou.se`: one account per address, what may share the address, and deploying. Read before adding a route.
-- **`docs/specs/family-data.md`** — Families: who is in one, joining a computer, syncing profiles, adults and invitations; and ahead, history and limits. Read before changing the local store or the server's tables.
+- **`docs/specs/family-data.md`** — Families: who is in one, joining a computer, syncing people, adults and invitations, and what person, profile, user and player mean; and ahead, history and limits. Read before changing the local store or the server's tables.
 - **`docs/specs/build.md`** — Targets and minimum OS versions, what CI runs and produces, and the identifiers a release must keep.
 - **`docs/specs/release.md`** — The release checklist, signing, the update manifest, and how an installed app updates itself.
 

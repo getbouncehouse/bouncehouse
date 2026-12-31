@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-leave-person"
+description = "Enables the leave_person command without any pre-configured scope."
+commands.allow = ["leave_person"]
+
+[[permission]]
+identifier = "deny-leave-person"
+description = "Denies the leave_person command without any pre-configured scope."
+commands.deny = ["leave_person"]

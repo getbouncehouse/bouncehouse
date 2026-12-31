@@ -24,8 +24,8 @@ export interface CategoryChoice {
   inherited: Category;
 }
 
-/** A profile: a nickname, a CSS hex color and a one-character avatar. */
-export interface ProfileSummary {
+/** A person: a nickname, a CSS hex color and a one-character avatar. */
+export interface PersonSummary {
   id: number;
   nickname: string;
   color: string;
@@ -36,8 +36,8 @@ export interface ProfileSummary {
 
 export interface PaneState {
   url: string;
-  /** The ID of the profile this pane is on. Null while it asks who is playing. */
-  profile: number | null;
+  /** Who is in this pane. Null while it asks who is playing. */
+  person: number | null;
   /** The title of the app this pane's page is in, if it is in one. */
   app: string | null;
   /** Whether this pane's page, in no app, has asked to save here. */
@@ -53,7 +53,7 @@ export interface PaneState {
   /** Whether this pane is on a temporary profile, its own having failed to open. */
   temporary: boolean;
   /** The adult's profile this pane, with nobody in it, is asking to open: what its QR code holds once the server has said, or why it didn't open. */
-  opening: { profile: number; url: string | null; error: string | null } | null;
+  opening: { person: number; url: string | null; error: string | null } | null;
 }
 
 /** Someone in the family already. */
@@ -131,11 +131,11 @@ export interface Problem {
   search: string;
 }
 
-/** Each pane by its name: while it is closed, its profile and nothing of a page. */
+/** Each pane by its name: while it is closed, who is in it and nothing of a page. */
 export interface ToolbarState extends Record<PaneName, PaneState> {
   pads: PadSummary[];
-  /** Every profile, oldest first. */
-  profiles: ProfileSummary[];
+  /** Everyone, oldest first. */
+  people: PersonSummary[];
   split: SplitName;
   /** Whether the panel that picks a split is open. */
   screens: boolean;
@@ -161,15 +161,15 @@ export const paneHistory = (pane: PaneName, action: 'back' | 'forward' | 'reload
 export const pageTitle = (pane: PaneName) => invoke<string>('page_title', { pane });
 export const addApp = (pane: PaneName) => invoke<void>('add_app', { pane });
 export const removeApp = (pane: PaneName) => invoke<void>('remove_app', { pane });
-/** Changes the profile a pane is on. */
-export const setProfile = (pane: PaneName, edit: { nickname?: string; color?: string; avatar?: string }) =>
-  invoke<void>('set_profile', { pane, ...edit });
-/** Puts a pane on another profile. False: it takes a card by now. */
-export const switchProfile = (pane: PaneName, profile: number) => invoke<boolean>('switch_profile', { pane, profile });
-/** Makes a profile and puts a pane on it. */
-export const addProfile = (pane: PaneName) => invoke<void>('add_profile', { pane });
+/** Changes the person in a pane. */
+export const setPerson = (pane: PaneName, edit: { nickname?: string; color?: string; avatar?: string }) =>
+  invoke<void>('set_person', { pane, ...edit });
+/** Puts another person in a pane. False: they need a card by now. */
+export const switchPerson = (pane: PaneName, person: number) => invoke<boolean>('switch_person', { pane, person });
+/** Makes a person and puts them in a pane. */
+export const addPerson = (pane: PaneName) => invoke<void>('add_person', { pane });
 /** Ends what a pane is showing, and asks there who is playing. */
-export const leaveProfile = (pane: PaneName) => invoke<void>('leave_profile', { pane });
+export const leavePerson = (pane: PaneName) => invoke<void>('leave_person', { pane });
 /** Shows a QR code to join a family with. */
 export const startJoining = () => invoke<void>('start_joining');
 /** Leaves the screens for joining. */
@@ -178,10 +178,10 @@ export const sendDigits = (digits: string) => invoke<void>('send_digits', { digi
 export const finishJoining = (chosen: Chosen) => invoke<void>('finish_joining', { chosen });
 /** Asks for the family's news now, without waiting for it. */
 export const checkFamily = () => invoke<void>('check_family');
-/** Asks the family's admins for a profile: an adult's has an address. */
-export const requestProfile = (name: string, email: string | null) => invoke<void>('request_profile', { name, email });
+/** Asks the family's admins to add someone: an adult has an address. */
+export const requestPerson = (name: string, email: string | null) => invoke<void>('request_person', { name, email });
 /** Asks for an adult's profile in a pane, which their phone opens. */
-export const askToOpen = (pane: PaneName, profile: number) => invoke<void>('ask_to_open', { pane, profile });
+export const askToOpen = (pane: PaneName, person: number) => invoke<void>('ask_to_open', { pane, person });
 export const cancelOpening = (pane: PaneName) => invoke<void>('cancel_opening', { pane });
 /** Opens the profile of the child whose card says this. */
 export const showCard = (pane: PaneName, text: string) => invoke<void>('show_card', { pane, text });

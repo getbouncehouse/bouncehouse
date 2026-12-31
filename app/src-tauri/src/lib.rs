@@ -41,7 +41,7 @@ const SCREENS: &str = "screens";
 /// panel, which closes it, and then asks to open it: not this soon.
 const SCREENS_REOPEN: Duration = Duration::from_millis(250);
 const WINDOW: &str = "main";
-/// How long erasing one profile's browsing data may take.
+/// How long erasing one profile may take.
 const ERASE_WAIT: Duration = Duration::from_secs(10);
 /// How often an open panel is checked for the keyboard.
 #[cfg(target_os = "macos")]
@@ -168,9 +168,9 @@ struct PaneState {
 #[derive(Clone, Serialize)]
 struct ToolbarState {
     pads: Vec<PadSummary>,
-    /// Every profile, oldest first.
-    profiles: Vec<storage::ProfileSummary>,
-    /// Each pane by its name: while it is closed, its profile and nothing of a page.
+    /// Everyone, oldest first.
+    people: Vec<storage::PersonSummary>,
+    /// Each pane by its name: while it is closed, who is in it and nothing of a page.
     left: PaneState,
     right: PaneState,
     third: PaneState,
@@ -203,7 +203,7 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
     let problems = lock(&shared.problems).clone();
     let categories = titles::categories(&shared.storage);
     let (split, screens) = (lock(&shared.split).name(), lock(&shared.screens).0);
-    ToolbarState { pads, profiles: shared.storage.profiles(), left, right, third, fourth, split, screens, categories, saving: shared.storage.saving, problems, update: shared.updates.summary(), family: shared.families.summary(shared.storage.joined()) }
+    ToolbarState { pads, people: shared.storage.people(), left, right, third, fourth, split, screens, categories, saving: shared.storage.saving, problems, update: shared.updates.summary(), family: shared.families.summary(shared.storage.joined()) }
 }
 
 /// Tell the toolbar, and only the toolbar, what changed.
@@ -610,7 +610,7 @@ async fn disallow_title<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Sha
 }
 
 #[tauri::command]
-async fn set_profile<R: Runtime>(
+async fn set_person<R: Runtime>(
     app: AppHandle<R>,
     shared: State<'_, Arc<Shared>>,
     pane: String,
@@ -618,43 +618,43 @@ async fn set_profile<R: Runtime>(
     color: Option<String>,
     avatar: Option<String>,
 ) -> Result<(), String> {
-    let edit = bounce_store::ProfileEdit { nickname: nickname.as_deref(), color: color.as_deref(), avatar: avatar.as_deref() };
-    let result = storage::set_profile(&app, &shared.storage, parse_pane(&pane)?, edit);
+    let edit = bounce_store::PersonEdit { nickname: nickname.as_deref(), color: color.as_deref(), avatar: avatar.as_deref() };
+    let result = storage::set_person(&app, &shared.storage, parse_pane(&pane)?, edit);
     shared.families.changed();
     notify_toolbar(&app, &shared);
     result
 }
 
-/// Puts a pane on a profile that opens with a click. False: an adult has locked
+/// Puts someone whose profile opens with a click in a pane. False: an adult has locked
 /// it with a card since the toolbar last heard.
 #[tauri::command]
-async fn switch_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, profile: i64) -> Result<bool, String> {
+async fn switch_person<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, person: i64) -> Result<bool, String> {
     let pane = parse_pane(&pane)?;
     family::check(&app, &shared).await;
     // A locked one opens with a phone or a card, never from here.
-    if family::locked(&shared, profile) {
+    if family::locked(&shared, person) {
         notify_toolbar(&app, &shared);
         return Ok(false);
     }
-    let result = switch_pane(&app, &shared, pane, Some(profile));
+    let result = switch_pane(&app, &shared, pane, Some(person));
     notify_toolbar(&app, &shared);
     result.map(|()| true)
 }
 
 /// Ends what a pane is showing, and asks who is playing there.
 #[tauri::command]
-async fn leave_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+async fn leave_person<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
     let result = switch_pane(&app, &shared, parse_pane(&pane)?, None);
     shared.families.changed();
     notify_toolbar(&app, &shared);
     result
 }
 
-/// Makes a profile and puts a pane on it.
+/// Makes a person and puts them in a pane.
 #[tauri::command]
-async fn add_profile<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
+async fn add_person<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
     let pane = parse_pane(&pane)?;
-    let result = shared.storage.add_profile().and_then(|profile| switch_pane(&app, &shared, pane, Some(profile)));
+    let result = shared.storage.add_person().and_then(|person| switch_pane(&app, &shared, pane, Some(person)));
     notify_toolbar(&app, &shared);
     result
 }
@@ -665,12 +665,12 @@ fn own_pages<R: Runtime>(app: &AppHandle<R>) -> Option<Url> {
     if tauri::is_dev() { app.config().build.dev_url.clone() } else { built.parse().ok() }
 }
 
-/// Shows the page that says so in each pane on `profile` that is opening
+/// Shows the page that says so in each pane `person` is in that is opening
 /// `host` itself. A part of a page that is blocked is only left out.
 #[cfg(any(windows, target_os = "macos"))]
-fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, profile: i64, host: &str, why: bounce_kidsafe::Why) {
+fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, person: i64, host: &str, why: bounce_kidsafe::Why) {
     let Some(home) = own_pages(app) else { return };
-    for pane in Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane) == Some(profile)) {
+    for pane in Pane::ALL.into_iter().filter(|pane| shared.storage.pane_person(*pane) == Some(person)) {
         let Some(webview) = app.get_webview(pane.label()) else { continue };
         // While a page is opening, its address is a WKWebView's already.
         #[cfg(target_os = "macos")]
@@ -685,15 +685,15 @@ fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, profile: i64, h
     }
 }
 
-/// Turns kid safe on or off for a profile, at once in every pane on it: its
+/// Turns kid safe on or off for a person, at once in every pane they are in: its
 /// open connections end and its pages load again. Refused for a kid.
 #[tauri::command]
-async fn set_kid_safe<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, profile: i64, on: bool) -> Result<(), String> {
-    shared.storage.set_kid_safe(profile, on)?;
+async fn set_kid_safe<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, person: i64, on: bool) -> Result<(), String> {
+    shared.storage.set_kid_safe(person, on)?;
     #[cfg(any(windows, target_os = "macos"))]
     {
-        shared.proxies.set(profile, shared.storage.kid_safe(profile));
-        let on_it = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane) == Some(profile));
+        shared.proxies.set(person, shared.storage.kid_safe(person));
+        let on_it = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_person(*pane) == Some(person));
         for webview in on_it.filter_map(|pane| app.get_webview(pane.label())) {
             reload(&app, &webview)?;
         }
@@ -703,7 +703,7 @@ async fn set_kid_safe<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Share
     Ok(())
 }
 
-/// Puts a pane on another profile. A webview's profile is fixed when it is
+/// Puts another person in a pane, on their profile. A webview's profile is fixed when it is
 /// built, so the pane's webview is closed and a new one opened in its place,
 /// under the same label, on the address the old one showed. The other panes
 /// and the toolbar are not touched. If the profile cannot be opened or
@@ -712,16 +712,16 @@ async fn set_kid_safe<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Share
 /// or with no webview, tries its own again when it is picked. On no profile
 /// it has no webview, and the toolbar's page asks there who is playing. A
 /// page never goes from one profile to another through that.
-fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane, profile: Option<i64>) -> Result<(), String> {
+fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane, person: Option<i64>) -> Result<(), String> {
     let storage = &shared.storage;
     let _one_at_a_time = lock(&storage.switching);
     if !lock(&shared.split).shows(pane) {
         return Err("that pane is not open".into());
     }
-    let old = storage.pane_profile(pane);
-    let browsing = profile.map(|profile| storage.browsing(profile).map(|browsing| (profile, browsing))).transpose()?;
+    let old = storage.pane_person(pane);
+    let webview_id = person.map(|person| storage.webview_id(person).map(|webview_id| (person, webview_id))).transpose()?;
     let open = app.get_webview(pane.label());
-    if old == profile && !lock(&shared.temporary)[pane.index()] && open.is_some() {
+    if old == person && !lock(&shared.temporary)[pane.index()] && open.is_some() {
         return Ok(());
     }
     let window = app.get_window(WINDOW).ok_or("the window is not open")?;
@@ -736,11 +736,11 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
     shared.page_gone(pane);
     let switched = forced(&format!("profile-{pane}"))
         .and_then(|()| forced(&format!("pane-{pane}")))
-        .and_then(|()| match browsing {
-            Some((profile, browsing)) => open_pane(&window, shared, pane, profile, Some(browsing)).map(drop),
+        .and_then(|()| match webview_id {
+            Some((person, webview_id)) => open_pane(&window, shared, pane, person, Some(webview_id)).map(drop),
             None => Ok(()),
         })
-        .and_then(|()| storage.assign(pane, profile));
+        .and_then(|()| storage.assign(pane, person));
     if switched.is_ok() {
         shared.pane_opened(pane, false);
     } else {
@@ -762,7 +762,7 @@ fn cover_panes<R: Runtime>(app: &AppHandle<R>, cover: bool) {
     }
 }
 
-/// The profiles in the open panes of a window someone is at, each with the
+/// The people in the open panes of a window someone is at, each with the
 /// site it has open. One in two panes on one site is there once.
 fn sites_on_screen<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> std::collections::BTreeSet<(i64, String)> {
     if !app.get_window(WINDOW).is_some_and(|w| w.is_focused().unwrap_or(false)) {
@@ -776,11 +776,11 @@ fn sites_on_screen<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> std::coll
         let host = url.host_str()?;
         (home != Some(url.origin())).then(|| host.strip_prefix("www.").unwrap_or(host).to_string())
     };
-    Pane::ALL.into_iter().filter(|pane| split.shows(*pane)).filter_map(|pane| Some((shared.storage.pane_profile(pane)?, site(pane)?))).collect()
+    Pane::ALL.into_iter().filter(|pane| split.shows(*pane)).filter_map(|pane| Some((shared.storage.pane_person(pane)?, site(pane)?))).collect()
 }
 
 /// Takes the family the server put this computer in. Every pane then asks who
-/// is playing, and no page of a profile that was deleted stays open.
+/// is playing, and no page of someone who was deleted stays open.
 fn join_family<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, joined: &bounce_store::Joined) -> Result<(), String> {
     let _one_at_a_time = lock(&shared.storage.switching);
     lock(&shared.storage.store).join(joined).map_err(|e| e.to_string())?;
@@ -788,19 +788,19 @@ fn join_family<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, joined: &bo
     Ok(())
 }
 
-/// Takes the server's profiles. A pane whose profile is gone asks who is
+/// Takes the server's people. A pane whose person is gone asks who is
 /// playing; the other pages go on, and see a new look when they next load.
-fn take_profiles<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, name: &str, profiles: &[bounce_store::FamilyProfile], sent: &[bounce_store::FamilyLook]) -> Result<(), String> {
+fn take_people<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, name: &str, people: &[bounce_store::FamilyPerson], sent: &[bounce_store::FamilyLook]) -> Result<(), String> {
     let _one_at_a_time = lock(&shared.storage.switching);
-    if !lock(&shared.storage.store).take_profiles(name, profiles, sent).map_err(|e| e.to_string())? {
+    if !lock(&shared.storage.store).take_people(name, people, sent).map_err(|e| e.to_string())? {
         return Ok(());
     }
-    let was: Vec<Pane> = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_profile(*pane).is_some()).collect();
-    replace_panes(app, shared, |pane| was.contains(&pane) && shared.storage.pane_profile(pane).is_none());
+    let was: Vec<Pane> = Pane::ALL.into_iter().filter(|pane| shared.storage.pane_person(*pane).is_some()).collect();
+    replace_panes(app, shared, |pane| was.contains(&pane) && shared.storage.pane_person(pane).is_none());
     shared.storage.install_scripts(app);
     #[cfg(any(windows, target_os = "macos"))]
-    for profile in shared.storage.profiles() {
-        shared.proxies.set(profile.id, shared.storage.kid_safe(profile.id));
+    for person in shared.storage.people() {
+        shared.proxies.set(person.id, shared.storage.kid_safe(person.id));
     }
     notify_toolbar(app, shared);
     Ok(())
@@ -815,12 +815,12 @@ fn leave_family<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) -> Result<
     Ok(())
 }
 
-/// Reads the profiles again, then closes the webview of each pane `stale`
+/// Reads the people again, then closes the webview of each pane `stale`
 /// picks and opens it on the profile the pane is on now, if it is on one. The
 /// store has changed by now, so what goes wrong here is logged, not returned.
 fn replace_panes<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, stale: impl Fn(Pane) -> bool) {
     if let Err(e) = shared.storage.reload(None) {
-        problems::log(&format!("family: the profiles were not read again: {e}"));
+        problems::log(&format!("family: the people were not read again: {e}"));
     }
     let Some(window) = app.get_window(WINDOW) else { return problems::log("panes: none replaced, as the window is not open") };
     let split = *lock(&shared.split);
@@ -843,20 +843,20 @@ fn replace_panes<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, stale: im
     notify_toolbar(app, shared);
 }
 
-/// Erases the browsing data of profiles that are gone. What won't go yet is
+/// Erases the profiles of people who are gone. What won't go yet is
 /// tried again after the next sync, and the next time the app starts.
-async fn erase_browsing<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
-    let left = lock(&shared.storage.store).browsing_to_erase().unwrap_or_default();
+async fn erase_profile<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
+    let left = lock(&shared.storage.store).profiles_to_erase().unwrap_or_default();
     for id in left {
         // Syncing waits for this, so a webview engine that never answers must not hold it.
-        let erased = tokio::time::timeout(ERASE_WAIT, native::erase_browsing(app, id)).await;
+        let erased = tokio::time::timeout(ERASE_WAIT, native::erase_profile(app, id)).await;
         match erased.unwrap_or_else(|_| Err("no answer".into())) {
             Ok(()) => {
-                if let Err(e) = lock(&shared.storage.store).browsing_erased(id) {
+                if let Err(e) = lock(&shared.storage.store).profile_erased(id) {
                     problems::log(&format!("family: {e}"));
                 }
             }
-            Err(e) => problems::log(&format!("family: a deleted profile's browsing data is still on disk: {e}")),
+            Err(e) => problems::log(&format!("family: a deleted person's profile is still on disk: {e}")),
         }
     }
 }
@@ -870,26 +870,26 @@ fn layout<R: Runtime>(window: &tauri::Window<R>, shared: &Shared) -> tauri::Resu
     Ok(layout)
 }
 
-/// Opens a pane's webview for `profile`, on the browsing data `browsing`
+/// Opens a pane's webview for `person`, on the profile `webview_id`
 /// names, or on a temporary profile that keeps nothing, showing the start page.
-fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane, profile: i64, browsing: Option<[u8; 16]>) -> Result<Webview<R>, String> {
+fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane, person: i64, webview_id: Option<[u8; 16]>) -> Result<Webview<R>, String> {
     forced("webview")?;
     let rect = layout(window, shared).map_err(|e| e.to_string())?.pane(pane);
     #[cfg(any(windows, target_os = "macos"))]
     let (proxy, login) = {
-        let (app, on, owner) = (window.app_handle().clone(), shared.clone(), profile);
-        shared.proxies.for_pane(profile, shared.storage.kid_safe(profile), move |host, why| show_blocked(&app, &on, owner, host, why))
+        let (app, on, owner) = (window.app_handle().clone(), shared.clone(), person);
+        shared.proxies.for_pane(person, shared.storage.kid_safe(person), move |host, why| show_blocked(&app, &on, owner, host, why))
     };
     #[cfg(any(windows, target_os = "macos"))]
     if let Err(e) = &login {
         shared.report(Problem::new(Code::KidSafe, None, e));
     }
     #[cfg(not(any(windows, target_os = "macos")))]
-    let _ = profile;
+    let _ = person;
     let builder = webview_builder(shared, pane.label(), START_PAGE);
     let covered = shared.families.covers();
     #[cfg(windows)]
-    let (opening, temporary) = (shared.clone(), shared.storage.temporary_browsing(profile));
+    let (opening, temporary) = (shared.clone(), shared.storage.temporary_webview_id(person));
     let (shared, on_move) = (shared.clone(), shared.clone());
     // Kept by the page-load handler, so it ends with the webview.
     let watch = Arc::new(native::UrlWatch::default());
@@ -923,8 +923,8 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
         lock(&opening.opening)[pane.index()] = Some(url.clone());
         true
     });
-    let builder = match browsing {
-        Some(browsing) => builder.profile_identifier(browsing),
+    let builder = match webview_id {
+        Some(webview_id) => builder.profile_identifier(webview_id),
         None => {
             let builder = builder.incognito(true);
             // InPrivate webviews with no name share one sign-in to the proxy,
@@ -956,16 +956,16 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
     Ok(webview)
 }
 
-/// Opens a pane on its profile's browsing data or, when that fails, on a
+/// Opens a pane on its person's profile or, when that fails, on a
 /// temporary profile, never on another profile; records which, and the
-/// problem. The profile's data is not touched. False if neither opened, or
-/// the pane is on no profile.
+/// problem. Their own profile is not touched. False if neither opened, or
+/// nobody is in the pane.
 fn open_pane_or_temporary<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: Pane) -> bool {
-    let Some(profile) = shared.storage.pane_profile(pane) else { return false };
-    let own = shared.storage.browsing(profile).and_then(|browsing| {
+    let Some(person) = shared.storage.pane_person(pane) else { return false };
+    let own = shared.storage.webview_id(person).and_then(|webview_id| {
         forced(&format!("profile-{pane}"))?;
         forced(&format!("pane-{pane}"))?;
-        open_pane(window, shared, pane, profile, Some(browsing))
+        open_pane(window, shared, pane, person, Some(webview_id))
     });
     let error = match own {
         Ok(_) => {
@@ -977,7 +977,7 @@ fn open_pane_or_temporary<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Sh
     if let Some(half_open) = window.get_webview(pane.label()) {
         let _ = half_open.close();
     }
-    match forced(&format!("pane-{pane}")).and_then(|()| open_pane(window, shared, pane, profile, None)) {
+    match forced(&format!("pane-{pane}")).and_then(|()| open_pane(window, shared, pane, person, None)) {
         Ok(_) => {
             shared.pane_opened(pane, true);
             shared.report(Problem::new(Code::ProfileOpen, Some(pane), &error));
@@ -1135,10 +1135,10 @@ pub fn run() {
         page_title,
         add_app,
         remove_app,
-        set_profile,
-        switch_profile,
-        add_profile,
-        leave_profile,
+        set_person,
+        switch_person,
+        add_person,
+        leave_person,
         set_kid_safe,
         allow_title,
         dismiss_title,
@@ -1159,7 +1159,7 @@ pub fn run() {
         family::cancel_joining,
         family::send_digits,
         family::finish_joining,
-        family::request_profile,
+        family::request_person,
         family::ask_to_open,
         family::cancel_opening,
         family::show_card,

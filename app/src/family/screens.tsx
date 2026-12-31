@@ -2,7 +2,7 @@
 // Each shows what it is given and says what was pressed; Family.tsx decides.
 import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import encodeQR from 'qr';
-import type { ProfileSummary } from '../api';
+import type { PersonSummary } from '../api';
 
 /** A QR code, big enough that a phone reads it from the couch. */
 export function Qr({ text, size = 168 }: { text: string; size?: number }) {
@@ -47,7 +47,7 @@ const Lock = ({ opens }: { opens: 'phone' | 'card' }) => (
   </span>
 );
 
-export const WhosPlaying = ({ people, error, busy = false, onPick, onAdd }: { people: ProfileSummary[]; error?: string | null; busy?: boolean; onPick?: (person: ProfileSummary) => void; onAdd?: () => void }) => (
+export const WhosPlaying = ({ people, error, busy = false, onPick, onAdd }: { people: PersonSummary[]; error?: string | null; busy?: boolean; onPick?: (person: PersonSummary) => void; onAdd?: () => void }) => (
   <div className="family center">
     <h3>Who’s playing?</h3>
     <div className="people">
@@ -83,7 +83,7 @@ export const AdultOrChild = ({ onPick, onCancel }: { onPick?: (adult: boolean) =
 );
 
 /** What it then asks. An adult has an email address to be invited at. */
-export function NewProfile({ adult, name: startName = '', email: startEmail = '', error, busy = false, onAsk, onBack }: {
+export function NewPerson({ adult, name: startName = '', email: startEmail = '', error, busy = false, onAsk, onBack }: {
   adult: boolean;
   name?: string;
   email?: string;

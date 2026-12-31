@@ -9,7 +9,7 @@ The app always starts: each failure costs the least it can, and the rest runs. E
 | Code | What failed | What runs |
 |---|---|---|
 | `BH-STORE-OPEN` | The store, or the directory it is in | Every pane, with saving and daily limits off |
-| `BH-PROFILE-OPEN` | A pane's profile's browsing data | That pane, on a temporary profile |
+| `BH-PROFILE-OPEN` | A pane's profile | That pane, on a temporary profile |
 | `BH-PANE-OPEN` | A pane's webview, on its profile and on a temporary one | Everything but that pane |
 | `BH-PADS` | The controller reader, at start or later | Every pane, by mouse and keyboard |
 | `BH-PLAY-TIME` | The play-time counter, at start or later | Every pane, with daily limits off |
@@ -25,7 +25,7 @@ The app always starts: each failure costs the least it can, and the rest runs. E
 - **Never panic where an error can be returned**, at startup or after.
 - **Must take a poisoned lock's guard and go on**: a panic on one thread never takes the others down.
 - **Must run a store call that panics alone**: the calls after it still run.
-- **Never delete, move or rewrite data that failed to open**, the store file or a profile's browsing data, so a fix that opens it gets everything back.
+- **Never delete, move or rewrite data that failed to open**, the store file or a profile, so a fix that opens it gets everything back.
 
 Source of truth: `setup` and `open_window` in `app/src-tauri/src/lib.rs`; `Code` in `app/src-tauri/src/problems.rs`.
 

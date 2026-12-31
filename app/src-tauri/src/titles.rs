@@ -1,5 +1,5 @@
 //! Titles in an app (`bounce.titles`): a page asks to play one, a parent
-//! allows it in the toolbar, and the app counts each profile's play time
+//! allows it in the toolbar, and the app counts each person's play time
 //! against the title's own limit and its category's, and stops the page when
 //! either runs out. Contract: docs/specs/titles.md.
 
@@ -38,7 +38,7 @@ struct Request {
 struct Session {
     app: i64,
     id: String,
-    profile: i64,
+    person: i64,
     category: Category,
     /// Play time counted since the last write to the store, toward the
     /// title and toward its category.
@@ -78,7 +78,7 @@ pub fn parse_category(category: &str) -> Result<Category, String> {
     Category::parse(category).ok_or_else(|| format!("no category {category:?}"))
 }
 
-/// Counts the time since each session was last counted. A profile playing in
+/// Counts the time since each session was last counted. A person playing in
 /// several panes is counted once: a pane's time does not count toward a title,
 /// or a category, that an earlier pane's session already counts it toward.
 fn count(sessions: &mut [Option<Session>; Pane::COUNT]) {
@@ -88,7 +88,7 @@ fn count(sessions: &mut [Option<Session>; Pane::COUNT]) {
         let Some(s) = rest[0].as_mut() else { continue };
         let ms = now.duration_since(s.counted).as_millis() as i64;
         s.counted = now;
-        let twins = || earlier.iter().flatten().filter(|e| e.profile == s.profile);
+        let twins = || earlier.iter().flatten().filter(|e| e.person == s.person);
         let (title, category) = (twins().any(|e| e.app == s.app && e.id == s.id), twins().any(|e| e.category == s.category));
         if !title {
             s.title_ms += ms;
@@ -183,37 +183,37 @@ impl Titles {
         }
     }
 
-    /// Play time a profile has had with a title today: written, plus counted
+    /// Play time a person has had with a title today: written, plus counted
     /// in any pane and not yet written.
-    fn title_played(&self, storage: &Storage, app: i64, id: &str, profile: i64) -> Result<i64, Error> {
+    fn title_played(&self, storage: &Storage, app: i64, id: &str, person: i64) -> Result<i64, Error> {
         let day = today();
-        let written = lock(&storage.store).played_ms(app, id, profile, day)?;
+        let written = lock(&storage.store).played_ms(app, id, person, day)?;
         let sessions = self.counted();
-        let live: i64 = sessions.iter().flatten().filter(|s| s.app == app && s.id == id && s.profile == profile && s.day == day).map(|s| s.title_ms).sum();
+        let live: i64 = sessions.iter().flatten().filter(|s| s.app == app && s.id == id && s.person == person && s.day == day).map(|s| s.title_ms).sum();
         Ok(written + live)
     }
 
-    fn category_played(&self, storage: &Storage, profile: i64, category: Category) -> Result<i64, Error> {
+    fn category_played(&self, storage: &Storage, person: i64, category: Category) -> Result<i64, Error> {
         let day = today();
-        let written = lock(&storage.store).category_played_ms(profile, day, category)?;
+        let written = lock(&storage.store).category_played_ms(person, day, category)?;
         let sessions = self.counted();
-        let live: i64 = sessions.iter().flatten().filter(|s| s.profile == profile && s.category == category && s.day == day).map(|s| s.category_ms).sum();
+        let live: i64 = sessions.iter().flatten().filter(|s| s.person == person && s.category == category && s.day == day).map(|s| s.category_ms).sum();
         Ok(written + live)
     }
 
     /// What is left today of a title's own limit and its category's, whichever
     /// is less; `None` when neither has a limit, or the counter stopped.
-    fn remaining(&self, storage: &Storage, app: i64, title: &Title, category: Category, profile: i64) -> Result<Option<i64>, Error> {
+    fn remaining(&self, storage: &Storage, app: i64, title: &Title, category: Category, person: i64) -> Result<Option<i64>, Error> {
         if self.stopped.load(Ordering::SeqCst) {
             return Ok(None);
         }
         let category_limit = lock(&storage.store).category_limit(category)?;
         let own = match title.daily_limit_ms {
-            Some(limit) => Some(limit - self.title_played(storage, app, &title.id, profile)?),
+            Some(limit) => Some(limit - self.title_played(storage, app, &title.id, person)?),
             None => None,
         };
         let shared = match category_limit {
-            Some(limit) => Some(limit - self.category_played(storage, profile, category)?),
+            Some(limit) => Some(limit - self.category_played(storage, person, category)?),
             None => None,
         };
         Ok(own.into_iter().chain(shared).min().map(|ms| ms.max(0)))
@@ -228,18 +228,18 @@ impl Titles {
     }
 
     /// A page's `bounce.titles.get`.
-    pub fn get(&self, storage: &Storage, app: i64, profile: i64, id: &str) -> Result<serde_json::Value, Error> {
+    pub fn get(&self, storage: &Storage, app: i64, person: i64, id: &str) -> Result<serde_json::Value, Error> {
         let Some((title, category)) = Self::lookup(storage, app, id)? else { return Ok(status(id, None, None)) };
-        let remaining = self.remaining(storage, app, &title, category, profile)?;
+        let remaining = self.remaining(storage, app, &title, category, person)?;
         Ok(status(id, Some(&title), remaining))
     }
 
     /// A page's `bounce.titles.request`: its status, and if no parent has
     /// allowed it, the question the toolbar now asks. True in the second
     /// value when the toolbar must be told.
-    pub fn request(&self, storage: &Storage, pane: Pane, app: i64, profile: i64, id: &str, name: &str) -> Result<(serde_json::Value, bool), Error> {
+    pub fn request(&self, storage: &Storage, pane: Pane, app: i64, person: i64, id: &str, name: &str) -> Result<(serde_json::Value, bool), Error> {
         let name = bounce_store::normalize_title_name(name)?;
-        let reply = self.get(storage, app, profile, id)?;
+        let reply = self.get(storage, app, person, id)?;
         if reply["approved"] == json!(true) {
             return Ok((reply, false));
         }
@@ -252,7 +252,7 @@ impl Titles {
 
     /// A page's `bounce.titles.play`: starts counting play time for a title
     /// a parent allowed, with time left today, or with no ID stops counting.
-    pub fn play(&self, storage: &Storage, pane: Pane, app: i64, profile: i64, id: Option<&str>) -> Result<serde_json::Value, (&'static str, String)> {
+    pub fn play(&self, storage: &Storage, pane: Pane, app: i64, person: i64, id: Option<&str>) -> Result<serde_json::Value, (&'static str, String)> {
         let refuse = |e: Error| ("Error", e.to_string());
         self.end(storage, pane);
         lock(&self.stops)[pane.index()] = None;
@@ -260,7 +260,7 @@ impl Titles {
         let Some((title, category)) = Self::lookup(storage, app, id).map_err(refuse)? else {
             return Err(("Error", "a parent has not allowed this title".into()));
         };
-        let remaining = self.remaining(storage, app, &title, category, profile).map_err(refuse)?;
+        let remaining = self.remaining(storage, app, &title, category, person).map_err(refuse)?;
         if remaining == Some(0) {
             return Err(("Error", "no time left for this title today".into()));
         }
@@ -268,7 +268,7 @@ impl Titles {
         lock(&self.sessions)[pane.index()] = Some(Session {
             app,
             id: id.into(),
-            profile,
+            person,
             category,
             title_ms: 0,
             category_ms: 0,
@@ -285,8 +285,8 @@ impl Titles {
         let (title_ms, category_ms) = (std::mem::take(&mut session.title_ms), std::mem::take(&mut session.category_ms));
         let mut store = lock(&storage.store);
         let written = store
-            .add_play_time(session.app, &session.id, session.profile, session.day, title_ms)
-            .and_then(|()| store.add_category_time(session.profile, session.day, session.category, category_ms));
+            .add_play_time(session.app, &session.id, session.person, session.day, title_ms)
+            .and_then(|()| store.add_category_time(session.person, session.day, session.category, category_ms));
         if let Err(e) = written {
             crate::problems::log(&format!("titles: play time not saved: {e}"));
         }
@@ -325,33 +325,33 @@ impl Titles {
     pub fn pane_summary(&self, storage: &Storage, pane: Pane, app: Option<i64>) -> PaneTitles {
         let category = app.and_then(|app| lock(&storage.store).app_category(app).ok()).map(ChoiceState::from);
         let request = lock(&self.requests)[pane.index()].clone().filter(|r| Some(r.app) == app).map(|r| r.name);
-        let session = lock(&self.sessions)[pane.index()].as_ref().map(|s| (s.app, s.id.clone(), s.profile));
-        let playing = session.and_then(|(app, id, profile)| {
+        let session = lock(&self.sessions)[pane.index()].as_ref().map(|s| (s.app, s.id.clone(), s.person));
+        let playing = session.and_then(|(app, id, person)| {
             let (title, category) = Self::lookup(storage, app, &id).ok()??;
             // Each in its own statement: a guard in a struct literal lives to its end.
             let choice = lock(&storage.store).title_category(app, &id).ok()?;
             let category_limit_ms = lock(&storage.store).category_limit(category).ok()?;
-            let remaining_ms = self.remaining(storage, app, &title, category, profile).ok()?;
+            let remaining_ms = self.remaining(storage, app, &title, category, person).ok()?;
             Some(Playing { name: title.name.clone(), category: choice.into(), own_limit_ms: title.daily_limit_ms, category_limit_ms, remaining_ms })
         });
         PaneTitles { category, request, playing }
     }
 }
 
-/// Tells every pane showing `app` its status for title `id`, as its own profile sees it.
+/// Tells every pane showing `app` its status for title `id`, as the person in it sees it.
 fn push_status<R: Runtime>(handle: &AppHandle<R>, shared: &Shared, app: i64, id: &str) {
     for pane in Pane::ALL {
         let Some(webview) = handle.get_webview(pane.label()) else { continue };
         let url = lock(&shared.urls)[pane.index()].clone();
-        let (token, profile) = {
+        let (token, person) = {
             let directory = read(&shared.storage.directory);
             if directory.resolve(&url).is_none_or(|a| a.id != app) {
                 continue;
             }
-            (directory.token(pane, app).map(str::to_string), directory.profile(pane).map(|p| p.id))
+            (directory.token(pane, app).map(str::to_string), directory.person(pane).map(|p| p.id))
         };
-        let Some(profile) = profile else { continue };
-        let Ok(title) = shared.titles.get(&shared.storage, app, profile, id) else { continue };
+        let Some(person) = person else { continue };
+        let Ok(title) = shared.titles.get(&shared.storage, app, person, id) else { continue };
         to_shim(&webview, json!({ "t": { "token": token, "title": title } }));
     }
 }
@@ -548,13 +548,13 @@ fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
     let mut ran_out: Vec<(Pane, i64, String)> = Vec::new();
     let mut toolbar = false;
     for pane in Pane::ALL {
-        let Some((app, id, profile, category)) =
-            lock(&titles.sessions)[pane.index()].as_ref().map(|s| (s.app, s.id.clone(), s.profile, s.category))
+        let Some((app, id, person, category)) =
+            lock(&titles.sessions)[pane.index()].as_ref().map(|s| (s.app, s.id.clone(), s.person, s.category))
         else {
             continue;
         };
         let Ok(Some((title, _))) = Titles::lookup(storage, app, &id) else { continue };
-        let Ok(left) = titles.remaining(storage, app, &title, category, profile) else { continue };
+        let Ok(left) = titles.remaining(storage, app, &title, category, person) else { continue };
         let mut sessions = lock(&titles.sessions);
         let Some(session) = sessions[pane.index()].as_mut() else { continue };
         if left == Some(0) {
@@ -590,11 +590,11 @@ mod tests {
         // `bounce.titles`. Asked anyway, nothing panics and nothing is counted.
         let storage = Storage::unsaved();
         let titles = Titles::default();
-        let profile = storage.pane_profile(Pane::Left).unwrap();
+        let person = storage.pane_person(Pane::Left).unwrap();
         assert_eq!(serde_json::to_value(categories(&storage)).unwrap()["default"], "candy");
         assert!(titles.pane_summary(&storage, Pane::Left, None).playing.is_none());
-        assert_eq!(titles.get(&storage, 99, profile, "rom").unwrap()["approved"], json!(false));
-        assert!(titles.play(&storage, Pane::Left, 99, profile, Some("rom")).is_err());
+        assert_eq!(titles.get(&storage, 99, person, "rom").unwrap()["approved"], json!(false));
+        assert!(titles.play(&storage, Pane::Left, 99, person, Some("rom")).is_err());
         assert!(lock(&titles.sessions).iter().all(Option::is_none));
         titles.page_left(&storage, Pane::Left);
         // Every parent's change to a title, category or limit is refused first.
@@ -607,55 +607,55 @@ mod tests {
         let storage = Storage::open(&dir.join("store.sqlite3")).unwrap();
         let app = lock(&storage.store).add_app("Retro", UrlScope::of_page("https://retro.example/").unwrap()).unwrap();
         storage.reload(None).unwrap();
-        let profile = read(&storage.directory).profile(Pane::Left).unwrap().id;
-        (storage, dir, app.id, profile)
+        let person = read(&storage.directory).person(Pane::Left).unwrap().id;
+        (storage, dir, app.id, person)
     }
 
     #[test]
     fn a_title_nobody_allowed_is_asked_for_and_cannot_be_played() {
-        let (storage, dir, app, profile) = storage();
+        let (storage, dir, app, person) = storage();
         let titles = Titles::default();
-        let (reply, ask) = titles.request(&storage, Pane::Left, app, profile, "rom", " Game ").unwrap();
+        let (reply, ask) = titles.request(&storage, Pane::Left, app, person, "rom", " Game ").unwrap();
         assert_eq!(reply, json!({ "id": "rom", "approved": false, "remainingMs": null }));
         assert!(ask);
         // Asking again for the same thing tells the toolbar nothing new.
-        assert!(!titles.request(&storage, Pane::Left, app, profile, "rom", "Game").unwrap().1);
+        assert!(!titles.request(&storage, Pane::Left, app, person, "rom", "Game").unwrap().1);
         assert_eq!(titles.pane_summary(&storage, Pane::Left, Some(app)).request.as_deref(), Some("Game"));
         assert_eq!(titles.pane_summary(&storage, Pane::Left, Some(99)).request, None);
         assert_eq!(titles.pane_summary(&storage, Pane::Right, Some(app)).request, None);
-        assert!(titles.play(&storage, Pane::Left, app, profile, Some("rom")).is_err());
-        assert!(titles.request(&storage, Pane::Left, app, profile, "rom", "  ").is_err());
+        assert!(titles.play(&storage, Pane::Left, app, person, Some("rom")).is_err());
+        assert!(titles.request(&storage, Pane::Left, app, person, "rom", "  ").is_err());
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_allowed_title_plays_until_its_time_is_used() {
-        let (storage, dir, app, profile) = storage();
+        let (storage, dir, app, person) = storage();
         let titles = Titles::default();
         lock(&storage.store).allow_title(app, "rom", "Game", None, Some(60_000)).unwrap();
-        let reply = titles.play(&storage, Pane::Left, app, profile, Some("rom")).unwrap();
+        let reply = titles.play(&storage, Pane::Left, app, person, Some("rom")).unwrap();
         assert_eq!((reply["approved"].clone(), reply["remainingMs"].as_i64().unwrap() > 59_000), (json!(true), true));
         assert_eq!(titles.pane_summary(&storage, Pane::Left, Some(app)).playing.unwrap().name, "Game");
         titles.end(&storage, Pane::Left);
         assert!(titles.pane_summary(&storage, Pane::Left, Some(app)).playing.is_none());
 
-        lock(&storage.store).add_play_time(app, "rom", profile, today(), 60_000).unwrap();
-        let (reply, ask) = titles.request(&storage, Pane::Left, app, profile, "rom", "Game").unwrap();
+        lock(&storage.store).add_play_time(app, "rom", person, today(), 60_000).unwrap();
+        let (reply, ask) = titles.request(&storage, Pane::Left, app, person, "rom", "Game").unwrap();
         assert_eq!((reply["remainingMs"].as_i64(), ask), (Some(0), false));
-        assert!(titles.play(&storage, Pane::Left, app, profile, Some("rom")).is_err());
+        assert!(titles.play(&storage, Pane::Left, app, person, Some("rom")).is_err());
         // Without a limit there is always time.
         lock(&storage.store).set_title_limit(app, "rom", None).unwrap();
-        assert_eq!(titles.play(&storage, Pane::Left, app, profile, Some("rom")).unwrap()["remainingMs"], json!(null));
+        assert_eq!(titles.play(&storage, Pane::Left, app, person, Some("rom")).unwrap()["remainingMs"], json!(null));
         // Stopping is a play of nothing.
-        assert_eq!(titles.play(&storage, Pane::Left, app, profile, None).unwrap(), json!(null));
+        assert_eq!(titles.play(&storage, Pane::Left, app, person, None).unwrap(), json!(null));
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_lesser_of_a_titles_limit_and_its_categorys_is_what_is_left() {
-        let (storage, dir, app, profile) = storage();
+        let (storage, dir, app, person) = storage();
         let titles = Titles::default();
         let day = today();
         {
@@ -663,9 +663,9 @@ mod tests {
             store.allow_title(app, "rom", "Game", None, Some(30 * 60_000)).unwrap();
             store.allow_title(app, "math", "Math", Some(Category::Veggies), None).unwrap();
             store.set_category_limit(Category::Candy, Some(10 * 60_000)).unwrap();
-            store.add_category_time(profile, day, Category::Candy, 4 * 60_000).unwrap();
+            store.add_category_time(person, day, Category::Candy, 4 * 60_000).unwrap();
         }
-        let left = |id: &str| titles.get(&storage, app, profile, id).unwrap()["remainingMs"].as_i64();
+        let left = |id: &str| titles.get(&storage, app, person, id).unwrap()["remainingMs"].as_i64();
         // Candy by default: 6 of its category's 10 minutes are left, fewer than the title's 30.
         assert_eq!(left("rom"), Some(6 * 60_000));
         // Veggies, by its own choice, has no limit.
@@ -675,23 +675,23 @@ mod tests {
         assert_eq!(left("rom"), Some(30 * 60_000));
         lock(&storage.store).set_category_limit(Category::Veggies, Some(0)).unwrap();
         assert_eq!(left("math"), Some(0));
-        assert!(titles.play(&storage, Pane::Left, app, profile, Some("math")).is_err());
+        assert!(titles.play(&storage, Pane::Left, app, person, Some("math")).is_err());
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn counted_time_is_written_to_the_title_and_its_category_when_play_stops() {
-        let (storage, dir, app, profile) = storage();
+        let (storage, dir, app, person) = storage();
         let titles = Titles::default();
         lock(&storage.store).allow_title(app, "rom", "Game", None, Some(3_600_000)).unwrap();
-        titles.play(&storage, Pane::Left, app, profile, Some("rom")).unwrap();
+        titles.play(&storage, Pane::Left, app, person, Some("rom")).unwrap();
         std::thread::sleep(Duration::from_millis(30));
         titles.page_left(&storage, Pane::Left);
         let store = lock(&storage.store);
-        let written = store.played_ms(app, "rom", profile, today()).unwrap();
+        let written = store.played_ms(app, "rom", person, today()).unwrap();
         assert!(written >= 30, "{written}");
-        assert_eq!(store.category_played_ms(profile, today(), Category::Candy).unwrap(), written);
+        assert_eq!(store.category_played_ms(person, today(), Category::Candy).unwrap(), written);
         drop(store);
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
@@ -699,30 +699,30 @@ mod tests {
 
     #[test]
     fn once_the_counter_stopped_no_limit_applies_and_no_time_is_counted() {
-        let (storage, dir, app, profile) = storage();
+        let (storage, dir, app, person) = storage();
         let titles = Titles::default();
         lock(&storage.store).allow_title(app, "rom", "Game", None, Some(60_000)).unwrap();
-        titles.play(&storage, Pane::Left, app, profile, Some("rom")).unwrap();
+        titles.play(&storage, Pane::Left, app, person, Some("rom")).unwrap();
         std::thread::sleep(Duration::from_millis(30));
         titles.stop_counting(&storage);
         // What was counted before the stop is kept.
-        let before = lock(&storage.store).played_ms(app, "rom", profile, today()).unwrap();
+        let before = lock(&storage.store).played_ms(app, "rom", person, today()).unwrap();
         assert!(before >= 30, "{before}");
-        assert_eq!(titles.get(&storage, app, profile, "rom").unwrap()["remainingMs"], json!(null));
+        assert_eq!(titles.get(&storage, app, person, "rom").unwrap()["remainingMs"], json!(null));
 
         // A title with no time left today plays, with no limit, and its time is not written.
-        lock(&storage.store).add_play_time(app, "rom", profile, today(), 60_000).unwrap();
-        assert_eq!(titles.request(&storage, Pane::Left, app, profile, "rom", "Game").unwrap().0["remainingMs"], json!(null));
-        assert_eq!(titles.play(&storage, Pane::Left, app, profile, Some("rom")).unwrap()["remainingMs"], json!(null));
+        lock(&storage.store).add_play_time(app, "rom", person, today(), 60_000).unwrap();
+        assert_eq!(titles.request(&storage, Pane::Left, app, person, "rom", "Game").unwrap().0["remainingMs"], json!(null));
+        assert_eq!(titles.play(&storage, Pane::Left, app, person, Some("rom")).unwrap()["remainingMs"], json!(null));
         assert_eq!(titles.pane_summary(&storage, Pane::Left, Some(app)).playing.unwrap().remaining_ms, None);
         std::thread::sleep(Duration::from_millis(30));
         titles.page_left(&storage, Pane::Left);
         let store = lock(&storage.store);
-        assert_eq!(store.played_ms(app, "rom", profile, today()).unwrap(), before + 60_000);
-        assert_eq!(store.category_played_ms(profile, today(), Category::Candy).unwrap(), before);
+        assert_eq!(store.played_ms(app, "rom", person, today()).unwrap(), before + 60_000);
+        assert_eq!(store.category_played_ms(person, today(), Category::Candy).unwrap(), before);
         drop(store);
         // A title no parent allowed is still refused.
-        assert!(titles.play(&storage, Pane::Left, app, profile, Some("other")).is_err());
+        assert!(titles.play(&storage, Pane::Left, app, person, Some("other")).is_err());
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -745,22 +745,22 @@ mod tests {
     }
 
     #[test]
-    fn one_profile_in_both_panes_is_counted_once() {
-        let (storage, dir, app, profile) = storage();
+    fn one_person_in_both_panes_is_counted_once() {
+        let (storage, dir, app, person) = storage();
         let titles = Titles::default();
         {
             let mut store = lock(&storage.store);
             store.allow_title(app, "a", "A", None, None).unwrap();
             store.allow_title(app, "b", "B", None, None).unwrap();
         }
-        titles.play(&storage, Pane::Left, app, profile, Some("a")).unwrap();
-        titles.play(&storage, Pane::Right, app, profile, Some("b")).unwrap();
+        titles.play(&storage, Pane::Left, app, person, Some("a")).unwrap();
+        titles.play(&storage, Pane::Right, app, person, Some("b")).unwrap();
         std::thread::sleep(Duration::from_millis(50));
         titles.end(&storage, Pane::Left);
         titles.end(&storage, Pane::Right);
         let store = lock(&storage.store);
-        let (a, b) = (store.played_ms(app, "a", profile, today()).unwrap(), store.played_ms(app, "b", profile, today()).unwrap());
-        let candy = store.category_played_ms(profile, today(), Category::Candy).unwrap();
+        let (a, b) = (store.played_ms(app, "a", person, today()).unwrap(), store.played_ms(app, "b", person, today()).unwrap());
+        let candy = store.category_played_ms(person, today(), Category::Candy).unwrap();
         // Each title counts its own time, but candy counts the overlap once.
         assert!(a >= 50 && b >= 50, "{a} {b}");
         assert!(candy < a + b && candy >= a, "{candy} {a} {b}");

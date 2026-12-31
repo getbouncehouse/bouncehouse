@@ -1,6 +1,6 @@
 //! Categories: everything a parent allows is candy or veggies, by its own
 //! choice or by what it inherits (a title from its app, an app from the
-//! computer's default), and each category may have a daily limit per profile.
+//! computer's default), and each category may have a daily limit per person.
 
 use rusqlite::{OptionalExtension, params};
 
@@ -69,7 +69,7 @@ impl Store {
         Ok(())
     }
 
-    /// How long each profile may spend on a category a day. `None`: no limit.
+    /// How long each person may spend on a category a day. `None`: no limit.
     pub fn category_limit(&self, category: Category) -> Result<Option<i64>> {
         Ok(self
             .conn
@@ -116,27 +116,27 @@ impl Store {
         if changed == 0 { Err(Error::NoSuchTitle) } else { Ok(()) }
     }
 
-    /// How long a profile spent on a category on a day, a `Day`.
-    pub fn category_played_ms(&self, profile: i64, day: i64, category: Category) -> Result<i64> {
+    /// How long a person spent on a category on a day, a `Day`.
+    pub fn category_played_ms(&self, person: i64, day: i64, category: Category) -> Result<i64> {
         let ms = self
             .conn
             .query_row(
-                "SELECT ms FROM category_day WHERE profile_id = ?1 AND day = ?2 AND category = ?3",
-                [profile, day, category.number()],
+                "SELECT ms FROM category_day WHERE person_id = ?1 AND day = ?2 AND category = ?3",
+                [person, day, category.number()],
                 |r| r.get(0),
             )
             .optional()?;
         Ok(ms.unwrap_or(0))
     }
 
-    pub fn add_category_time(&mut self, profile: i64, day: i64, category: Category, ms: i64) -> Result<()> {
+    pub fn add_category_time(&mut self, person: i64, day: i64, category: Category, ms: i64) -> Result<()> {
         if ms <= 0 {
             return Ok(());
         }
         self.conn.execute(
-            "INSERT INTO category_day (profile_id, day, category, ms) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (profile_id, category, day) DO UPDATE SET ms = ms + excluded.ms",
-            params![profile, day, category.number(), ms],
+            "INSERT INTO category_day (person_id, day, category, ms) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (person_id, category, day) DO UPDATE SET ms = ms + excluded.ms",
+            params![person, day, category.number(), ms],
         )?;
         Ok(())
     }
@@ -179,9 +179,9 @@ mod tests {
     }
 
     #[test]
-    fn each_category_has_an_optional_limit_and_counts_time_per_profile_per_day() {
+    fn each_category_has_an_optional_limit_and_counts_time_per_person_per_day() {
         let mut store = Store::open_in_memory().unwrap();
-        let profile = store.add_profile().unwrap().id;
+        let person = store.add_person().unwrap().id;
         assert_eq!(store.category_limit(Category::Candy).unwrap(), None);
         store.set_category_limit(Category::Candy, Some(3_600_000)).unwrap();
         store.set_category_limit(Category::Candy, Some(1_800_000)).unwrap();
@@ -191,11 +191,11 @@ mod tests {
         assert_eq!(store.category_limit(Category::Candy).unwrap(), None);
         assert!(matches!(store.set_category_limit(Category::Candy, Some(-1)), Err(Error::BadLimit)));
 
-        store.add_category_time(profile, DAY, Category::Candy, 1_000).unwrap();
-        store.add_category_time(profile, DAY, Category::Candy, 500).unwrap();
-        store.add_category_time(profile, DAY, Category::Veggies, 7).unwrap();
-        assert_eq!(store.category_played_ms(profile, DAY, Category::Candy).unwrap(), 1_500);
-        assert_eq!(store.category_played_ms(profile, DAY, Category::Veggies).unwrap(), 7);
-        assert_eq!(store.category_played_ms(profile, DAY + 1, Category::Candy).unwrap(), 0);
+        store.add_category_time(person, DAY, Category::Candy, 1_000).unwrap();
+        store.add_category_time(person, DAY, Category::Candy, 500).unwrap();
+        store.add_category_time(person, DAY, Category::Veggies, 7).unwrap();
+        assert_eq!(store.category_played_ms(person, DAY, Category::Candy).unwrap(), 1_500);
+        assert_eq!(store.category_played_ms(person, DAY, Category::Veggies).unwrap(), 7);
+        assert_eq!(store.category_played_ms(person, DAY + 1, Category::Candy).unwrap(), 0);
     }
 }
