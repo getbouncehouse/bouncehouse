@@ -67,7 +67,7 @@ The computer sends the family's number and its token, its OS, its version, and e
 - **Must tell a computer an adult removed so, however late it asks**, and give one it does not know another answer: only the first erases what is there.
 - **Must write only what differs**, so that a sync with no news costs no write.
 
-On the computer, which syncs at start, after a change, when someone signs in or out of a pane, and every minute:
+On the computer, which syncs at start, after a change, when someone signs in or out of a pane, when its window comes to the front, and every minute:
 
 - **Must sync before a profile opens, and wait at most two seconds for it**: a card an adult has just made or replaced counts at once, and with no internet what is here decides.
 - **Must have one sync under way at a time**, and apply only its whole answer: an older answer arriving late would delete a new child's saves.

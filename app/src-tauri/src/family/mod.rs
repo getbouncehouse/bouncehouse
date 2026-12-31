@@ -9,7 +9,7 @@ pub use server::kept_as;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bounce_core::Pane;
 use bounce_store::{FamilyProfile, Hint, Joined};
@@ -25,6 +25,9 @@ const ASK_EVERY: Duration = Duration::from_secs(2);
 /// How long after a lost answer it is asked for again.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 const SYNC_EVERY: Duration = Duration::from_secs(60);
+/// A window can come to the front many times in a row: on Windows, going from
+/// one pane to another may count.
+const FRONT_AFTER: Duration = Duration::from_secs(5);
 /// How long someone who signs in waits for the family's news.
 const CHECK_WAIT: Duration = Duration::from_secs(2);
 const TALLY_EVERY: Duration = Duration::from_secs(10);
@@ -168,6 +171,8 @@ pub struct Families {
     /// One sync at a time, and none while a join is being taken.
     syncing: tokio::sync::Mutex<()>,
     wake: tokio::sync::Notify,
+    /// When the last sync began.
+    synced: Mutex<Option<Instant>>,
     token: Mutex<Option<Token>>,
 }
 
@@ -197,6 +202,13 @@ impl Families {
     /// Syncs soon: something changed here.
     pub fn changed(&self) {
         self.wake.notify_one();
+    }
+
+    /// Someone is back at the window: syncs soon, unless one has just begun.
+    pub fn came_to_front(&self) {
+        if lock(&self.synced).is_none_or(|at| at.elapsed() >= FRONT_AFTER) {
+            self.changed();
+        }
     }
 
     /// The token, from the keychain the first time.
@@ -512,7 +524,7 @@ fn spawn_tally<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
 }
 
 /// Finishes a join the last run left without an answer, then syncs at once,
-/// after a change, and every `SYNC_EVERY`.
+/// after a change, when the window comes to the front, and every `SYNC_EVERY`.
 pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
     spawn_tally(app.clone(), shared.clone());
     tauri::async_runtime::spawn(async move {
@@ -534,6 +546,7 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
 
 async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
     let _alone = shared.families.syncing.lock().await;
+    *lock(&shared.families.synced) = Some(Instant::now());
     let (membership, looks) = {
         let store = lock(&shared.storage.store);
         let Ok(Some(membership)) = store.membership() else { return };
