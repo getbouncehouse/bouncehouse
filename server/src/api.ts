@@ -24,12 +24,12 @@ async function json<T>(path: string, init?: RequestInit, refused?: string): Prom
   }
   if (response.status === 429 && path.startsWith('/api/auth/'))
     throw new ShownError('Too many tries. Wait a minute, then try again. If it keeps happening, come back later.');
-  if (response.status >= 500)
-    throw new ShownError('Sign-in is having trouble. Try again in a few minutes.');
   if (!response.ok) {
-    // A family's routes say themselves what went wrong.
+    // A family's routes say themselves what went wrong, their own failures included.
     const said = path.startsWith('/api/auth/') ? null : ((await response.json().catch(() => null)) as { message?: string } | null);
-    throw new ShownError(refused ?? said?.message ?? 'That did not work. Try again.');
+    if (said?.message) throw new ShownError(said.message);
+    if (response.status >= 500) throw new ShownError('Sign-in is having trouble. Try again in a few minutes.');
+    throw new ShownError(refused ?? 'That did not work. Try again.');
   }
   return response.json() as Promise<T>;
 }
