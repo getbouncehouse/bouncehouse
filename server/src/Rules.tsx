@@ -54,12 +54,47 @@ const Waiting = ({ failed, reload }: { failed: string; reload: () => void }) =>
 
 // --- A child asks -------------------------------------------------------------
 
-/** One a child waits to hear about, on the family's page. */
-export const AskCard = ({ ask, child, onPress }: { ask: Ask; child: Child; onPress: () => void }) => (
+type Yes = Extract<Parameters<typeof answerAsk>[1], { yes: true }>;
+const YES: Yes = { yes: true, alone: false, place: null, also: [], everyone: false, join: false };
+
+/**
+ * Whether a yes may open only the page and leave the blocks. Of a sign-in page
+ * only the host is kept, so a block on a path there is narrower than anything
+ * that could be added.
+ */
+const canBeAlone = ({ url, blocks }: Ask) =>
+  blocks.length > 0 && (/[/?]/.test(placeOf(url)!) || blocks.every(({ place }) => !/[/?]/.test(place)));
+
+/** The yeses that need no more than a press. Each is only for the child, unless its label says otherwise. */
+function quickYeses(ask: Ask, child: Child, children: Child[]): [label: string, answer: Yes][] {
+  const isPlayroom = child.mode === MODE.playroom;
+  const [block] = ask.blocks;
+  if (!block) {
+    if (!isPlayroom) return [['Yes', YES]];
+    const choices = placesFor(ask.url, ask.site);
+    return [...new Set([choices[0]!, choices.at(-1)!])].map(({ what, place }) => [what === 'page' ? 'Open this page' : `Open all of ${shown(place)}`, { ...YES, place }]);
+  }
+  return [
+    ...(canBeAlone(ask) ? [['Open this page', { ...YES, alone: true }] as [string, Yes]] : []),
+    // With more than one, an adult sees them all before they go.
+    ...(ask.blocks.length === 1 && !isPlayroom
+      ? [[`Stop blocking ${shown(block.place)}${block.personId === null && children.length > 1 ? ' for every child' : ''}`, YES] as [string, Yes]]
+      : []),
+  ];
+}
+
+/** One a child waits to hear about, on the family's page, with the usual answers. */
+export const AskCard = ({ ask, child, children, busy, change, more }: Omit<FormProps, 'back'> & { ask: Ask; child: Child; children: Child[]; more: () => void }) => (
   <section className="asked" aria-label={`${child.name} asks for a page`}>
     <strong>{child.name} asks to open {ask.site}</strong>
-    <p className="address">{ask.url}</p>
-    <div className="actions"><button className="primary" onClick={onPress}>Answer</button></div>
+    <p><a className="address" href={ask.url} target="_blank" rel="noreferrer noopener">{ask.url}</a></p>
+    <div className="actions">
+      {quickYeses(ask, child, children).map(([label, answer]) => (
+        <button key={label} className="primary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, answer))}>{label}</button>
+      ))}
+      <button className="secondary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, { yes: false, message: null }))}>No</button>
+    </div>
+    <button className="link" onClick={more}>More choices</button>
   </section>
 );
 
@@ -67,16 +102,13 @@ const WHAT: Record<PlaceChoice['what'], string> = { page: 'This page', path: 'Ev
 
 export function AskPage({ ask, child, children, busy, change, back }: FormProps & { ask: Ask; child: Child; children: Child[] }) {
   const isPlayroom = child.mode === MODE.playroom;
-  const page = placeOf(ask.url)!;
   const choices = placesFor(ask.url, ask.site);
   const isBlocked = ask.blocks.length > 0;
-  // Of a sign-in page only the host is kept, so a block on a path there is
-  // narrower than anything that could be added.
-  const canBeAlone = isBlocked && (/[/?]/.test(page) || ask.blocks.every(({ place }) => !/[/?]/.test(place)));
-  const [alone, setAlone] = useState(canBeAlone);
+  const [alone, setAlone] = useState(canBeAlone(ask));
   const [place, setPlace] = useState(choices.at(-1)!.place);
   const [also, setAlso] = useState<string[]>([]);
   const [everyone, setEveryone] = useState(false);
+  const [join, setJoin] = useState(false);
   const [refusing, setRefusing] = useState(false);
   const [message, setMessage] = useState('');
   const answer = (given: Parameters<typeof answerAsk>[1]) => change(() => answerAsk(ask.id, given));
@@ -95,18 +127,18 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
     );
   const picksPlace = isPlayroom && !alone;
   // This page alone goes in an activity nobody else has.
-  const joins = ask.activity && (!alone || ask.activity.isOwn) ? ask.activity : null;
-  const adds = alone || isPlayroom;
+  const from = (alone || isPlayroom) && (!alone || ask.activity?.isOwn) ? ask.activity : null;
+  const joins = join && from !== null;
   return (
     <>
       <h1>{child.name} asks to open a page</h1>
       <p><a className="address" href={ask.url} target="_blank" rel="noreferrer noopener">{ask.url}</a></p>
-      <form onSubmit={submit(() => answer({ yes: true, alone, place: picksPlace ? place : null, also: isPlayroom ? also : [], everyone: !alone && everyone }))}>
+      <form onSubmit={submit(() => answer({ yes: true, alone, place: picksPlace ? place : null, also: isPlayroom ? also : [], everyone: picksPlace && !joins && everyone, join: joins }))}>
         {isBlocked && (
           <fieldset>
             <legend>You blocked</legend>
             <ul>{ask.blocks.map(({ place, personId }) => <li key={`${place} ${personId}`}>{shown(place)}, for {personId === null ? 'every child' : child.name}</li>)}</ul>
-            {canBeAlone && (
+            {canBeAlone(ask) && (
               <label className="choice">
                 <input type="radio" name="how" checked={alone} onChange={() => setAlone(true)} />
                 Open this page alone
@@ -144,16 +176,28 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
             <p>A site may need another one, such as to sign in.</p>
           </fieldset>
         )}
+        {from && (
+          <fieldset>
+            <legend>Put it in</legend>
+            <label className="choice">
+              <input type="radio" name="into" checked={!join} onChange={() => setJoin(false)} />
+              An activity of its own
+              <small>Called {ask.site}.</small>
+            </label>
+            <label className="choice">
+              <input type="radio" name="into" checked={join} onChange={() => setJoin(true)} />
+              {from.name}, where {child.name} was
+              <small>{from.isOwn ? `Only ${child.name} has it.` : 'For everyone who has it.'}</small>
+            </label>
+          </fieldset>
+        )}
         {picksPlace && !joins && children.length > 1 && (
           <label className="choice">
             <input type="checkbox" checked={everyone} onChange={(event) => setEveryone(event.target.checked)} />
             For every child
           </label>
         )}
-        <button className="primary" disabled={busy}>
-          {/* Alone, it may join an activity of theirs this page is not told of. */}
-          {!adds ? 'Yes' : joins ? `Add to ${joins.name}${joins.isOwn ? '' : ', for everyone who has it'}` : alone ? `Yes, only for ${child.name}` : `Yes, as a new activity${everyone ? '' : ` for ${child.name}`}`}
-        </button>
+        <button className="primary" disabled={busy}>Yes</button>
         <button type="button" className="secondary" disabled={busy} onClick={() => setRefusing(true)}>No</button>
         <button type="button" className="secondary" disabled={busy} onClick={back}>Back</button>
       </form>

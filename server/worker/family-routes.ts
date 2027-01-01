@@ -152,8 +152,8 @@ function sentBlocked(value: unknown): SentBlocked | null {
 const note = (value: unknown) => (value === null ? null : words(value, 200));
 function askAnswer(input: Body): Answer {
   if (input.yes === false) return { yes: false, message: note(input.message) };
-  if (input.yes !== true || typeof input.alone !== 'boolean' || typeof input.everyone !== 'boolean') throw bad();
-  return { yes: true, alone: input.alone, place: input.place === null ? null : place(input.place), also: list(input.also, 5, place), everyone: input.everyone };
+  if (input.yes !== true || typeof input.alone !== 'boolean' || typeof input.everyone !== 'boolean' || typeof input.join !== 'boolean') throw bad();
+  return { yes: true, alone: input.alone, place: input.place === null ? null : place(input.place), also: list(input.also, 5, place), everyone: input.everyone, join: input.join };
 }
 function visitKey(value: unknown): VisitKey {
   const one = object(value);
@@ -500,8 +500,9 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
 
   app.post('/api/computer/asks', async (c) => {
     const { token, input, family, familyId } = await computer(c);
+    const site = siteOf(input.site);
     const answer = joined(await family.askForPage(token, {
-      personId: number(input.personId), site: siteOf(input.site), url: urlOf(input.url), activityId: input.activityId === null ? null : number(input.activityId),
+      personId: number(input.personId), site, url: urlOf(input.url), activityId: input.activityId === null ? null : number(input.activityId),
       blockIds: list(input.blockIds, MOST_BLOCKS, (id) => number(id)),
     }));
     if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
@@ -511,7 +512,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       const { services } = c.var;
       const { child, computer } = answer.notify;
       await Promise.allSettled(
-        (await adultsOf(c.var.db, familyId)).map((to) => services.email.send(askEmail({ from: services.emailFrom, origin: services.origin, to: to.email, child, computer }))),
+        (await adultsOf(c.var.db, familyId)).map((to) => services.email.send(askEmail({ from: services.emailFrom, origin: services.origin, to: to.email, child, site, computer }))),
       );
     }
     return c.json({ ok: true });

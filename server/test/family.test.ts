@@ -574,7 +574,7 @@ test('a computer sends what it blocked and what a child asks for, and one that m
   expect((await ask({ url: 'https://roblox.com/10' })).status).toBe(429);
 });
 
-test('every adult hears that a child asks, never for what, and any of them answers', async () => {
+test('every adult hears which site a child asks for, never the page, and any of them answers', async () => {
   const server = await start();
   const { dana, pc, familyId, miaId } = await family(server);
   await phone(dana, 'POST', '/api/family/invitations', { name: 'Alex', email: 'alex@example.test', makesAdmin: false });
@@ -590,14 +590,15 @@ test('every adult hears that a child asks, never for what, and any of them answe
   const mails = server.mails.slice(before);
   expect(mails.map((mail) => mail.To).sort()).toEqual([expect.stringContaining('alex@example.test'), expect.stringContaining('dana@example.test')]);
   for (const mail of mails) {
-    expect(mail.TextBody).toContain('Mia');
-    expect(JSON.stringify(mail)).not.toMatch(/roblox/i);
+    expect(mail.TextBody).toContain('Mia asked to open roblox.com');
+    expect(mail.Subject).not.toMatch(/roblox/i);
+    expect(JSON.stringify(mail)).not.toContain('games/1');
   }
 
   const { asks } = (await phone(alex, 'GET', '/api/family')).body;
   expect(asks).toMatchObject([{ childId: miaId, url: 'https://roblox.com/games/1' }, { childId: miaId, url: 'https://roblox.com/games/2' }]);
   const answer = (browser: Browser, n: number, body: unknown) => phone(browser, 'POST', `/api/family/asks/${asks[n].id}`, body);
-  const yes = { yes: true, alone: false, place: 'roblox.com/games', also: [], everyone: false };
+  const yes = { yes: true, alone: false, place: 'roblox.com/games', also: [], everyone: false, join: false };
   expect((await answer(alex, 0, { ...yes, place: 'a word' })).status).toBe(400);
   const eve = await signedIn(server, 'eve@example.test');
   expect((await answer(eve, 0, yes)).status).toBeGreaterThanOrEqual(400);
