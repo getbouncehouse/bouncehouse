@@ -345,13 +345,20 @@ export class Family {
     this.write(() => this.rows('UPDATE time_zone SET name = ? WHERE from_ms = (SELECT max(from_ms) FROM time_zone)', name));
   }
 
-  forgetVisits(): void {
-    if (this.exists) this.write(() => this.history.forget());
+  /** Deletes what has been kept for as long as it may be: visits, blocked pages and asks. */
+  forget(): void {
+    if (this.exists)
+      this.write(() => {
+        this.history.forget();
+        this.asks.end();
+      });
   }
 
-  /** When `forgetVisits` next has something to do. Null: never, as it stands. */
-  forgetVisitsAt(): number | null {
-    return this.exists ? this.history.forgetAt() : null;
+  /** When `forget` next has something to do. Null: never, as it stands. */
+  forgetAt(): number | null {
+    if (!this.exists) return null;
+    const due = [this.history.forgetAt(), this.asks.endsAt()].filter((at) => at !== null);
+    return due.length ? Math.min(...due) : null;
   }
 
   /** `notify` says to email the admins: for a request that is new, and within the day's emails. */

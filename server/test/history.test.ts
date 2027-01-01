@@ -97,20 +97,20 @@ test('pages of visits skip none that began together, and can be of one site', ()
 
 test('after 13 months a visit goes, then what only it named, and the next time is known', () => {
   const { one, clock, tokenHash, visit, count } = family();
-  expect(one.forgetVisitsAt()).toBeNull();
+  expect(one.forgetAt()).toBeNull();
   one.takeVisits(tokenHash, [visit(1)]);
   const first = clock.ms - 60_000;
   clock.ms += DAY;
   one.takeVisits(tokenHash, [visit(2, { site: 'youtube.com' })]);
-  expect(one.forgetVisitsAt()).toBe(first + KEPT_MS);
+  expect(one.forgetAt()).toBe(first + KEPT_MS);
   clock.ms = first + KEPT_MS + 1;
-  one.forgetVisits();
+  one.forget();
   expect([count('visit'), count('page'), count('site')]).toEqual([1, 1, 1]);
-  expect(one.forgetVisitsAt()).toBe(first + DAY + KEPT_MS);
+  expect(one.forgetAt()).toBe(first + DAY + KEPT_MS);
   clock.ms += 2 * DAY;
-  one.forgetVisits();
+  one.forget();
   expect([count('visit'), count('page'), count('site')]).toEqual([0, 0, 0]);
-  expect(one.forgetVisitsAt()).toBeNull();
+  expect(one.forgetAt()).toBeNull();
 });
 
 test('a removed child takes their history with them, and not a site someone else uses', () => {
@@ -167,11 +167,11 @@ test('a blocked page is kept once, as many times as it was, and is forgotten as 
   expect(one.takeBlocked(randomCode(32), [blocked(3)])).toEqual({ state: 'unknown' });
   // Nothing readable is stored.
   expect(JSON.stringify(storage.sql.exec('SELECT url, title FROM page').toArray())).not.toContain('roblox');
-  expect(one.forgetVisitsAt()).toBe(clock.ms - 1_000 + KEPT_MS);
+  expect(one.forgetAt()).toBe(clock.ms - 1_000 + KEPT_MS);
   clock.ms += KEPT_MS;
-  one.forgetVisits();
+  one.forget();
   expect([count('blocked'), count('page'), count('site')]).toEqual([0, 0, 0]);
-  expect(one.forgetVisitsAt()).toBeNull();
+  expect(one.forgetAt()).toBeNull();
 });
 
 test('a child has ten pages waiting at most, each once, for a week', () => {
@@ -189,5 +189,10 @@ test('a child has ten pages waiting at most, each once, for a week', () => {
   expect(storage.sql.exec('SELECT count(DISTINCT person_id) AS n FROM ask').toArray()).toEqual([{ n: 2 }]);
   clock.ms += ASK_MS;
   expect(ask(11)).toBe('ok');
-  expect(count('ask')).toBe(1);
+  expect([count('ask'), count('page')]).toEqual([1, 1]);
+  // A family that never asks again keeps nothing of it either.
+  expect(one.forgetAt()).toBe(clock.ms + ASK_MS);
+  clock.ms += ASK_MS;
+  one.forget();
+  expect([count('ask'), count('page'), count('site'), one.forgetAt()]).toEqual([0, 0, 0, null]);
 });

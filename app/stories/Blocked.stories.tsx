@@ -26,7 +26,7 @@ type Story = StoryObj<typeof meta>;
 
 export const ByTheFilter: Story = {
   play: async ({ canvas }) => {
-    await expect(canvas.getByRole('heading', { name: 'example.com is blocked' })).toBeVisible();
+    await expect(await canvas.findByRole('heading', { name: 'example.com is blocked' })).toBeVisible();
     await expect(canvas.queryByRole('link')).toBeNull();
     // An adult's yes opens nothing that kid safe blocks.
     await expect(canvas.queryByRole('button', { name: 'Ask' })).toBeNull();
@@ -37,7 +37,7 @@ export const ByTheFilter: Story = {
 export const NotInAnActivity: Story = {
   args: { why: 'unnamed', to: 'https://www.nationalgeographic.com/animals' },
   play: async ({ canvas }) => {
-    await userEvent.click(canvas.getByRole('button', { name: 'Ask' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Ask' }));
     await expect(await canvas.findByRole('button', { name: 'Asked' })).toBeDisabled();
     await expect(canvas.getByRole('status')).toHaveTextContent('answer on their phone');
   },
@@ -55,7 +55,7 @@ export const ByAnAdultWithAMessage: Story = {
 export const AskedForTooMany: Story = {
   args: { why: 'unnamed', to: 'https://poki.com/', refused: 'You’ve asked for 10 pages. Wait for an adult to answer.' },
   play: async ({ canvas }) => {
-    await userEvent.click(canvas.getByRole('button', { name: 'Ask' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Ask' }));
     await expect(await canvas.findByText(/^You’ve asked for 10 pages/)).toBeVisible();
     await expect(canvas.getByRole('button', { name: 'Ask' })).toBeEnabled();
   },
@@ -69,7 +69,7 @@ export const WebProxy: Story = { args: { why: 'proxy', to: 'https://www.croxypro
 export const Unchecked: Story = {
   args: { why: 'unchecked', to: 'https://poki.com/en/g/drive-mad' },
   play: async ({ canvas }) => {
-    await expect(canvas.getByRole('link', { name: 'Try again' })).toHaveAttribute('href', 'https://poki.com/en/g/drive-mad');
+    await expect(await canvas.findByRole('link', { name: 'Try again' })).toHaveAttribute('href', 'https://poki.com/en/g/drive-mad');
   },
 };
 
@@ -77,7 +77,7 @@ export const Unchecked: Story = {
 export const MadeUpAddress: Story = {
   args: { why: 'constructor', to: 'javascript:alert(1)//<img src=x onerror=alert(1)>' },
   play: async ({ canvas, canvasElement }) => {
-    await expect(canvas.getByRole('heading', { name: 'This site is blocked' })).toBeVisible();
+    await expect(await canvas.findByRole('heading', { name: 'This site is blocked' })).toBeVisible();
     await expect(canvasElement.querySelector('a, img')).toBeNull();
   },
 };
