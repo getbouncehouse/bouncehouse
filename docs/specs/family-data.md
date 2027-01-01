@@ -295,13 +295,13 @@ Source of truth: `HistoryKey` in `server/worker/history-key.ts`.
 
 1. **Playroom and Adventure**: what each child may open, asking for more, and what was blocked.
 2. **Titles on any site**, with the retro player as their first user, and saves kept by site.
-3. **Limits**: daily limits, and candy and veggies.
+3. **Limits**: time for a day, for candy and for an activity, bedtime, and asking for more time.
 4. **Supervised sessions**, started from an adult's phone.
 5. **A yearly summary** of what each child played, made while its visits last.
 6. **The key to a child's history held by the family**, and not by us ("The family's own key").
 7. **Time zones that change over time**, for a family who travels ("Changing the time zone").
 
-In these tables a category is 1 for candy and 2 for veggies, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
+Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
 
 ### Changing the time zone
 
@@ -481,37 +481,111 @@ Adults look mostly from a phone's browser, where a key is easily lost: Safari [d
 
 ### Limits
 
-Limits sync with the other rules. An activity, a site and a title each gain a `category`, NULL for the default, and a visit gains the one it had then, and its activity.
+Ready to build once Playroom and Adventure are. An adult sets limits on their phone, for every child or for one, and they hold in both modes:
+
+| Limit | Example |
+|---|---|
+| **The day** | 2 hours a day |
+| **Candy** | 1 hour of candy |
+| **An activity** | 30 minutes of Minecraft |
+| **Bedtime** | Nothing from 8 in the evening to 7 in the morning |
+
+Each has an amount for school days and one for weekends. An activity is **candy** or **veggies**, as the adult marks it, and candy until they do. A page in no activity is candy.
+
+- **Must stop play at whichever limit is reached first.** Veggies count toward the day too: an adult who wants them unlimited limits candy alone.
+- **Must let a child's own limit replace the one for every child**, of the same kind and activity, "no limit" included.
+- **Must have one set of weekend days for a family**, Saturday and Sunday until an adult changes it.
+- **Must take a night's bedtime from the day it ends on**: with the usual weekend, Friday and Saturday nights are weekend nights, and Sunday's is a school night.
+- **Never limit an adult**, or anyone before a computer joins a family.
+- **Must let an app's own titles keep their limits on that computer** (`docs/specs/titles.md`) until "Titles on any site" is built. The stricter applies.
+
+#### Counting toward a limit
+
+What counts is what history counts ("History"), on the family's days ("Time"). A child in two panes counts once toward each limit, and the two may be in one activity, or both be candy, on two sites. So each visit says how much of its time was not already counted toward each:
 
 ```sql
--- A NULL person is every child.
-CREATE TABLE day_limit (
-  id INTEGER PRIMARY KEY,
-  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE,
-  -- What it limits: one of these, or the whole day when all are NULL.
-  category INTEGER CHECK (category IN (1, 2)),
-  site_id INTEGER REFERENCES site (id),
-  activity_id INTEGER REFERENCES activity (id) ON DELETE CASCADE,
-  title_id INTEGER REFERENCES title (id),
-  ms INTEGER NOT NULL,
-  CHECK ((category IS NOT NULL) + (site_id IS NOT NULL) + (activity_id IS NOT NULL) + (title_id IS NOT NULL) <= 1)
-);
-CREATE UNIQUE INDEX day_limit_once
-  ON day_limit (ifnull(person_id, 0), ifnull(category, 0), ifnull(site_id, 0), ifnull(activity_id, 0), ifnull(title_id, 0));
-CREATE TABLE pass (
-  id INTEGER PRIMARY KEY,
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  until_ms INTEGER NOT NULL,
-  -- One of these, or a supervised session when both are NULL.
-  extra_ms INTEGER,                              -- more time
-  page_id INTEGER REFERENCES page (id),          -- one visit
-  CHECK (extra_ms IS NULL OR page_id IS NULL)
-);
+-- visit gains, on the server and on each computer:
+--   activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,
+--   candy_ms INTEGER NOT NULL,       -- 0 for veggies
+--   activity_ms INTEGER NOT NULL,    -- 0 in no activity
+--   CHECK (candy_ms BETWEEN 0 AND active_ms), CHECK (activity_ms BETWEEN 0 AND active_ms)
 ```
 
-- **Must share one daily limit across a child's devices**, and apply the strictest of the day's, the category's, the site's, the activity's and the title's. What is playing right now is sent live for this, and never stored.
-- **Must keep applying the last synced rules offline**, and add the time when the device reconnects.
-- **Must count a site nobody has labeled as the family's default category**, candy at first.
+- **Must sum `unshared_ms` for the day, `candy_ms` for candy and `activity_ms` for an activity.**
+- **Must begin a new visit when the page's activity or its mark changes.** What was counted stays as it was.
+- **Must share each limit between a child's computers**: the sync answer says what the family's other computers have counted today for each child, toward the day, candy and each activity, and a computer adds its own. Two used at once may pass a limit by about the minute between syncs.
+- **Must go on applying limits with no internet**, with what the others had counted when last heard.
+
+#### When time runs out
+
+- **Must warn in the child's own panes 5 minutes and 1 minute before**, for a bedtime too.
+- **Must cover the pane, and never close or reload its page**: unsaved play is still there when time is given. The page gets no input, makes no sound and counts no time while covered.
+- **Must cover only what is out of time.** Another child's pane plays on, and a child out of candy may leave for veggies. Out of the day's time, or at bedtime, all of their panes are covered, the start page too.
+- **Must say on the cover what ran out and when there is more**, and offer to ask for more time, to go to the start page when something there may still open, and to let someone else play.
+- **Must apply a changed limit at the next sync**, and uncover a pane that has time again.
+
+#### More time
+
+An adult gives 15, 30 or 60 minutes, asked or not. It is by the clock, from when they give it, and the phone says until when.
+
+- **Must let nothing but a later bedtime stop the child until then**: not the day's limit, candy's or an activity's, nor a bedtime that had begun when it was given.
+- **Must go on counting meanwhile**, so that when it ends, a limit that was used up still is.
+- **Must add to extra time that has not ended**, from its end.
+- **Must email the family's adults when a child asks for more**, each time, up to 3 times a day for each child. One ask waits at a time, and ends with the day.
+- **Must ask the server every 10 seconds while a child waits for an answer**, and show it, with the adult's message when it is no.
+
+#### Tables of limits
+
+On the server, and on a computer as the other rules are. They sync with them.
+
+```sql
+-- activity gains: is_candy INTEGER NOT NULL DEFAULT 1 CHECK (is_candy IN (0, 1))
+-- In both, a NULL person is every child.
+CREATE TABLE time_limit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE,
+  kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),            -- the day, candy, an activity
+  activity_id INTEGER REFERENCES activity (id) ON DELETE CASCADE,
+  school_ms INTEGER CHECK (school_ms >= 0),                   -- NULL: no limit
+  weekend_ms INTEGER CHECK (weekend_ms >= 0),
+  CHECK ((kind = 3) = (activity_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX time_limit_once ON time_limit (kind, ifnull(activity_id, 0), ifnull(person_id, 0));
+CREATE INDEX time_limit_person ON time_limit (person_id);
+CREATE INDEX time_limit_activity ON time_limit (activity_id);
+CREATE TABLE bedtime (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER UNIQUE REFERENCES person (id) ON DELETE CASCADE,
+  -- Minutes after noon, until the next noon: 480 is 8 in the evening. Both NULL: none.
+  school_from INTEGER, school_until INTEGER,
+  weekend_from INTEGER, weekend_until INTEGER,
+  CHECK ((school_from IS NULL) = (school_until IS NULL)),
+  CHECK ((weekend_from IS NULL) = (weekend_until IS NULL)),
+  CHECK (school_from IS NULL OR (0 <= school_from AND school_from < school_until AND school_until <= 1440)),
+  CHECK (weekend_from IS NULL OR (0 <= weekend_from AND weekend_from < weekend_until AND weekend_until <= 1440))
+);
+CREATE UNIQUE INDEX bedtime_shared ON bedtime (1) WHERE person_id IS NULL;
+CREATE TABLE week (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  weekend INTEGER NOT NULL DEFAULT 65 CHECK (weekend BETWEEN 0 AND 127)  -- 1 for Sunday, 2 for Monday, to 64
+);
+CREATE TABLE extra_time (
+  person_id INTEGER PRIMARY KEY REFERENCES person (id) ON DELETE CASCADE,
+  given_ms INTEGER NOT NULL, until_ms INTEGER NOT NULL,       -- moments
+  CHECK (given_ms < until_ms)
+);
+CREATE TABLE time_ask (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  asked_ms INTEGER NOT NULL,
+  is_allowed INTEGER CHECK (is_allowed IN (0, 1)),            -- NULL: waiting
+  key_id INTEGER REFERENCES history_key (id), message BLOB,   -- sealed
+  CHECK ((message IS NULL) = (key_id IS NULL))
+);
+CREATE UNIQUE INDEX time_ask_waiting ON time_ask (person_id) WHERE is_allowed IS NULL;
+```
+
+- **Must read a bedtime on the family's clock**, so that 8 in the evening stays 8 when the clocks change.
 
 ### Undecided
 
@@ -519,7 +593,7 @@ CREATE TABLE pass (
 - **Allowing one channel of YouTube**, whose videos' addresses don't name it. No place can cover it.
 - **How an adult leaves a family by themselves, or becomes an admin** after they have joined.
 - **Billing**, whose details only an admin changes.
-- **How limits for every child and for one child combine.** Places are settled ("Places"). Proposed for limits: a child's own replaces the shared one.
+- **How a day off on a school day is treated**, such as a holiday. At first an adult gives more time.
 - **A computer with no camera**, for a child with a card. Proposed: the adult's phone scans the computer's screen, and the adult taps who is playing.
 - **How adult settings open offline**, when no adult is signed in on a child's computer.
 - **A video watched with its sound off**, which has no input and no sound. Proposed: a playing video counts as sound.

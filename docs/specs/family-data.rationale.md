@@ -55,3 +55,7 @@ Domains were first left readable, so that the server could name sites in an emai
 ## Places
 
 The first draft named a site and a path, which could not tell `kids.youtube.com` from the rest of its site. Patterns with wildcards were considered. An adult does not write one, a slip in one allows too much without anyone seeing it, and which of two is narrower has no clear answer. They would not cover the case that most needs them either: the address of a video does not say whose channel it is on. They can be added later as another kind of place.
+
+## More time
+
+Extra time was first to be minutes of play, added to a limit. A child may be past a limit when it is given, after a while with no internet, so that adding 30 minutes could still leave none. What was played before and after has to be told apart inside one visit, and a bedtime has no minutes to add to. Time by the clock has none of these, is the same on every computer, and is what an adult says: until half past five. The price is that a child who leaves the computer loses it.
