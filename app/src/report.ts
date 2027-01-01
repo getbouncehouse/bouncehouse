@@ -2,7 +2,7 @@ import type { Problem, SplitName, ToolbarState } from './api';
 import { thePane, upper } from './split';
 
 /** Where a parent searches for a problem's code, as the report writes it. */
-export const ISSUES = 'github.com/getbouncehouse/bouncehouse/issues';
+export const ISSUES = 'github.com/playbouncehouse/bouncehouse/issues';
 
 /** What the toolbar's middle says when no pad is listed. */
 export function padsHint(state: ToolbarState): string | null {

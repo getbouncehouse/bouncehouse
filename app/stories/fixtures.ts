@@ -73,6 +73,6 @@ export function problem(code: keyof typeof WORDS, error: string, pane: PaneName 
     title: title.replace('{pane}', `The ${pane}`),
     body,
     details: details.join('\n'),
-    search: `https://github.com/getbouncehouse/bouncehouse/issues?q=is%3Aissue%20%22${code}%22`,
+    search: `https://github.com/playbouncehouse/bouncehouse/issues?q=is%3Aissue%20%22${code}%22`,
   };
 }
