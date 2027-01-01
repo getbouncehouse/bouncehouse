@@ -37,7 +37,7 @@ function family(secret: string | undefined = SECRET) {
 
 test('what one computer sends, every computer of the family reads', () => {
   const { one, tokenHash, mia, leo, visit, read, join, you } = family();
-  expect(one.sync(tokenHash, { os: 'os', version: '1', changed: [] })).toMatchObject({ keepsHistory: true });
+  expect(one.sync(tokenHash, { os: 'os', version: '1', rulesVersion: 0, changed: [] })).toMatchObject({ keepsHistory: true });
   expect(one.takeVisits(tokenHash, [visit(1), visit(2, { url: null, title: null })])).toEqual({ state: 'ok' });
   const other = join([you, mia, leo]);
   const { visits, before } = read(mia, null, null, other.tokenHash);

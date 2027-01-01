@@ -3,7 +3,7 @@
 // "Keeping history on the server".
 import type { SqlValue } from './family.ts';
 import { dateAt, spans, spread, type Zone } from './family-time.ts';
-import { HistoryKey, type Kind } from './history-key.ts';
+import type { Keys, Kind } from './history-key.ts';
 
 export const HISTORY_SCHEMA = `
 CREATE TABLE history_key (
@@ -102,17 +102,13 @@ export interface DayHours {
 
 type Rows = (query: string, ...values: SqlValue[]) => Record<string, unknown>[];
 const blob = (bytes: Uint8Array): ArrayBuffer => Uint8Array.from(bytes).buffer;
-const bytes = (value: unknown) => new Uint8Array(value as ArrayBuffer);
 
 /** Each call is made inside the family's own transaction. */
 export class History {
-  /** For one call: a transaction undone later takes a key it made with it. */
-  private readonly keys = new Map<number, HistoryKey>();
-
   constructor(
     private readonly rows: Rows,
     private readonly now: () => number,
-    private readonly secret: string | undefined,
+    private readonly keys: Keys,
   ) {}
 
   /** Keeps each visit as far as it has counted, and drops those it will not keep. */
@@ -149,9 +145,9 @@ export class History {
       visitId: row.device_visit_id as number,
       lastMs: row.last_ms as number,
       activeMs: row.active_ms as number,
-      site: { id: row.site_id as number, domain: this.opened('domain', row.site_key, row.domain)! },
-      url: this.opened('url', row.page_key, row.url),
-      title: this.opened('title', row.page_key, row.title),
+      site: { id: row.site_id as number, domain: this.keys.opened('domain', row.site_key, row.domain)! },
+      url: this.keys.opened('url', row.page_key, row.url),
+      title: this.keys.opened('title', row.page_key, row.title),
     }));
     const last = visits.at(-1);
     return { visits, before: found.length > PAGE && last ? { startedMs: last.startedMs, deviceId: last.deviceId, visitId: last.visitId } : null };
@@ -170,7 +166,7 @@ export class History {
         personId, start, end,
       )) {
         const id = row.id as number;
-        const site = found.get(id) ?? { id, domain: this.opened('domain', row.key_id, row.domain)!, activeMs: 0, visits: 0 };
+        const site = found.get(id) ?? { id, domain: this.keys.opened('domain', row.key_id, row.domain)!, activeMs: 0, visits: 0 };
         site.activeMs += row.active as number;
         site.visits += row.visits as number;
         totalMs += row.unshared as number;
@@ -208,19 +204,20 @@ export class History {
     return oldest.length ? Math.min(...oldest) + KEPT_MS : null;
   }
 
-  /** Deletes each page with no visit, and each site with no page. */
+  /** Deletes each page that nothing names, and each site with no page. */
   sweep(): void {
-    this.rows('DELETE FROM page WHERE NOT EXISTS (SELECT 1 FROM visit WHERE page_id = page.id)');
+    const unnamed = ['visit', 'favorite', 'blocked', 'ask'].map((table) => `NOT EXISTS (SELECT 1 FROM ${table} WHERE page_id = page.id)`);
+    this.rows(`DELETE FROM page WHERE ${unnamed.join(' AND ')}`);
     this.rows('DELETE FROM site WHERE NOT EXISTS (SELECT 1 FROM page WHERE site_id = site.id)');
   }
 
   private page({ personId, site, url, title }: SentVisit): number {
-    const { id: keyId, key } = this.key();
+    const { id: keyId, key } = this.keys.newest();
     const digest = blob(url === null ? key.digest('sign-in pages', site) : key.digest('url', url));
     const [known] = this.rows('SELECT id, key_id, title FROM page WHERE person_id = ? AND digest = ?', personId, digest);
     if (known) {
-      if (title !== null && title !== this.opened('title', known.key_id, known.title))
-        this.rows('UPDATE page SET title = ? WHERE id = ?', blob(this.keyOf(known.key_id as number).seal('title', title)), known.id as number);
+      if (title !== null && title !== this.keys.opened('title', known.key_id, known.title))
+        this.rows('UPDATE page SET title = ? WHERE id = ?', blob(this.keys.of(known.key_id as number).seal('title', title)), known.id as number);
       return known.id as number;
     }
     const sealed = (kind: Kind, value: string | null) => (value === null ? null : blob(key.seal(kind, value)));
@@ -231,35 +228,10 @@ export class History {
   }
 
   private site(domain: string): number {
-    const { id: keyId, key } = this.key();
+    const { id: keyId, key } = this.keys.newest();
     const digest = blob(key.digest('domain', domain));
     const [known] = this.rows('SELECT id FROM site WHERE digest = ?', digest);
     const row = known ?? this.rows('INSERT INTO site (digest, key_id, domain) VALUES (?, ?, ?) RETURNING id', digest, keyId, blob(key.seal('domain', domain)))[0]!;
     return row.id as number;
-  }
-
-  /** The key to seal with, made the first time. */
-  private key(): { id: number; key: HistoryKey } {
-    const [newest] = this.rows('SELECT id FROM history_key ORDER BY id DESC LIMIT 1');
-    const id = (newest ?? this.rows('INSERT INTO history_key (locked, made_ms) VALUES (?, ?) RETURNING id', blob(HistoryKey.make().lock(this.held())), this.now())[0]!).id as number;
-    return { id, key: this.keyOf(id) };
-  }
-
-  private keyOf(id: number): HistoryKey {
-    let key = this.keys.get(id);
-    if (!key) {
-      key = HistoryKey.unlock(bytes(this.rows('SELECT locked FROM history_key WHERE id = ?', id)[0]!.locked), this.held());
-      this.keys.set(id, key);
-    }
-    return key;
-  }
-
-  private held(): string {
-    if (!this.secret) throw new Error('The Worker has no HISTORY_SECRET');
-    return this.secret;
-  }
-
-  private opened(kind: Kind, keyId: unknown, sealed: unknown): string | null {
-    return sealed === null ? null : this.keyOf(keyId as number).open(kind, bytes(sealed));
   }
 }

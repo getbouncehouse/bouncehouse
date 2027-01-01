@@ -37,7 +37,7 @@ function computer(server: Server, name = 'Living room PC') {
     send,
     pair: async () => (await send('POST', 'pairing', { name })).body.code as string,
     finish: (body: object) => send('POST', 'pairing/finish', { ...system, you: null, children: [], changed: [], invitations: [], known: [], timeZone: 'America/Los_Angeles', ...body }),
-    sync: (familyId: number, changed: unknown[] = []) => send('POST', 'sync', { familyId, ...system, changed }),
+    sync: (familyId: number, changed: unknown[] = [], rulesVersion = 0) => send('POST', 'sync', { familyId, ...system, changed, rulesVersion }),
   };
 }
 
@@ -529,4 +529,32 @@ test('any adult of the family reads a child’s history and sets the time zone, 
   // Eve's own family has no such child.
   expect((await get(eve, 'visits')).status).toBe(404);
   expect((await get(server.browser(), 'visits')).status).toBe(401);
+});
+
+test('any adult says what the children may open, and the computer hears it once', async () => {
+  const server = await start();
+  const { dana, pc, familyId, danaId, miaId } = await family(server);
+  // Not an admin.
+  await phone(dana, 'POST', '/api/family/invitations', { name: 'Alex', email: 'alex@example.test', makesAdmin: false });
+  const alex = await signedIn(server, 'alex@example.test');
+  const { TextBody } = server.mails.findLast((mail) => mail.TextBody.includes('/invitation#'))!;
+  expect((await phone(alex, 'POST', '/api/invitation/accept', { code: linkIn(TextBody) })).status).toBe(200);
+  const activity = { name: 'Poki', startUrl: 'https://poki.com/en', places: ['https://www.poki.com/', 'games.example'], children: [miaId] };
+  const made = await phone(alex, 'POST', '/api/family/activities', activity);
+  expect(made.status).toBe(200);
+  expect((await phone(alex, 'PUT', '/api/family/blocks', { personId: null, place: 'roblox.com', message: 'Ask me first.' })).status).toBe(200);
+  expect((await phone(alex, 'PATCH', `/api/family/people/${miaId}`, { mode: 1 })).status).toBe(200);
+  const { body } = await pc.sync(familyId);
+  expect((body.people as { id: number; mode: number | null }[]).find((one) => one.id === miaId)!.mode).toBe(1);
+  expect(body.rules).toMatchObject({ version: 2, activities: [{ id: made.body.id, places: ['games.example', 'poki.com'], children: [miaId] }], blocks: [{ place: 'roblox.com', personId: null }] });
+  expect((await pc.sync(familyId, [], 2)).body.rules).toBeNull();
+  expect((await phone(dana, 'GET', '/api/family/rules')).body).toEqual(body.rules);
+
+  for (const bad of [{ places: [] }, { places: ['a word'] }, { startUrl: 'javascript:alert(1)' }, { name: '' }, { children: 'all' }])
+    expect((await phone(dana, 'PUT', `/api/family/activities/${made.body.id}`, { ...activity, ...bad })).status).toBe(400);
+  expect((await phone(dana, 'PUT', '/api/family/blocks', { personId: danaId, place: 'x.example', message: null })).status).toBe(404);
+  expect((await phone(dana, 'PATCH', `/api/family/people/${miaId}`, { mode: 3 })).status).toBe(400);
+  expect((await phone(dana, 'DELETE', `/api/family/activities/${made.body.id}`)).status).toBe(200);
+  expect((await phone(dana, 'DELETE', `/api/family/blocks/${body.rules.blocks[0].id}`)).status).toBe(200);
+  expect((await phone(dana, 'GET', '/api/family/rules')).body).toEqual({ version: 4, activities: [], blocks: [] });
 });

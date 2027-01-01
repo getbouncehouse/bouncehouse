@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
-use bounce_store::{FamilyLook, FamilyPerson, Membership, UnsentVisit};
+use bounce_rules::Mode;
+use bounce_store::{FamilyActivity, FamilyBlock, FamilyLook, FamilyPerson, FamilyRules, Membership, UnsentVisit};
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -82,6 +83,8 @@ pub struct WirePerson {
     avatar: String,
     color: i64,
     is_child: bool,
+    /// None for an adult.
+    mode: Option<i64>,
     kid_safe: bool,
     card_code: Option<String>,
     last_changed_ms: i64,
@@ -93,10 +96,15 @@ fn people(wire: Vec<WirePerson>) -> Answer<Vec<FamilyPerson>> {
             Some(code) => Some(decode(&code)?),
             None => None,
         };
+        let mode = match p.mode {
+            Some(number) => Some(Mode::from_number(number)?),
+            None => None,
+        };
         Some(FamilyPerson {
             id: p.id,
             player_key: decode(&p.player_key)?,
             is_child: p.is_child,
+            mode,
             kid_safe: p.kid_safe,
             name: p.name,
             card_code,
@@ -176,8 +184,45 @@ pub struct Synced {
     pub people: Vec<FamilyPerson>,
     /// Whether the server keeps the family's history.
     pub keeps_history: bool,
+    /// Every rule, if they are not the ones this computer has.
+    pub rules: Option<FamilyRules>,
     pub zones: Vec<(i64, String)>,
     pub heard: Heard,
+}
+
+/// The family's rules, in the server's words.
+#[derive(Deserialize)]
+struct WireRules {
+    version: i64,
+    activities: Vec<WireActivity>,
+    blocks: Vec<WireBlock>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireActivity {
+    id: i64,
+    name: String,
+    start_url: String,
+    places: Vec<String>,
+    children: Option<Vec<i64>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireBlock {
+    id: i64,
+    person_id: Option<i64>,
+    place: String,
+    message: Option<String>,
+}
+
+impl From<WireRules> for FamilyRules {
+    fn from(wire: WireRules) -> FamilyRules {
+        let activity = |WireActivity { id, name, start_url, places, children }| FamilyActivity { id, name, start_url, places, children };
+        let block = |WireBlock { id, person_id, place, message }| FamilyBlock { id, person: person_id, place, message };
+        FamilyRules { version: wire.version, activities: wire.activities.into_iter().map(activity).collect(), blocks: wire.blocks.into_iter().map(block).collect() }
+    }
 }
 
 /// Where the family was from a moment on, in the server's words.
@@ -285,13 +330,21 @@ impl Server {
         })
     }
 
-    /// Sends each look, and takes this computer's name, everyone, and the time.
-    pub async fn sync(&self, token: &Token, family: i64, looks: &[FamilyLook]) -> Answer<Synced> {
+    /// Sends each look, and takes this computer's name, everyone, the rules if
+    /// they are not of `rules_version`, and the time.
+    pub async fn sync(&self, token: &Token, family: i64, looks: &[FamilyLook], rules_version: i64) -> Answer<Synced> {
         let changed: Value = looks.iter().map(|l| json!({ "id": l.id, "avatar": l.avatar, "color": l.color, "lastChangedMs": l.last_changed_ms })).collect();
         let asked_ms = timer_ms();
-        let answer = self.ask(Method::POST, "sync", token, Some(with_system(json!({ "familyId": family, "changed": changed })))).await?;
+        let answer = self.ask(Method::POST, "sync", token, Some(with_system(json!({ "familyId": family, "changed": changed, "rulesVersion": rules_version })))).await?;
         let (zones, heard) = time(&answer, asked_ms)?;
-        Ok(Synced { name: field(&answer, "name")?, people: people(field(&answer, "people")?)?, keeps_history: field(&answer, "keepsHistory")?, zones, heard })
+        Ok(Synced {
+            name: field(&answer, "name")?,
+            people: people(field(&answer, "people")?)?,
+            keeps_history: field(&answer, "keepsHistory")?,
+            rules: field::<Option<WireRules>>(&answer, "rules")?.map(Into::into),
+            zones,
+            heard,
+        })
     }
 
     /// A child's visits from every computer, as the toolbar takes them.
@@ -400,7 +453,7 @@ mod tests {
     #[test]
     fn a_person_with_a_key_that_is_not_one_is_no_answer() {
         let wire = |key: &str| serde_json::from_value::<WirePerson>(json!({
-            "id": 2, "playerKey": key, "name": "Mia", "avatar": "🦄", "color": 1, "isChild": true, "adultId": null, "kidSafe": true, "cardCode": null, "lastChangedMs": 5
+            "id": 2, "playerKey": key, "name": "Mia", "avatar": "🦄", "color": 1, "isChild": true, "mode": 2, "adultId": null, "kidSafe": true, "cardCode": null, "lastChangedMs": 5
         })).unwrap();
         assert_eq!(people(vec![wire(&encode(&[7; 16]))]).unwrap()[0].player_key, [7; 16]);
         assert!(people(vec![wire("AAAA")]).is_err());

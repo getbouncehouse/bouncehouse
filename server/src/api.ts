@@ -2,7 +2,9 @@ import type { Dates } from '../worker/family.ts';
 import type { Zone } from '../worker/family-time.ts';
 import type { DayHours, ReadVisit, Sites, VisitKey, VisitsPage } from '../worker/history.ts';
 
-export type { DayHours, Sites, VisitKey };
+import type { Mode } from '../worker/rules.ts';
+
+export type { DayHours, Mode, Sites, VisitKey };
 export type Visit = ReadVisit;
 
 export const providerNames = {
@@ -96,7 +98,7 @@ interface Person {
 export interface Family {
   isAdmin: boolean;
   adults: (Person & { you: boolean; isAdmin: boolean; kidSafe: boolean })[];
-  children: (Person & { cardCode: string | null })[];
+  children: (Person & { cardCode: string | null; mode: Mode })[];
   computers: { id: number; name: string; seenMs: number }[];
   timeZones: Zone[];
   requests: { id: number; name: string; email: string | null; computer: string }[];

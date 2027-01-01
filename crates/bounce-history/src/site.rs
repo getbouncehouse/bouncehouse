@@ -1,30 +1,34 @@
 //! The site a page is on: its root domain, by the Public Suffix List.
 
-use url::{Host, Url};
+use std::net::Ipv4Addr;
+
+use url::Url;
 
 /// Hosts that are sites of their own, with what is under them.
 const OWN: [&str; 2] = ["scratch.mit.edu", "classroom.google.com"];
 /// Root domains that are another name for a site.
 const SAME: [(&str, &str); 1] = [("youtu.be", "youtube.com")];
 
-/// The site of an `http` or `https` page. A host with no root domain, such as
-/// an IP address or a public suffix, is its own.
+/// The site of an `http` or `https` page.
 pub fn site_of(url: &Url) -> Option<String> {
     if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
-    let host = match url.host()? {
-        Host::Domain(host) => host.trim_end_matches('.'),
-        _ => return url.host_str().map(Into::into),
-    };
-    if host.is_empty() {
-        return None;
+    let host = url.host_str()?.trim_end_matches('.');
+    (!host.is_empty()).then(|| site_of_host(host).into())
+}
+
+/// The site of a host, as `Url` writes one and with no dot at its end. A host
+/// with no root domain, such as an IP address or a public suffix, is its own.
+pub fn site_of_host(host: &str) -> &str {
+    if host.starts_with('[') || host.parse::<Ipv4Addr>().is_ok() {
+        return host;
     }
     if let Some(own) = OWN.into_iter().find(|own| host.strip_suffix(own).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))) {
-        return Some(own.into());
+        return own;
     }
     let root = psl::domain_str(host).unwrap_or(host);
-    Some(SAME.into_iter().find(|(other, _)| *other == root).map_or(root, |(_, site)| site).into())
+    SAME.into_iter().find(|(other, _)| *other == root).map_or(root, |(_, site)| site)
 }
 
 #[cfg(test)]

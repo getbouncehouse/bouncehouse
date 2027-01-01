@@ -578,24 +578,32 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
 async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
     let _alone = shared.families.syncing.lock().await;
     *lock(&shared.families.synced) = Some(Instant::now());
-    let (membership, looks) = {
+    let (membership, looks, rules_version) = {
         let store = lock(&shared.storage.store);
         let Ok(Some(membership)) = store.membership() else { return };
-        let Ok(looks) = store.looks() else { return };
-        (membership, looks)
+        let (Ok(looks), Ok(rules_version)) = (store.looks(), store.rules_version()) else { return };
+        (membership, looks, rules_version)
     };
     // Without its token it can neither sync nor be told it was removed: it stays as it is.
     let (token, server) = match (shared.families.token(app), server()) {
         (Ok(token), Ok(server)) => (token, server),
         (Err(e), _) | (_, Err(e)) => return log(&format!("family: no sync: {e}")),
     };
-    match server.sync(&token, membership.family, &looks).await {
-        Ok(server::Synced { name, people, keeps_history, zones, heard }) => {
+    match server.sync(&token, membership.family, &looks, rules_version).await {
+        Ok(server::Synced { name, people, keeps_history, rules, zones, heard }) => {
             shared.families.keeps_history.store(keeps_history, Ordering::SeqCst);
-            if let Err(e) = crate::take_people(app, shared, &name, &people, &looks) {
+            let taken = crate::take_people(app, shared, &name, &people, &looks);
+            if let Err(e) = &taken {
                 log(&format!("family: a sync was not taken: {e}"));
             }
             let mut store = lock(&shared.storage.store);
+            // Only after the people, whom they name: a rule for a child who is
+            // not here yet would be dropped, and its version not sent again.
+            if let Some(rules) = rules.filter(|_| taken.is_ok())
+                && let Err(e) = store.take_rules(&rules)
+            {
+                log(&format!("family: the rules were not taken: {e}"));
+            }
             if let Err(e) = store.take_time_zones(&zones).and_then(|()| shared.storage.time.heard(&mut store, &heard)) {
                 log(&format!("family: the time was not taken: {e}"));
             }
@@ -868,7 +876,7 @@ mod tests {
     }
 
     fn person(id: i64, key: &str) -> FamilyPerson {
-        FamilyPerson { id, player_key: server::decode(key).unwrap(), is_child: true, kid_safe: true, name: "A".into(), card_code: None, avatar: "🦊".into(), color: 0, last_changed_ms: 0 }
+        FamilyPerson { id, player_key: server::decode(key).unwrap(), is_child: true, mode: Some(bounce_rules::Mode::Adventure), kid_safe: true, name: "A".into(), card_code: None, avatar: "🦊".into(), color: 0, last_changed_ms: 0 }
     }
 
     #[test]

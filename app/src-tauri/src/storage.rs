@@ -916,7 +916,7 @@ mod tests {
     #[test]
     fn in_a_family_no_pane_starts_on_an_adults_person() {
         let person = |id: i64, is_child| bounce_store::FamilyPerson {
-            id, player_key: [id as u8; 16], is_child, kid_safe: true, name: "A".into(),
+            id, player_key: [id as u8; 16], is_child, mode: is_child.then_some(bounce_rules::Mode::Adventure), kid_safe: true, name: "A".into(),
             card_code: is_child.then_some([1; 16]), avatar: "🦊".into(), color: 0, last_changed_ms: 0,
         };
         let mut store = Store::open_in_memory().unwrap();

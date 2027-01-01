@@ -1,0 +1,207 @@
+//! What the family's children may open, as the server last gave it: the
+//! activities and the blocks. Only an adult's phone writes them.
+//! Contract: docs/specs/family-data.md -> "Playroom and Adventure".
+
+use std::collections::{HashMap, HashSet};
+
+use bounce_rules::{Activity, Block, Place, Rules};
+use rusqlite::params;
+
+use crate::{Result, Store};
+
+/// Every rule of the family, as the server gives them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FamilyRules {
+    pub version: i64,
+    pub activities: Vec<FamilyActivity>,
+    pub blocks: Vec<FamilyBlock>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FamilyActivity {
+    pub id: i64,
+    pub name: String,
+    pub start_url: String,
+    pub places: Vec<String>,
+    /// The family's numbers for the children who have it. `None`: every child.
+    pub children: Option<Vec<i64>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FamilyBlock {
+    pub id: i64,
+    /// The family's number for the child. `None`: every child.
+    pub person: Option<i64>,
+    pub place: String,
+    pub message: Option<String>,
+}
+
+impl Store {
+    /// The version of the rules here, by which the server tells whether they are news.
+    pub fn rules_version(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT rules_version FROM this_device", [], |r| r.get(0))?)
+    }
+
+    /// Takes the server's rules in place of those here. One for a child this
+    /// computer does not have is for nobody here.
+    pub fn take_rules(&mut self, rules: &FamilyRules) -> Result<()> {
+        let here: HashMap<i64, i64> = self.people()?.iter().filter(|p| p.is_child).filter_map(|p| Some((p.family_id?, p.id))).collect();
+        let tx = self.conn.transaction()?;
+        // An activity or a block that stays is not deleted, as what was blocked names it.
+        for (table, listed) in [("activity", rules.activities.iter().map(|a| a.id).collect::<HashSet<_>>()), ("block", rules.blocks.iter().map(|b| b.id).collect())] {
+            let kept: Vec<i64> = tx.prepare(&format!("SELECT id FROM {table}"))?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            for gone in kept.iter().filter(|id| !listed.contains(id)) {
+                tx.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [gone])?;
+            }
+        }
+        tx.execute_batch("DELETE FROM activity_place; DELETE FROM activity_for;")?;
+        for FamilyActivity { id, name, start_url, places, children } in &rules.activities {
+            tx.execute(
+                "INSERT INTO activity (id, name, start_url) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET name = excluded.name, start_url = excluded.start_url",
+                params![id, name, start_url],
+            )?;
+            for place in places {
+                tx.execute("INSERT INTO activity_place (activity_id, place) VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![id, place])?;
+            }
+            let whose: Vec<Option<i64>> = match children {
+                None => vec![None],
+                Some(children) => children.iter().filter_map(|child| here.get(child).copied()).map(Some).collect(),
+            };
+            for person in whose {
+                tx.execute("INSERT INTO activity_for (activity_id, person_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![id, person])?;
+            }
+        }
+        for FamilyBlock { id, person, place, message } in &rules.blocks {
+            let person = match person {
+                None => None,
+                Some(person) => match here.get(person) {
+                    Some(here) => Some(here),
+                    None => continue,
+                },
+            };
+            tx.execute(
+                "INSERT INTO block (id, person_id, place, message) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (id) DO UPDATE SET person_id = excluded.person_id, place = excluded.place, message = excluded.message",
+                params![id, person, place, message],
+            )?;
+        }
+        tx.execute("UPDATE this_device SET rules_version = ?1", [rules.version])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every rule that is about one person: none, for anyone but a child.
+    pub fn rules(&self, person: i64) -> Result<Rules> {
+        if !self.person(person)?.is_child {
+            return Ok(Rules::default());
+        }
+        let mut query = self.conn.prepare(
+            "SELECT id, name, start_url, max(person_id IS NOT NULL) FROM activity JOIN activity_for ON activity_id = id
+             WHERE person_id IS NULL OR person_id = ?1 GROUP BY id ORDER BY id",
+        )?;
+        let rows = query.query_map([person], |r| Ok(Activity { id: r.get(0)?, name: r.get(1)?, start_url: r.get(2)?, places: vec![], is_own: r.get(3)? }))?;
+        let mut activities: Vec<Activity> = rows.collect::<rusqlite::Result<_>>()?;
+        let mut query = self.conn.prepare("SELECT place FROM activity_place WHERE activity_id = ?1 ORDER BY place")?;
+        for activity in &mut activities {
+            let places: Vec<String> = query.query_map([activity.id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            activity.places = places.iter().filter_map(|place| Place::parse(place)).collect();
+        }
+        let mut query = self.conn.prepare("SELECT id, place, message, person_id IS NOT NULL FROM block WHERE person_id IS NULL OR person_id = ?1 ORDER BY id")?;
+        let rows = query.query_map([person], |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get(3)?)))?;
+        let mut blocks = vec![];
+        for row in rows {
+            let (id, place, message, is_own) = row?;
+            blocks.extend(Place::parse(&place).map(|place| Block { id, place, message, is_own }));
+        }
+        Ok(Rules { activities, blocks })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bounce_rules::Mode;
+
+    use super::*;
+    use crate::{FamilyPerson, Joined, Membership};
+
+    fn person(id: i64, is_child: bool) -> FamilyPerson {
+        FamilyPerson { id, player_key: [id as u8; 16], is_child, mode: is_child.then_some(Mode::Playroom), kid_safe: true, name: format!("P{id}"), card_code: None, avatar: "🦉".into(), color: 1, last_changed_ms: 5 }
+    }
+
+    /// A family of an adult and two children, by this computer's numbers, which are not the family's.
+    fn family() -> (Store, [i64; 3]) {
+        let mut store = Store::open_in_memory().unwrap();
+        let people = vec![person(1, false), person(2, true), person(3, true)];
+        store.join(&Joined { membership: Membership { family: 1, device: 1 }, people, keep: vec![], zones: vec![(0, "UTC".into())] }).unwrap();
+        let ids: [i64; 3] = store.people().unwrap().iter().map(|p| p.id).collect::<Vec<_>>().try_into().unwrap();
+        assert_ne!(ids, [1, 2, 3]);
+        (store, ids)
+    }
+
+    fn activity(id: i64, place: &str, children: Option<Vec<i64>>) -> FamilyActivity {
+        FamilyActivity { id, name: format!("A{id}"), start_url: format!("https://{place}"), places: vec![place.into()], children }
+    }
+
+    fn block(id: i64, person: Option<i64>, place: &str) -> FamilyBlock {
+        FamilyBlock { id, person, place: place.into(), message: Some(format!("B{id}")) }
+    }
+
+    fn names(rules: &Rules) -> (Vec<(&str, bool)>, Vec<(&str, bool)>) {
+        (rules.activities.iter().map(|a| (a.name.as_str(), a.is_own)).collect(), rules.blocks.iter().map(|b| (b.message.as_deref().unwrap(), b.is_own)).collect())
+    }
+
+    #[test]
+    fn a_child_has_the_rules_for_them_and_for_every_child() {
+        let (mut store, [dana, mia, sam]) = family();
+        assert_eq!(store.rules_version().unwrap(), 0);
+        let rules = FamilyRules {
+            version: 4,
+            activities: vec![activity(1, "a.example", None), activity(2, "b.example", Some(vec![2])), activity(3, "c.example", Some(vec![])), activity(4, "d.example", Some(vec![9, 3]))],
+            blocks: vec![block(1, None, "x.example"), block(2, Some(3), "y.example"), block(3, Some(9), "z.example")],
+        };
+        store.take_rules(&rules).unwrap();
+        assert_eq!(store.rules_version().unwrap(), 4);
+        assert_eq!(names(&store.rules(mia).unwrap()), (vec![("A1", false), ("A2", true)], vec![("B1", false)]));
+        assert_eq!(names(&store.rules(sam).unwrap()), (vec![("A1", false), ("A4", true)], vec![("B1", false), ("B2", true)]));
+        assert_eq!(store.rules(dana).unwrap(), Rules::default());
+        assert_eq!(store.rules(mia).unwrap().activities[1].places, [Place::parse("b.example").unwrap()]);
+    }
+
+    #[test]
+    fn rules_are_taken_whole_and_one_that_stays_is_the_same_one() {
+        let (mut store, [_, mia, _]) = family();
+        let first = FamilyRules { version: 1, activities: vec![activity(1, "a.example", None), activity(2, "b.example", None)], blocks: vec![block(1, None, "x.example"), block(2, None, "y.example")] };
+        store.take_rules(&first).unwrap();
+        store.conn.execute_batch(
+            "INSERT INTO site (id, domain) VALUES (1, 'x.example'); INSERT INTO page (id, person_id, site_id) SELECT 1, id, 1 FROM person WHERE family_person_id = 2;
+             INSERT INTO blocked (person_id, blocked_ms, page_id, activity_id, block_id, reason, times) SELECT person_id, 1, 1, activity.id, activity.id, 2, 1 FROM page JOIN activity;",
+        ).unwrap();
+        store.take_rules(&FamilyRules { version: 2, activities: vec![activity(2, "c.example", None)], blocks: vec![block(2, None, "z.example")] }).unwrap();
+        let rules = store.rules(mia).unwrap();
+        assert_eq!((names(&rules), &rules.activities[0].places), ((vec![("A2", false)], vec![("B2", false)]), &vec![Place::parse("c.example").unwrap()]));
+        let named: Vec<(Option<i64>, Option<i64>)> = store.conn.prepare("SELECT activity_id, block_id FROM blocked ORDER BY id").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(named, [(None, None), (Some(2), Some(2))]);
+    }
+
+    #[test]
+    fn a_place_this_app_cannot_read_leaves_the_rest() {
+        let (mut store, [_, mia, _]) = family();
+        let mut odd = activity(1, "a.example", None);
+        odd.places.insert(0, "a b".into());
+        store.take_rules(&FamilyRules { version: 1, activities: vec![odd], blocks: vec![block(1, None, "ftp://x"), block(2, None, "x.example")] }).unwrap();
+        let rules = store.rules(mia).unwrap();
+        assert_eq!((rules.activities[0].places.len(), names(&rules).1), (1, vec![("B2", false)]));
+    }
+
+    #[test]
+    fn the_rules_go_with_the_family_and_a_childs_own_with_the_child() {
+        let (mut store, [_, mia, _]) = family();
+        store.take_rules(&FamilyRules { version: 3, activities: vec![activity(1, "a.example", Some(vec![2, 3]))], blocks: vec![block(1, Some(3), "x.example")] }).unwrap();
+        store.take_people("PC", &[person(1, false), person(2, true)], &[]).unwrap();
+        assert_eq!(names(&store.rules(mia).unwrap()), (vec![("A1", true)], vec![]));
+        let count = |store: &Store| store.conn.query_row("SELECT (SELECT count(*) FROM activity), (SELECT count(*) FROM block)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
+        assert_eq!(count(&store), (1, 0));
+        store.leave().unwrap();
+        assert_eq!((count(&store), store.rules_version().unwrap()), ((0, 0), 0));
+    }
+}

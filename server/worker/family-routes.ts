@@ -13,6 +13,8 @@ import { DAY_MS } from './family-time.ts';
 import { invitationEmail, requestEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
 import type { SentVisit, VisitKey } from './history.ts';
+import { placeOf } from './place.ts';
+import { MODE, type Mode, type NewActivity, type NewBlock } from './rules.ts';
 
 export interface FamilyServices {
   origin: string;
@@ -41,6 +43,8 @@ const MOST_LISTED = MOST_PEOPLE + 20;
 const MOST_DAYS = 400;
 /** Days a report by hour may span. */
 const MOST_DAYS_BY_HOUR = 31;
+/** Places one activity covers. */
+const MOST_PLACES = 100;
 /** Visits a computer may send at once. */
 const MOST_VISITS = 500;
 
@@ -125,6 +129,37 @@ function sentVisit(value: unknown): SentVisit | null {
 function visitKey(value: unknown): VisitKey {
   const one = object(value);
   return { startedMs: moment(one.startedMs), deviceId: number(one.deviceId), visitId: moment(one.visitId) };
+}
+function mode(value: unknown): Mode {
+  const found = Object.values(MODE).find((one) => one === value);
+  if (!found) throw bad();
+  return found;
+}
+function place(value: unknown): string {
+  const found = typeof value === 'string' && value.length <= 2048 ? placeOf(value) : null;
+  if (!found) throw new Refused(400, 'Check the address.');
+  return found;
+}
+/** Opened by a child's computer, and linked to on an adult's page. */
+function webAddress(value: unknown): string {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) throw bad();
+  place(value);
+  return value;
+}
+function activity(value: Body): NewActivity {
+  const places = list(value.places, MOST_PLACES, place);
+  if (!places.length) throw bad();
+  return {
+    name: nameOf(value.name), startUrl: webAddress(value.startUrl), places,
+    children: value.children === null ? null : list(value.children, MOST_LISTED, (one) => number(one)),
+  };
+}
+function block(value: Body): NewBlock {
+  return {
+    personId: value.personId === null ? null : number(value.personId),
+    place: place(value.place),
+    message: value.message === null ? null : words(value.message, 200),
+  };
 }
 /** The family's dates. `most`: how many days they may span. */
 function dates(from: unknown, to: unknown, most: number): Dates {
@@ -414,7 +449,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       const one = object(value);
       return { id: number(one.id), ...look(one), lastChangedMs: number(one.lastChangedMs, 0, Number.MAX_SAFE_INTEGER) };
     });
-    const { state: _, ...answer } = joined(await family.sync(token, { ...systemOf(input), changed }));
+    const { state: _, ...answer } = joined(await family.sync(token, { ...systemOf(input), changed, rulesVersion: number(input.rulesVersion, 0, Number.MAX_SAFE_INTEGER) }));
     return c.json(answer);
   });
 
@@ -521,7 +556,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
         .map(({ id, name, avatar, color, kidSafe, adultId }) => ({ id, name, avatar, color, kidSafe, you: adultId === you.id, isAdmin: admins.has(adultId!) })),
       children: people
         .filter((one) => one.isChild)
-        .map(({ id, name, avatar, color, cardCode }) => ({ id, name, avatar, color, cardCode })),
+        .map(({ id, name, avatar, color, cardCode, mode }) => ({ id, name, avatar, color, cardCode, mode })),
       computers,
       timeZones,
       requests: you.isAdmin ? requests : [],
@@ -537,7 +572,8 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
 
   app.post('/api/family/children', async (c) => {
     const you = await admin(c);
-    const child = await familyOf(c, you).addChild(nameOf((await body(c)).name));
+    const input = await body(c);
+    const child = await familyOf(c, you).addChild(nameOf(input.name), input.mode === undefined ? undefined : mode(input.mode));
     if (child === null) throw full();
     return c.json({ id: child }, 201);
   });
@@ -550,6 +586,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       await familyOf(c, you).edit(id(c), {
         ...(input.name === undefined ? {} : { name: nameOf(input.name) }),
         ...(input.kidSafe === undefined ? {} : { kidSafe: input.kidSafe }),
+        ...(input.mode === undefined ? {} : { mode: mode(input.mode) }),
       }),
     );
   });
@@ -579,6 +616,20 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     await familyOf(c, you).setTimeZone(name);
     return c.json({ ok: true });
   });
+
+  // --- An adult's phone: what the children may open ---
+
+  const saved = (c: Ctx, answer: number | 'gone' | 'full') => {
+    if (answer === 'gone') return done(c, false);
+    if (answer === 'full') throw new Refused(409, 'That’s as many as a family can have. Remove one first.', 'full');
+    return c.json({ id: answer });
+  };
+  app.get('/api/family/rules', async (c) => c.json(await familyOf(c, await member(c)).rules()));
+  app.post('/api/family/activities', async (c) => saved(c, await familyOf(c, await member(c)).saveActivity(null, activity(await body(c)))));
+  app.put('/api/family/activities/:id', async (c) => saved(c, await familyOf(c, await member(c)).saveActivity(id(c), activity(await body(c)))));
+  app.delete('/api/family/activities/:id', async (c) => done(c, await familyOf(c, await member(c)).removeActivity(id(c))));
+  app.put('/api/family/blocks', async (c) => saved(c, await familyOf(c, await member(c)).saveBlock(block(await body(c)))));
+  app.delete('/api/family/blocks/:id', async (c) => done(c, await familyOf(c, await member(c)).removeBlock(id(c))));
 
   // --- An adult's phone: a child's history ---
 
