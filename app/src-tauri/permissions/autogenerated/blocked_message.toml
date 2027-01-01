@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-blocked-message"
+description = "Enables the blocked_message command without any pre-configured scope."
+commands.allow = ["blocked_message"]
+
+[[permission]]
+identifier = "deny-blocked-message"
+description = "Denies the blocked_message command without any pre-configured scope."
+commands.deny = ["blocked_message"]

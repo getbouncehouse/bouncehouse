@@ -6,7 +6,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
 use bounce_rules::Mode;
-use bounce_store::{FamilyActivity, FamilyBlock, FamilyLook, FamilyPerson, FamilyRules, Membership, UnsentVisit};
+use bounce_store::{FamilyActivity, FamilyBlock, FamilyLook, FamilyPerson, FamilyRules, Membership, UnsentBlocked, UnsentVisit};
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -362,6 +362,25 @@ impl Server {
         self.ask(Method::POST, "history", token, Some(json!({ "familyId": family, "visits": visits }))).await.map(drop)
     }
 
+    /// Sends the pages that were blocked. Sending one again changes nothing.
+    pub async fn send_blocked(&self, token: &Token, family: i64, blocked: &[UnsentBlocked]) -> Answer<()> {
+        let wire = |b: &UnsentBlocked| {
+            json!({
+                "id": b.id, "personId": b.person, "blockedMs": b.at_ms, "site": b.site, "url": b.url,
+                "activityId": b.activity, "reason": b.reason, "blockId": b.block, "times": b.times,
+            })
+        };
+        let blocked: Value = blocked.iter().map(wire).collect();
+        self.ask(Method::POST, "blocked", token, Some(json!({ "familyId": family, "blocked": blocked }))).await.map(drop)
+    }
+
+    /// Asks the family's adults to open a page for a child.
+    pub async fn ask_for_page(&self, token: &Token, family: i64, asked: &Asked) -> Answer<()> {
+        let Asked { person, page, activity, blocks } = asked;
+        let body = json!({ "familyId": family, "personId": person, "site": page.site, "url": page.url, "activityId": activity, "blockIds": blocks });
+        self.ask(Method::POST, "asks", token, Some(body)).await.map(drop)
+    }
+
     /// Asks the family's admins to add someone: a child, or an adult by their address.
     pub async fn request(&self, token: &Token, family: i64, name: &str, email: Option<&str>) -> Answer<()> {
         self.ask(Method::POST, "requests", token, Some(json!({ "familyId": family, "name": name, "email": email }))).await.map(drop)
@@ -380,6 +399,16 @@ impl Server {
         let answer = self.ask(Method::POST, "openings/check", token, Some(json!({ "familyId": family, "code": code }))).await?;
         if field::<String>(&answer, "state")? == "open" { Ok(Some(field(&answer, "personId")?)) } else { Ok(None) }
     }
+}
+
+/// A page a child asks for.
+pub struct Asked {
+    /// The family's number for the child.
+    pub person: i64,
+    pub page: bounce_history::Page,
+    /// The activity they were in, and every block that covers the page.
+    pub activity: Option<i64>,
+    pub blocks: Vec<i64>,
 }
 
 /// What to read of a child's history.

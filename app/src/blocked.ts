@@ -1,6 +1,8 @@
 import './blocked.css';
-import { blockedHtml } from './blockedview';
+import { invoke } from '@tauri-apps/api/core';
+import { showBlocked } from './blockedview';
 
-const root = document.getElementById('blocked')!;
-root.innerHTML = blockedHtml(location.search);
-root.querySelector('button')?.addEventListener('click', () => history.back());
+showBlocked(document.getElementById('blocked')!, location.search, {
+  message: () => invoke<string | null>('blocked_message'),
+  ask: () => invoke<void>('ask_for_page'),
+});
