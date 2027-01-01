@@ -1,11 +1,9 @@
 // An adult's phone: what a child did, by site, by hour and page by page.
 import { useEffect, useState } from 'react';
-import { addDays, dateAt, duration, recentDay, zoneAt, type Zone } from '../worker/family-time.ts';
+import { addDays, dateAt, duration, recentDay, timeOf, type Zone } from '../worker/family-time.ts';
 import { getHours, getSites, getVisits, ShownError, type DayHours, type Sites, type VisitKey, type Visit } from './api.ts';
 
 const hourName = (hour: number) => new Date(hour * 3_600_000).toLocaleTimeString(undefined, { timeZone: 'UTC', hour: 'numeric' });
-/** At the family's time, wherever the phone is. */
-const timeOf = (zones: Zone[], ms: number) => new Date(ms).toLocaleTimeString(undefined, { timeZone: zoneAt(zones, ms), hour: 'numeric', minute: '2-digit' });
 
 const RANGES = [{ days: 1, says: 'Today' }, { days: 7, says: '7 days' }, { days: 30, says: '30 days' }];
 

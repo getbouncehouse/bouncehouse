@@ -1,7 +1,7 @@
 // A child's own history, in their pane's player panel: the pages and times an
 // adult sees on their phone (server/src/History.tsx), and that they do.
 import { useEffect, useState } from 'react';
-import { dateAt, duration, recentDay, zoneAt } from '../../server/worker/family-time';
+import { dateAt, duration, recentDay, timeOf } from '../../server/worker/family-time';
 import { readHistory, type HistoryPage, type HistoryVisit, type PaneName } from './api';
 
 export function History({ pane }: { pane: PaneName }) {
@@ -16,7 +16,8 @@ export function History({ pane }: { pane: PaneName }) {
     try {
       const page = await readHistory(pane, before);
       if (!first) setFirst(page);
-      setVisits((shown) => [...shown, ...page.visits]);
+      // The first page replaces: in development StrictMode asks for it twice.
+      setVisits((shown) => (before === null ? page.visits : [...shown, ...page.visits]));
       setBefore(page.before);
     } catch (e) {
       setError(String(e));
@@ -27,7 +28,6 @@ export function History({ pane }: { pane: PaneName }) {
   useEffect(() => void more(), []);
   const zones = first?.timeZones ?? [];
   const today = dateAt(zones, Date.now());
-  const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { timeZone: zoneAt(zones, ms), hour: 'numeric', minute: '2-digit' });
   return (
     <div className="history" role="region" aria-label="Your history">
       <p>The adults in your family can see this too.{first?.here && ' Without the internet, only what you did on this computer shows.'}</p>
@@ -48,7 +48,7 @@ export function History({ pane }: { pane: PaneName }) {
             {(n === 0 || dateAt(zones, visits[n - 1].startedMs) !== date) && <h3>{recentDay(date, today)}</h3>}
             <div className="visit">
               <span title={url ?? undefined}>{url ? title || url : 'Sign-in page'}</span>
-              <span>{site.domain} · {time(startedMs)} · {duration(activeMs)}</span>
+              <span>{site.domain} · {timeOf(zones, startedMs)} · {duration(activeMs)}</span>
             </div>
           </div>
         );
