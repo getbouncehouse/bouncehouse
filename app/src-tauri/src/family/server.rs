@@ -10,6 +10,8 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::time::{Heard, timer_ms, zone_name};
+
 /// Where families live.
 const SERVER: &str = "https://bouncehou.se";
 /// In a development build, another place to look for them.
@@ -163,6 +165,31 @@ pub struct Finished {
     pub people: Vec<FamilyPerson>,
     /// The names of those whose invitations could not be sent.
     pub not_invited: Vec<String>,
+    pub zones: Vec<(i64, String)>,
+    pub heard: Heard,
+}
+
+/// What a sync brings back.
+pub struct Synced {
+    /// What this computer is called.
+    pub name: String,
+    pub people: Vec<FamilyPerson>,
+    pub zones: Vec<(i64, String)>,
+    pub heard: Heard,
+}
+
+/// Where the family was from a moment on, in the server's words.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireZone {
+    from_ms: i64,
+    name: String,
+}
+
+/// The server's time in an answer, and the family's time zones.
+fn time(answer: &Value, asked_ms: i64) -> Answer<(Vec<(i64, String)>, Heard)> {
+    let zones = field::<Vec<WireZone>>(answer, "timeZones")?.into_iter().map(|zone| (zone.from_ms, zone.name)).collect();
+    Ok((zones, Heard { server_ms: field(answer, "nowMs")?, asked_ms, answered_ms: timer_ms() }))
 }
 
 pub struct Server {
@@ -240,8 +267,15 @@ impl Server {
     }
 
     pub async fn finish(&self, token: &Token, choices: &Choices) -> Answer<Finished> {
-        let answer = self.ask(Method::POST, "pairing/finish", token, Some(with_system(json!(choices)))).await?;
+        let mut body = with_system(json!(choices));
+        // For a family that starts here.
+        body["timeZone"] = zone_name().into();
+        let asked_ms = timer_ms();
+        let answer = self.ask(Method::POST, "pairing/finish", token, Some(body)).await?;
+        let (zones, heard) = time(&answer, asked_ms)?;
         Ok(Finished {
+            zones,
+            heard,
             membership: Membership { family: field(&answer, "familyId")?, device: field(&answer, "deviceId")? },
             you: field(&answer, "you")?,
             people: people(field(&answer, "people")?)?,
@@ -249,11 +283,13 @@ impl Server {
         })
     }
 
-    /// Sends each look, and takes this computer's name and everyone.
-    pub async fn sync(&self, token: &Token, family: i64, looks: &[FamilyLook]) -> Answer<(String, Vec<FamilyPerson>)> {
+    /// Sends each look, and takes this computer's name, everyone, and the time.
+    pub async fn sync(&self, token: &Token, family: i64, looks: &[FamilyLook]) -> Answer<Synced> {
         let changed: Value = looks.iter().map(|l| json!({ "id": l.id, "avatar": l.avatar, "color": l.color, "lastChangedMs": l.last_changed_ms })).collect();
+        let asked_ms = timer_ms();
         let answer = self.ask(Method::POST, "sync", token, Some(with_system(json!({ "familyId": family, "changed": changed })))).await?;
-        Ok((field(&answer, "name")?, people(field(&answer, "people")?)?))
+        let (zones, heard) = time(&answer, asked_ms)?;
+        Ok(Synced { name: field(&answer, "name")?, people: people(field(&answer, "people")?)?, zones, heard })
     }
 
     /// Asks the family's admins to add someone: a child, or an adult by their address.

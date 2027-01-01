@@ -3,12 +3,13 @@
 //! hearing of an address that changes with no page load,
 //! moving and drawing a mouse in one webview that is not the system's,
 //! rounding a webview's corners, telling whether it has the keyboard, and the
-//! user agent a pane sends. Why the script and title are needed:
+//! user agent a pane sends, and what history records of a pane. Why the script and title are needed:
 //! docs/specs/app-storage.rationale.md -> "Bridge"; the mouse:
 //! docs/specs/gamepad-routing.rationale.md -> "Pointer mode".
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bounce_input::PointerEvent;
 use tauri::webview::PlatformWebview;
@@ -182,6 +183,41 @@ pub fn document_title<R: Runtime>(webview: &Webview<R>) -> Option<String> {
     ask(webview, imp::title).ok()?.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
 }
 
+/// How long a webview may take to say what it shows.
+const SEE_WAIT: Duration = Duration::from_secs(2);
+
+/// What history records of a webview, all read at one moment but the sound.
+pub struct Seen {
+    pub url: String,
+    pub title: Option<String>,
+    /// Whether keys typed now go to it.
+    pub keyboard: bool,
+    pub sound: bool,
+}
+
+/// What a webview shows now. None if it is gone, or does not answer.
+pub fn see<R: Runtime>(webview: &Webview<R>) -> Option<Seen> {
+    let (seen, see) = mpsc::channel();
+    let (heard, hear) = mpsc::channel();
+    webview
+        .with_webview(move |platform| {
+            let _ = seen.send(imp::see(&platform));
+            imp::hear(&platform, heard);
+        })
+        .ok()?;
+    let (url, title, keyboard) = see.recv_timeout(SEE_WAIT).ok()??;
+    Some(Seen { url, title, keyboard, sound: hear.recv_timeout(SEE_WAIT).unwrap_or(false) })
+}
+
+/// Whether a window is the one in use. On Windows Tauri's own answer is no
+/// while a webview in it has the keyboard.
+pub fn in_front<R: Runtime>(window: &tauri::Window<R>) -> bool {
+    #[cfg(windows)]
+    return window.hwnd().is_ok_and(|hwnd| unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == hwnd);
+    #[cfg(not(windows))]
+    return window.is_focused().unwrap_or(false);
+}
+
 /// The user agent a pane sends, or None where the webview's own already names
 /// a current browser: WebView2 sends Edge's. A bare WKWebView's leaves out
 /// `Version/… Safari/…`, and sites that look for it call the browser out of
@@ -204,11 +240,12 @@ pub fn user_agent() -> Option<String> {
 
 #[cfg(windows)]
 mod imp {
+    use std::sync::mpsc::Sender;
     use std::sync::{Arc, Mutex};
 
     use bounce_input::PointerEvent;
     use tauri::webview::PlatformWebview;
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_10;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_8, ICoreWebView2_10};
     use webview2_com::take_pwstr;
     use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, BasicAuthenticationRequestedEventHandler, SourceChangedEventHandler};
     use windows_core::{HSTRING, Interface, PWSTR};
@@ -289,6 +326,27 @@ mod imp {
         unsafe { platform.controller().CoreWebView2().and_then(|webview| webview.add_SourceChanged(&changed, &mut 0)) }.map_err(|e| e.to_string())
     }
 
+    pub fn see(platform: &PlatformWebview) -> Option<(String, Option<String>, bool)> {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo, IsChild};
+        unsafe {
+            let controller = platform.controller();
+            let (mut url, mut parent) = (PWSTR::null(), HWND::default());
+            controller.CoreWebView2().ok()?.Source(&mut url).ok()?;
+            let mut front = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            // The focus is in a window of WebView2's own process, under the one it was given here.
+            let keyboard = controller.ParentWindow(&mut parent).is_ok() && GetGUIThreadInfo(0, &mut front).is_ok() && IsChild(parent, front.hwndFocus).as_bool();
+            Some((take_pwstr(url), title(platform), keyboard))
+        }
+    }
+
+    /// Says whether the page makes a sound, by an element or by Web Audio.
+    pub fn hear(platform: &PlatformWebview, heard: Sender<bool>) {
+        let mut playing = windows_core::BOOL(0);
+        let asked = unsafe { platform.controller().CoreWebView2().and_then(|webview| webview.cast::<ICoreWebView2_8>()).and_then(|webview| webview.IsDocumentPlayingAudio(&mut playing)) };
+        let _ = heard.send(asked.is_ok() && playing.as_bool());
+    }
+
     pub fn title(platform: &PlatformWebview) -> Option<String> {
         unsafe {
             let webview = platform.controller().CoreWebView2().ok()?;
@@ -304,6 +362,7 @@ mod imp {
     use std::ffi::c_void;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::mpsc::Sender;
 
     use bounce_input::PointerEvent;
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -314,7 +373,7 @@ mod imp {
     use objc2_core_foundation::CGPoint;
     use objc2_core_graphics::{CGEvent, CGScrollEventUnit};
     use objc2_foundation::{NSKeyValueObservingOptions, NSObject, NSObjectNSKeyValueObserverRegistration, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, ns_string};
-    use objc2_web_kit::{WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView};
+    use objc2_web_kit::{WKUserContentController, WKUserScript, WKMediaPlaybackState, WKUserScriptInjectionTime, WKWebView};
     use tauri::Url;
     use tauri::webview::PlatformWebview;
 
@@ -537,6 +596,23 @@ mod imp {
         }
     }
 
+    pub fn see(platform: &PlatformWebview) -> Option<(String, Option<String>, bool)> {
+        let webview = unsafe { &*(platform.inner() as *const WKWebView) };
+        let url = unsafe { webview.URL() }.and_then(|url| url.absoluteString())?;
+        // As the address is kept: in the `url` crate's spelling.
+        let url = Url::parse(&url.to_string()).ok()?.to_string();
+        Some((url, title(platform), has_keyboard(platform)))
+    }
+
+    /// Says whether the page plays anything, once WebKit has answered.
+    pub fn hear(platform: &PlatformWebview, heard: Sender<bool>) {
+        let webview = unsafe { &*(platform.inner() as *const WKWebView) };
+        let answer = block2::RcBlock::new(move |state: WKMediaPlaybackState| {
+            let _ = heard.send(state == WKMediaPlaybackState::Playing);
+        });
+        unsafe { webview.requestMediaPlaybackStateWithCompletionHandler(&answer) };
+    }
+
     pub fn title(platform: &PlatformWebview) -> Option<String> {
         unsafe {
             let webview = &*(platform.inner() as *const WKWebView);
@@ -587,6 +663,12 @@ mod imp {
     }
 
     pub fn point(_: &PlatformWebview, _: bounce_input::PointerEvent) {}
+
+    pub fn see(_: &PlatformWebview) -> Option<(String, Option<String>, bool)> {
+        None
+    }
+
+    pub fn hear(_: &PlatformWebview, _: std::sync::mpsc::Sender<bool>) {}
 
     pub fn title(_: &PlatformWebview) -> Option<String> {
         None

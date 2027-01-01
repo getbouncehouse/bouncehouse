@@ -58,6 +58,11 @@ CREATE TABLE opening (
 CREATE TABLE email_day (
   kind INTEGER PRIMARY KEY CHECK (kind IN (1, 2)),
   day INTEGER NOT NULL, sent INTEGER NOT NULL
+);
+-- Where the family was, from each moment until the next.
+CREATE TABLE time_zone (
+  from_ms INTEGER PRIMARY KEY, -- the first is 0
+  name TEXT NOT NULL
 );`;
 
 const MINUTE = 60_000;
@@ -110,6 +115,11 @@ export interface Computer {
   name: string;
   seenMs: number;
 }
+/** The server's time, and the time zone the family was in from each moment. */
+export interface Time {
+  nowMs: number;
+  timeZones: { fromMs: number; name: string }[];
+}
 export interface Join {
   tokenHash: string;
   name: string;
@@ -123,6 +133,8 @@ export interface Join {
   changed: (Look & { id: number; name: string })[];
   /** Everyone the adult was shown, and matched profiles to. */
   known: number[];
+  /** The computer's own, for a family that starts on it. */
+  timeZone: string;
 }
 export interface Sync {
   os: string;
@@ -178,7 +190,7 @@ export class Family {
    * and gets the same answer, so one that lost it can ask. `changed` means the
    * family is not the one the adult matched against.
    */
-  join(join: Join): { state: 'joined'; deviceId: number; you: number; people: Person[] } | { state: 'changed' | 'full' | 'removed' } {
+  join(join: Join): ({ state: 'joined'; deviceId: number; you: number; people: Person[] } & Time) | { state: 'changed' | 'full' | 'removed' } {
     return this.write(() => {
       const known = this.device(join.tokenHash);
       if (known?.removed) return { state: 'removed' };
@@ -192,6 +204,7 @@ export class Family {
         const isHere = this.rows('SELECT 1 FROM person WHERE adult_id = ?', join.adult.id).length > 0;
         if (!this.hasRoom(join.children.length + (isHere ? 0 : 1))) return { state: 'full' };
         this.addAdult(join.adult, join.you);
+        this.rows('INSERT INTO time_zone (from_ms, name) SELECT 0, ? WHERE NOT EXISTS (SELECT 1 FROM time_zone)', join.timeZone);
         for (const child of join.children) this.addPerson(child, null);
         for (const { id, name, avatar, color } of join.changed)
           this.rows('UPDATE person SET nickname = ?, avatar = ?, color = ?, last_changed_ms = ? WHERE id = ?', name, avatar, color, this.now(), id);
@@ -202,11 +215,11 @@ export class Family {
       }
       const people = this.everyone();
       const you = people.find((person) => person.adultId === join.adult.id);
-      return you ? { state: 'joined', deviceId, you: you.id, people } : { state: 'changed' };
+      return you ? { state: 'joined', deviceId, you: you.id, people, ...this.time() } : { state: 'changed' };
     });
   }
 
-  sync(tokenHash: string, sync: Sync): { state: 'ok'; name: string; people: Person[] } | NotJoined {
+  sync(tokenHash: string, sync: Sync): ({ state: 'ok'; name: string; people: Person[] } & Time) | NotJoined {
     return this.asDevice(tokenHash, (device) => {
       this.rows(
         `UPDATE device SET os = ?1, app_version = ?2, seen_ms = ?3
@@ -218,7 +231,7 @@ export class Family {
           'UPDATE person SET avatar = ?1, color = ?2, last_changed_ms = ?3 WHERE id = ?4 AND last_changed_ms < ?3',
           change.avatar, change.color, Math.min(change.lastChangedMs, this.now()), change.id,
         );
-      return { state: 'ok', name: device.name, people: this.everyone() };
+      return { state: 'ok', name: device.name, people: this.everyone(), ...this.time() };
     });
   }
 
@@ -415,6 +428,11 @@ export class Family {
     if (!device) return { state: 'unknown' };
     if (device.removed) return { state: 'removed' };
     return this.write(() => action(device));
+  }
+
+  private time(): Time {
+    const timeZones = this.rows('SELECT from_ms, name FROM time_zone ORDER BY from_ms').map((row) => ({ fromMs: row.from_ms as number, name: row.name as string }));
+    return { nowMs: this.now(), timeZones };
   }
 
   private everyone(): Person[] {

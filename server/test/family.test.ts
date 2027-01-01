@@ -36,7 +36,7 @@ function computer(server: Server, name = 'Living room PC') {
   return {
     send,
     pair: async () => (await send('POST', 'pairing', { name })).body.code as string,
-    finish: (body: object) => send('POST', 'pairing/finish', { ...system, you: null, children: [], changed: [], invitations: [], known: [], ...body }),
+    finish: (body: object) => send('POST', 'pairing/finish', { ...system, you: null, children: [], changed: [], invitations: [], known: [], timeZone: 'America/Los_Angeles', ...body }),
     sync: (familyId: number, changed: unknown[] = []) => send('POST', 'sync', { familyId, ...system, changed }),
   };
 }
@@ -121,7 +121,7 @@ test('a computer that lost the answer to Finish asks again, and nothing is added
   // Long after the QR code would have run out.
   await queryDatabase(server.database, "UPDATE pairing SET expires_at = expires_at - interval '29 days'");
   const again = await pc.finish(finish);
-  expect(again.body).toEqual(first.body);
+  expect(again.body).toEqual({ ...first.body, nowMs: expect.any(Number) });
   expect((await phone(dana, 'GET', '/api/family')).body.computers).toHaveLength(1);
 });
 
@@ -138,7 +138,7 @@ test('an adult renames people and invites another on the way in, once', async ()
   const before = server.mails.length;
   const first = await pc.finish(finish);
   expect(first.body).toMatchObject({ notInvited: [], people: [{ name: 'Dana' }, { id: miaId, name: 'Mimi', avatar: '🐳', color: 5 }] });
-  expect((await pc.finish(finish)).body).toEqual(first.body);
+  expect((await pc.finish(finish)).body).toEqual({ ...first.body, nowMs: expect.any(Number) });
   // Nobody who is in the family already is invited, and nobody twice.
   expect(server.mails.slice(before).map((mail) => mail.To)).toEqual(['alex@example.test']);
   const code = linkIn(server.mails.at(-1)!.TextBody);
@@ -459,4 +459,17 @@ test('an address starts at most 10 pairings a minute', async () => {
   const codes: number[] = [];
   for (let n = 0; n < 11; n++) codes.push((await computer(server).send('POST', 'pairing', { name: 'PC' })).status);
   expect(codes).toEqual([...Array(10).fill(201), 429]);
+});
+
+test('a computer hears the server’s time and the family’s time zone, which is UTC if it sent none that is one', async () => {
+  const server = await start();
+  const { pc, familyId } = await family(server);
+  const before = Date.now();
+  const { body } = await pc.sync(familyId);
+  expect(body.timeZones).toEqual([{ fromMs: 0, name: 'America/Los_Angeles' }]);
+  expect(body.nowMs).toBeGreaterThanOrEqual(before - 1000);
+  expect(body.nowMs).toBeLessThanOrEqual(Date.now() + 1000);
+  const eve = await signedIn(server, 'eve@example.test');
+  const { pc: laptop } = await verified(server, eve, 'Laptop');
+  expect((await laptop.finish({ you: someone('Eve'), timeZone: 'Mars/Olympus' })).body.timeZones).toEqual([{ fromMs: 0, name: 'UTC' }]);
 });

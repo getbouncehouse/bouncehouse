@@ -19,6 +19,7 @@ use tauri::{AppHandle, Manager, Runtime, Webview};
 use crate::native::{DocumentScript, SCRIPT_MARKER};
 use crate::problems::{lock, read, write};
 use crate::Shared;
+use crate::time::Time;
 
 /// The function `shim/bounce.js` is; called with a pane's apps, it defines `bounce`.
 const BOUNCE_SHIM: &str = include_str!("../shim/bounce.js");
@@ -98,6 +99,7 @@ type Job = Box<dyn FnOnce() + Send>;
 
 pub struct Storage {
     pub(crate) store: Mutex<Store>,
+    pub time: Time,
     pub(crate) directory: RwLock<Directory>,
     /// Each pane's script in the webview the pane has now.
     scripts: Mutex<[Arc<DocumentScript>; Pane::COUNT]>,
@@ -177,6 +179,7 @@ impl Storage {
             crate::problems::log(&format!("storage: no store thread, so calls run as they arrive: {e}"));
         }
         Ok(Storage {
+            time: Time::new(&store)?,
             store: Mutex::new(store),
             directory: RwLock::new(directory),
             scripts: Default::default(),
@@ -710,7 +713,7 @@ pub fn set_person<R: Runtime>(handle: &AppHandle<R>, storage: &Storage, pane: Pa
         let person = directory.person(pane).ok_or("nobody is playing in that pane")?.id;
         (person, directory.panes_on(person), directory.apps.clone())
     };
-    lock(&storage.store).edit_person(person, edit).map_err(|e| e.to_string())?;
+    lock(&storage.store).edit_person(person, edit, storage.time.now().moment_ms).map_err(|e| e.to_string())?;
     let seen = edit.color.is_some() || edit.avatar.is_some();
     apply(handle, storage, |p, url| seen && on.contains(&p) && bounce_store::resolve(&apps, url).is_some())
 }
@@ -917,7 +920,7 @@ mod tests {
         // Before it joins, a pane starts where it was.
         lock_adults(&mut store).unwrap();
         assert!(store.pane_person(1).unwrap().is_some());
-        store.join(&bounce_store::Joined { membership, people: vec![person(1, false), person(2, true)], keep: vec![] }).unwrap();
+        store.join(&bounce_store::Joined { membership, people: vec![person(1, false), person(2, true)], keep: vec![], zones: vec![(0, "UTC".into())] }).unwrap();
         let ids: Vec<i64> = store.people().unwrap().iter().map(|p| p.id).collect();
         store.set_pane_person(1, Some(ids[0])).unwrap();
         store.set_pane_person(2, Some(ids[1])).unwrap();

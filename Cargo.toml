@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/bounce-core", "crates/bounce-input", "crates/bounce-kidsafe", "crates/bounce-store", "app/src-tauri"]
+members = ["crates/bounce-core", "crates/bounce-history", "crates/bounce-input", "crates/bounce-kidsafe", "crates/bounce-store", "app/src-tauri"]
 
 [workspace.package]
 edition = "2024"
@@ -10,6 +10,7 @@ rust-version = "1.92"
 
 [workspace.dependencies]
 bounce-core = { path = "crates/bounce-core" }
+bounce-history = { path = "crates/bounce-history" }
 bounce-input = { path = "crates/bounce-input" }
 bounce-kidsafe = { path = "crates/bounce-kidsafe" }
 bounce-store = { path = "crates/bounce-store" }

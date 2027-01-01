@@ -31,6 +31,10 @@ const HOLD_ENDS: f32 = 0.2;
 /// Clicking both sticks at once turns a pad into a mouse, or back.
 const STICK_CLICKS: [usize; 2] = [10, 11];
 
+/// How far a button or a stick moves to be someone's doing. A worn stick
+/// rests off center, and trembles there by less.
+const USED_MOVE: f32 = 0.15;
+
 /// A physical pad, as the device reader names it for this run of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
@@ -168,6 +172,8 @@ struct Pad {
     seq: u64,
     buttons: [f32; BUTTONS],
     axes: [f32; AXES],
+    /// Where each button and each axis was when it last moved that far.
+    used_at: [f32; BUTTONS + AXES],
 }
 
 impl Pad {
@@ -179,6 +185,16 @@ impl Pad {
     /// Where pages see this pad: nowhere while it is being a mouse.
     fn seen(&self) -> Route {
         if self.pointer { Route::Off } else { self.reaches() }
+    }
+
+    /// Whether a control now at `value` was moved by someone: `BUTTONS`
+    /// buttons, then the axes.
+    fn used(&mut self, control: usize, value: f32) -> bool {
+        let used = (value - self.used_at[control]).abs() > USED_MOVE;
+        if used {
+            self.used_at[control] = value;
+        }
+        used
     }
 
     fn pressed(&self, button: usize) -> bool {
@@ -228,12 +244,14 @@ pub struct Router {
     slots: [BTreeMap<PadId, u32>; Pane::COUNT],
     /// How many panes are open: the first that many.
     open: usize,
+    /// The panes someone used a pad in, since that was last asked, the last one at the end.
+    used: Vec<Pane>,
 }
 
 impl Default for Router {
     /// Every pane open.
     fn default() -> Router {
-        Router { pads: BTreeMap::new(), order: Vec::new(), remembered: HashMap::new(), slots: Default::default(), open: Pane::COUNT }
+        Router { pads: BTreeMap::new(), order: Vec::new(), remembered: HashMap::new(), slots: Default::default(), open: Pane::COUNT, used: Vec::new() }
     }
 }
 
@@ -243,6 +261,12 @@ pub fn gamepad_id(name: &str, vendor: Option<u16>, product: Option<u16>) -> Stri
         (Some(v), Some(p)) => format!("{name} (STANDARD GAMEPAD Vendor: {v:04x} Product: {p:04x})"),
         _ => format!("{name} (STANDARD GAMEPAD)"),
     }
+}
+
+fn note_use(used: &mut Vec<Pane>, route: Route) {
+    let reached = |pane: &Pane| route.includes(*pane);
+    used.retain(|pane| !reached(pane));
+    used.extend(Pane::ALL.into_iter().filter(reached));
 }
 
 impl Router {
@@ -284,6 +308,7 @@ impl Router {
                         seq: 0,
                         buttons: [0.0; BUTTONS],
                         axes: [0.0; AXES],
+                        used_at: [0.0; BUTTONS + AXES],
                     },
                 );
                 self.order.push(pad);
@@ -307,6 +332,9 @@ impl Router {
                     return Changed::NONE;
                 }
                 let was_pressed = *slot > PRESSED_THRESHOLD;
+                if p.used(index, value) {
+                    note_use(&mut self.used, p.reaches());
+                }
                 let mut changed = Changed::NONE;
                 let shows = p.change(|p| {
                     p.buttons[index] = value;
@@ -330,6 +358,9 @@ impl Router {
                 let value = value.clamp(-1.0, 1.0);
                 if *slot == value {
                     return Changed::NONE;
+                }
+                if p.used(BUTTONS + index, value) {
+                    note_use(&mut self.used, p.reaches());
                 }
                 let mut changed = Changed::NONE;
                 if p.change(|p| p.axes[index] = value) {
@@ -447,6 +478,12 @@ impl Router {
         self.slots[pane.index()].get(&pad).copied()
     }
 
+    /// The panes someone has used a pad in since this was last asked, the one
+    /// used last at the end. A pad being a mouse uses its panes too.
+    pub fn take_used(&mut self) -> Vec<Pane> {
+        std::mem::take(&mut self.used)
+    }
+
     /// Connected pads in connection order.
     pub fn pads(&self) -> Vec<PadSummary> {
         self.order
@@ -511,6 +548,38 @@ mod tests {
 
     fn routes(r: &Router) -> Vec<(PadId, Route)> {
         r.pads().into_iter().map(|p| (p.id, p.route)).collect()
+    }
+
+    #[test]
+    fn a_pane_is_used_by_presses_and_pushes_not_by_a_stick_at_rest() {
+        let mut r = two();
+        r.apply(connect(A));
+        r.apply(connect(B));
+        assert!(r.take_used().is_empty());
+        let (button, axis) = (|pad, value| InputEvent::Button { pad, index: 0, value }, |pad, value| InputEvent::Axis { pad, index: 0, value });
+        r.apply(button(B, 1.0));
+        r.apply(button(A, 1.0));
+        assert_eq!(r.take_used(), [Pane::Right, Pane::Left]);
+        r.apply(button(A, 0.0));
+        r.apply(button(B, 0.0));
+        r.apply(button(A, 1.0));
+        assert_eq!(r.take_used(), [Pane::Right, Pane::Left]);
+        // A worn stick rests at 0.3 and trembles.
+        r.apply(axis(A, 0.3));
+        r.take_used();
+        for value in [0.28, 0.31, 0.25, 0.35, 0.3] {
+            r.apply(axis(A, value));
+        }
+        assert!(r.take_used().is_empty());
+        r.apply(axis(A, 0.9));
+        assert_eq!(r.take_used(), [Pane::Left]);
+        // A mouse uses its pane, and a pad routed nowhere uses none.
+        r.set_pointer(A, true);
+        r.apply(axis(A, 0.0));
+        assert_eq!(r.take_used(), [Pane::Left]);
+        r.set_route(A, Route::Off);
+        r.apply(axis(A, 0.9));
+        assert!(r.take_used().is_empty());
     }
 
     #[test]

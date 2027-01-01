@@ -17,7 +17,7 @@ A **title** is one thing inside an app that a parent allows by itself, such as o
 
 - **Must check title IDs and names in the store**, whatever the shim already refused; a bad one rejects with a `TypeError`.
 - **Must make allowing computer-wide**: one answer covers everyone, and each limit applies to each person separately.
-- **Must count play time per person, per local day, toward the title and toward its category, only from `play(id)` until the next `play`, the pane loading another document, or the time running out.**
+- **Must count play time per person, per day (`docs/specs/family-data.md` -> "Time"), toward the title and toward its category, only from `play(id)` until the next `play`, the pane loading another document, or the time running out.**
 - **Must count a person playing in several panes once toward a category**, and once toward a title it plays in several.
 - **Must tell a page when its title runs out of time or is disallowed, and reload its pane 20 seconds later unless it has called `play` or the pane has loaded another document since.** A `history.pushState` out of the app's scope does not spare it. The page is to stop by itself before then, saving first.
 - **Never show a page anything about another person's play time, or about titles it did not name.**
@@ -53,9 +53,9 @@ These records join the local store (`docs/specs/app-storage.md` -> "Local store"
 | Record | Holds |
 |---|---|
 | Title | Its app, ID, name, own category or none, and own daily limit or none. |
-| Play time | Its app, title, person, local day, and milliseconds played. |
+| Play time | Its app, title, person, day, and milliseconds played. |
 | Category limit | A category's daily limit; none when absent. |
-| Category time | Its person, local day, category, and milliseconds played. |
+| Category time | Its person, day, category, and milliseconds played. |
 
 The computer also keeps its default category, and an app its own category or none.
 
