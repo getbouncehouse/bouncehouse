@@ -7,7 +7,7 @@ description: Project-specific instructions for tend workflows running on this re
 
 ## Keep vulnerabilities private
 
-This repository and its run logs are public, and children use what it builds. **Never describe a vulnerability in our own code in an issue, a PR, a review or a comment**, and don't open a public PR that fixes one. Report it through the private form at https://github.com/getbouncehouse/bouncehouse/security/advisories/new, and write nothing about it anywhere else. A published advisory in a dependency is already public: handle it as below.
+This repository and its run logs are public, and children use what it builds. **Never describe a vulnerability in our own code in an issue, a PR, a review or a comment**, and don't open a public PR that fixes one. Report it through the private form at https://github.com/playbouncehouse/bouncehouse/security/advisories/new, and write nothing about it anywhere else. A published advisory in a dependency is already public: handle it as below.
 
 ## What the sandbox cannot run
 

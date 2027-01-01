@@ -46,7 +46,7 @@ TSA_URL="http://ts.ssl.com"
 # HTTP is acceptable for `ts.ssl.com` because RFC 3161 protects against MITM (also https is not available)
 
 # GitHub repo
-GITHUB_REPO="getbouncehouse/bouncehouse"
+GITHUB_REPO="playbouncehouse/bouncehouse"
 
 # The app's name in the bundles Tauri builds: productName in tauri.conf.json.
 PRODUCT_NAME="Bounce House Browser"
