@@ -28,7 +28,7 @@ export function blockedHtml(search: string): string {
   const words = Object.hasOwn(WHY, why) ? WHY[why] : WHY.filter;
   const [title, body] = words(site?.hostname.replace(/^www\./, '') ?? 'This site');
   const ask = site && (why === 'unnamed' || why === 'block') ? '<button type="button" class="ask">Ask</button>' : '';
-  const start = ask && '<a class="start" href="padtest.html">Start page</a>';
+  const start = ask && '<a class="start" href="padtest.html">See your activities</a>';
   const again = why === 'unchecked' && site ? `<a href="${escape(site.href)}">Try again</a>` : '';
   return `<h1>${escape(title)}</h1><p>${escape(body)}</p><blockquote hidden></blockquote><p class="actions">${ask}${again}<button type="button" class="back">Go back</button>${start}</p><p class="asked" role="status"></p>`;
 }

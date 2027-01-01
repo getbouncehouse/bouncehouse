@@ -498,7 +498,7 @@ function Star({ pane, starred, onError }: { pane: PaneName; starred: boolean; on
       className="icon"
       aria-label={label}
       aria-pressed={starred}
-      title={starred ? 'One of your favorites. Press to take the star away' : 'Star this page, to find it on your start page'}
+      title={starred ? 'One of your favorites. Press to take the star away' : 'Star this page, to find it beside your activities'}
       disabled={busy}
       onClick={() => {
         setBusy(true);
@@ -548,7 +548,7 @@ function AddressBar({ pane, split, state, person, shared, onPrompt, onPeople }: 
         ‹
       </button>
       {person?.hasHistory && (
-        <button type="button" className="icon" title="Start page" disabled={isStartPage(url)} onClick={() => void openStart(pane).catch((e: unknown) => setError(String(e)))}>
+        <button type="button" className="icon" title="See your activities" disabled={isStartPage(url)} onClick={() => void openStart(pane).catch((e: unknown) => setError(String(e)))}>
           ⌂
         </button>
       )}

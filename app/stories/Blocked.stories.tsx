@@ -65,7 +65,7 @@ export const AnAdultSaidNo: Story = {
   play: async ({ canvas }) => {
     await expect(await canvas.findByText('An adult said no: “After homework.”')).toBeVisible();
     await expect(canvas.getByRole('button', { name: 'Ask again' })).toBeEnabled();
-    await expect(canvas.getByRole('link', { name: 'Start page' })).toBeVisible();
+    await expect(canvas.getByRole('link', { name: 'See your activities' })).toBeVisible();
   },
 };
 
