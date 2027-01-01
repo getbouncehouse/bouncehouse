@@ -558,3 +558,17 @@ test('any adult says what the children may open, and the computer hears it once'
   expect((await phone(dana, 'DELETE', `/api/family/blocks/${body.rules.blocks[0].id}`)).status).toBe(200);
   expect((await phone(dana, 'GET', '/api/family/rules')).body).toEqual({ version: 4, activities: [], blocks: [] });
 });
+
+test('a computer sends what it blocked and what a child asks for, and one that makes no sense holds up nothing', async () => {
+  const server = await start();
+  const { pc, familyId, danaId, miaId } = await family(server);
+  const blocked = { id: 1, personId: miaId, blockedMs: Date.now(), site: 'roblox.com', url: 'https://roblox.com/', activityId: null, reason: 1, blockId: null, times: 1 };
+  const send = (blocked: unknown[]) => pc.send('POST', 'blocked', { familyId, blocked });
+  expect((await send([blocked, { ...blocked, id: 2, url: 'javascript:alert(1)' }, { ...blocked, id: 3, reason: 4 }, null])).status).toBe(200);
+  const ask = (change: object) => pc.send('POST', 'asks', { familyId, personId: miaId, site: 'roblox.com', url: 'https://roblox.com/', activityId: null, blockIds: [], ...change });
+  expect((await ask({})).status).toBe(200);
+  expect((await ask({ url: 'javascript:alert(1)' })).status).toBe(400);
+  expect((await ask({ personId: danaId })).status).toBe(404);
+  for (let n = 1; n < 10; n++) expect((await ask({ url: `https://roblox.com/${n}` })).status).toBe(200);
+  expect((await ask({ url: 'https://roblox.com/10' })).status).toBe(429);
+});

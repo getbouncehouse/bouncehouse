@@ -4,7 +4,7 @@ import { Family, type FamilyStorage } from './family.ts';
 /** The family's methods another part of the server may call. */
 const METHODS = [
   'people', 'overview', 'join', 'sync', 'request', 'answer', 'invited', 'mayEmail', 'hasRoom', 'addChild', 'edit',
-  'setCard', 'removeChild', 'removeAdult', 'removeComputer', 'askToOpen', 'checkOpening', 'opening', 'takeVisits', 'readVisits',
+  'setCard', 'removeChild', 'removeAdult', 'removeComputer', 'askToOpen', 'checkOpening', 'opening', 'takeVisits', 'takeBlocked', 'askForPage', 'readVisits',
   'childSites', 'childHours', 'childVisits', 'setTimeZone',
   'rules', 'saveActivity', 'removeActivity', 'saveBlock', 'removeBlock',
 ] as const satisfies (keyof Family)[];
@@ -33,18 +33,18 @@ export class FamilyObject extends DurableObject<{ HISTORY_SECRET?: string }> {
   async call(method: Method, args: unknown[]): Promise<unknown> {
     if (!METHODS.includes(method)) throw new Error('No such method');
     const answer = (this.family[method] as (...args: unknown[]) => unknown).apply(this.family, args);
-    if (method === 'takeVisits') await this.planForgetting();
+    if (method === 'takeVisits' || method === 'takeBlocked' || method === 'askForPage') await this.planForgetting();
     return answer;
   }
-  /** Deletes old visits though no computer of the family syncs any more. */
+  /** Deletes what is old though no computer of the family syncs any more. */
   override async alarm(): Promise<void> {
-    this.family.forgetVisits();
+    this.family.forget();
     await this.planForgetting();
   }
   private async planForgetting() {
-    const due = this.family.forgetVisitsAt();
+    const due = this.family.forgetAt();
     if (due === null) return;
-    // At most daily: one visit after another grows old.
+    // At most daily: one after another grows old.
     const at = Math.max(due, Date.now() + DAY);
     const planned = await this.ctx.storage.getAlarm();
     if (planned === null || at < planned) await this.ctx.storage.setAlarm(at);

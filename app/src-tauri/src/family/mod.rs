@@ -15,7 +15,7 @@ use bounce_core::Pane;
 use bounce_store::{FamilyPerson, Hint, Joined, KeptVisit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Runtime, State, Webview};
 
 use crate::problems::{lock, log};
 use crate::{Shared, notify_toolbar, parse_pane, storage};
@@ -28,8 +28,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(5);
 const SYNC_EVERY: Duration = Duration::from_secs(60);
 /// A little less, so that each timed sync sends, and others soon after it don't.
 const SEND_AFTER: Duration = Duration::from_secs(55);
-/// Visits the server takes at once.
-const MOST_VISITS: usize = 500;
+/// Visits, or blocked pages, the server takes at once.
+const MOST_SENT: usize = 500;
 /// A window can come to the front many times in a row: on Windows, going from
 /// one pane to another may count.
 const FRONT_AFTER: Duration = Duration::from_secs(5);
@@ -596,14 +596,17 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
             if let Err(e) = &taken {
                 log(&format!("family: a sync was not taken: {e}"));
             }
-            let mut store = lock(&shared.storage.store);
             // Only after the people, whom they name: a rule for a child who is
             // not here yet would be dropped, and its version not sent again.
-            if let Some(rules) = rules.filter(|_| taken.is_ok())
-                && let Err(e) = store.take_rules(&rules)
-            {
-                log(&format!("family: the rules were not taken: {e}"));
+            if let Some(rules) = rules.filter(|_| taken.is_ok()) {
+                let taken = lock(&shared.storage.store).take_rules(&rules).map_err(|e| e.to_string());
+                if let Err(e) = taken.and_then(|()| shared.storage.reload(None).map_err(|e| e.to_string())) {
+                    log(&format!("family: the rules were not taken: {e}"));
+                }
             }
+            // Each time, for a page that would not close the last.
+            crate::blocked::apply(app, shared);
+            let mut store = lock(&shared.storage.store);
             if let Err(e) = store.take_time_zones(&zones).and_then(|()| shared.storage.time.heard(&mut store, &heard)) {
                 log(&format!("family: the time was not taken: {e}"));
             }
@@ -626,26 +629,46 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
 async fn send_history<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
     while shared.families.keeps_history.load(Ordering::SeqCst) {
         let (Ok(membership), Ok(token), Ok(server)) = (membership(shared), shared.families.token(app), server()) else { return };
-        let visits = lock(&shared.storage.store).unsent_visits(MOST_VISITS);
-        let visits = match visits {
-            Ok(visits) if visits.is_empty() => return,
-            Ok(visits) => visits,
+        let unsent = {
+            let store = lock(&shared.storage.store);
+            store.unsent_visits(MOST_SENT).and_then(|visits| Ok((visits, store.unsent_blocked(MOST_SENT)?)))
+        };
+        let (visits, blocked) = match unsent {
+            Ok(unsent) => unsent,
             Err(e) => return log(&format!("history: what to send was not read: {e}")),
         };
-        match server.send_visits(&token, membership.family, &visits).await {
-            Ok(()) => {
-                if let Err(e) = lock(&shared.storage.store).sent_visits(&visits) {
-                    return log(&format!("history: not marked as sent: {e}"));
-                }
+        let sent = async {
+            if !visits.is_empty() {
+                server.send_visits(&token, membership.family, &visits).await?;
+                lock(&shared.storage.store).sent_visits(&visits).map_err(|e| Failure::Local(e.to_string()))?;
             }
+            if !blocked.is_empty() {
+                server.send_blocked(&token, membership.family, &blocked).await?;
+                lock(&shared.storage.store).sent_blocked(&blocked).map_err(|e| Failure::Local(e.to_string()))?;
+            }
+            Ok(())
+        };
+        match sent.await {
+            Ok(()) => {}
             // The next sync hears of a removal, or that the server keeps none.
             Err(Failure::Offline(_)) => return,
+            Err(Failure::Local(e)) => return log(&format!("history: not marked as sent: {e}")),
             Err(e) => return log(&format!("history: the server refused it: {}", e.message())),
         }
-        if visits.len() < MOST_VISITS {
+        if visits.len() < MOST_SENT && blocked.len() < MOST_SENT {
             return;
         }
     }
+}
+
+/// Asks the family's adults for the page that a pane's blocked page is about.
+/// Which one that is, and who asks, is read here and never taken from the page.
+#[tauri::command]
+pub async fn ask_for_page<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, webview: Webview<R>) -> Result<(), String> {
+    let about = crate::blocked::about(&webview, &shared).ok_or("This page isn’t blocked any more. Reload it.")?;
+    let person = shared.storage.person(about.person)?.family_id.ok_or("only a child of the family asks")?;
+    let asked = server::Asked { person, page: about.page, activity: about.activity, blocks: about.blocks };
+    server()?.ask_for_page(&shared.families.token(&app)?, membership(&shared)?.family, &asked).await.map_err(|e| e.message())
 }
 
 /// The history of the child in a pane, for that child: from every computer, or

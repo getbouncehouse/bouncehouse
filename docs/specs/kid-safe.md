@@ -50,7 +50,7 @@ The app runs an HTTP CONNECT proxy on a loopback port, on macOS one for each pro
 - **Must fail closed**: with no proxy, a pane connects to no site, whether kid safe is on or off. It never connects around it, except on Windows to this computer.
 - **Must listen on loopback only, and answer nothing but CONNECT**, and on Windows a proxy's plain HTTP request, so a page that fetches the port gets an error.
 - **Must raise the limit on open files at start** on macOS (rationale).
-- **Must show `app/blocked.html` in a pane that was opening a blocked site itself**, with the reason, whether it was typed, linked or redirected to; going back returns to the page before. A blocked part of a page is only left out.
+- **Must show `app/blocked.html` in a pane that was opening a blocked site itself**, with the reason, which a rule of the family's may also do (`docs/specs/family-data.md` -> "Blocked pages"), whether it was typed, linked or redirected to; going back returns to the page before. A blocked part of a page is only left out.
 - **Must try the site, not that page, when the pane is reloaded or opened again**: it may not be blocked for the person now there.
 
 ### One proxy on Windows

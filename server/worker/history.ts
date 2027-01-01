@@ -63,6 +63,24 @@ export interface SentVisit {
   url: string | null;
   title: string | null;
 }
+/** Why a page was blocked: no rule names it, a block, or kid safe. */
+export const REASON = { unnamed: 1, block: 2, kidSafe: 3 } as const;
+export type Reason = (typeof REASON)[keyof typeof REASON];
+
+/** A page a child was kept from, as the computer it happened on sends it. */
+export interface SentBlocked {
+  /** That computer's own number for it. */
+  id: number;
+  personId: number;
+  /** The first time. */
+  blockedMs: number;
+  site: string;
+  url: string;
+  activityId: number | null;
+  reason: Reason;
+  blockId: number | null;
+  times: number;
+}
 /** The whole key of one child's visit. */
 export interface VisitKey {
   startedMs: number;
@@ -114,11 +132,9 @@ export class History {
   /** Keeps each visit as far as it has counted, and drops those it will not keep. */
   take(deviceId: number, visits: SentVisit[]): void {
     this.keys.clear();
-    const children = new Set(this.rows('SELECT id FROM person WHERE is_child = 1').map((row) => row.id as number));
-    const [oldest, newest] = [this.now() - KEPT_MS, this.now() + DAY];
+    const keeps = this.keeps();
     for (const visit of visits) {
-      // One far ahead is a clock that was wrong, and would never grow old.
-      if (!children.has(visit.personId) || visit.startedMs < oldest || visit.startedMs > newest) continue;
+      if (!keeps(visit.personId, visit.startedMs)) continue;
       const page = this.page(visit);
       this.rows(
         `INSERT INTO visit (person_id, started_ms, device_id, device_visit_id, page_id, last_ms, active_ms, unshared_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -127,6 +143,30 @@ export class History {
         visit.personId, visit.startedMs, deviceId, visit.id, page, visit.lastMs, visit.activeMs, visit.unsharedMs,
       );
     }
+  }
+
+  /** Keeps each blocked page, as many times as it was, and drops those it will not keep. */
+  takeBlocked(deviceId: number, blocked: SentBlocked[]): void {
+    this.keys.clear();
+    const keeps = this.keeps();
+    for (const one of blocked) {
+      if (!keeps(one.personId, one.blockedMs)) continue;
+      // A rule may have gone while the computer was away.
+      this.rows(
+        `INSERT INTO blocked (person_id, blocked_ms, device_id, device_blocked_id, page_id, activity_id, reason, block_id, times)
+         VALUES (?, ?, ?, ?, ?, (SELECT id FROM activity WHERE id = ?), ?, (SELECT id FROM block WHERE id = ?), ?)
+         ON CONFLICT DO UPDATE SET times = excluded.times WHERE excluded.times > times`,
+        one.personId, one.blockedMs, deviceId, one.id, this.page({ ...one, title: null }), one.activityId, one.reason, one.blockId, one.times,
+      );
+    }
+  }
+
+  /** Whether what happened to someone at a moment is kept. */
+  private keeps() {
+    const children = new Set(this.rows('SELECT id FROM person WHERE is_child = 1').map((row) => row.id as number));
+    // One far ahead is a clock that was wrong, and would never grow old.
+    const [oldest, newest] = [this.now() - KEPT_MS, this.now() + DAY];
+    return (personId: number, ms: number) => children.has(personId) && ms >= oldest && ms <= newest;
   }
 
   /** One child's visits, newest first, of one site or all. */
@@ -192,15 +232,19 @@ export class History {
 
   /** Deletes what is past 13 months: by person, since a visit's key starts with one. */
   forget(): void {
-    for (const { id } of this.rows('SELECT id FROM person WHERE is_child = 1'))
+    for (const { id } of this.rows('SELECT id FROM person WHERE is_child = 1')) {
       this.rows('DELETE FROM visit WHERE person_id = ? AND started_ms < ?', id as number, this.now() - KEPT_MS);
+      this.rows('DELETE FROM blocked WHERE person_id = ? AND blocked_ms < ?', id as number, this.now() - KEPT_MS);
+    }
     this.sweep();
   }
 
-  /** When the oldest visit is past 13 months. Null: there is none. */
+  /** When the oldest visit or blocked page is past 13 months. Null: there is none. */
   forgetAt(): number | null {
-    const oldest = this.rows('SELECT (SELECT min(started_ms) FROM visit WHERE person_id = person.id) AS ms FROM person WHERE is_child = 1')
-      .flatMap(({ ms }) => (ms === null ? [] : [ms as number]));
+    const oldest = this.rows(
+      `SELECT min(started_ms) AS ms FROM person JOIN visit ON person_id = person.id WHERE is_child = 1
+       UNION ALL SELECT min(blocked_ms) FROM person JOIN blocked ON person_id = person.id WHERE is_child = 1`,
+    ).flatMap(({ ms }) => (ms === null ? [] : [ms as number]));
     return oldest.length ? Math.min(...oldest) + KEPT_MS : null;
   }
 
@@ -211,7 +255,8 @@ export class History {
     this.rows('DELETE FROM site WHERE NOT EXISTS (SELECT 1 FROM page WHERE site_id = site.id)');
   }
 
-  private page({ personId, site, url, title }: SentVisit): number {
+  /** The number of a child's page, made if it is new, with its latest title. */
+  page({ personId, site, url, title }: Pick<SentVisit, 'personId' | 'site' | 'url' | 'title'>): number {
     const { id: keyId, key } = this.keys.newest();
     const digest = blob(url === null ? key.digest('sign-in pages', site) : key.digest('url', url));
     const [known] = this.rows('SELECT id, key_id, title FROM page WHERE person_id = ? AND digest = ?', personId, digest);
