@@ -293,12 +293,13 @@ Source of truth: `HistoryKey` in `server/worker/history-key.ts`.
 
 **Scope: family-data** — in order. These are the direction, and change as each is designed.
 
-1. **Activities**, with the retro player as their first user, and saves kept by site.
-2. **Limits**: allowed sites, daily limits, candy and veggies, and asking to visit.
-3. **Supervised sessions**, started from an adult's phone.
-4. **A yearly summary** of what each child played, made while its visits last.
-5. **The key to a child's history held by the family**, and not by us ("The family's own key").
-6. **Time zones that change over time**, for a family who travels ("Changing the time zone").
+1. **Playroom and Adventure**: what each child may open, asking for more, and what was blocked.
+2. **Titles on any site**, with the retro player as their first user, and saves kept by site.
+3. **Limits**: daily limits, and candy and veggies.
+4. **Supervised sessions**, started from an adult's phone.
+5. **A yearly summary** of what each child played, made while its visits last.
+6. **The key to a child's history held by the family**, and not by us ("The family's own key").
+7. **Time zones that change over time**, for a family who travels ("Changing the time zone").
 
 In these tables a category is 1 for candy and 2 for veggies, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
 
@@ -306,30 +307,152 @@ In these tables a category is 1 for candy and 2 for veggies, and a color is `0xR
 
 - **Must let an adult say where the family was and when**, as a later step: the list then has more rows.
 
-### Activities
+### Playroom and Adventure
 
-- **May allow one path of a site**, for hosts that put everyone under one address. Its time still counts toward the site.
-- **Must keep saves apart by origin and path inside a site.** Grouping never lets one subdomain read another's.
+Ready to build. Each child is in one of two modes, which an adult sets on their phone. They differ only in what happens to a page no rule names:
 
-An **activity** is one thing inside a site, such as a game or a lesson, that the site may declare. It takes the place of a title, and any site can use it:
+| Mode | A page no rule names | The child's start page |
+|---|---|---|
+| **Playroom** | Is blocked, and the child may ask for it | Their activities |
+| **Adventure** | Opens | Their activities, then their favorites |
 
-```js
-const activity = await bounce.activity.start({ id: "tetris", name: "Tetris" });
-activity.allowed;       // whether an adult allows it
-activity.remainingMs;   // what is left of today, or null for no limit
-activity.onChange(listener);
-activity.stop();
-```
+An **activity** is a tile an adult made, such as "Minecraft": a name, the address it opens, and every place it covers. It is for one child, several, or every child. A **block** is a place a child may not open, with a message from the adult if they wrote one.
 
-- **Must count a site's time whether or not it declares an activity**, so declaring falsely mislabels only the site's own time.
-- **Must give the API only to a site an adult has allowed to use it.** Any other page could learn from it that a child may be there.
-- **Never tell a site more than whether an activity is allowed and how long is left.**
-- **Must show an activity's name as the site's own words.**
-- **Must allow everything, with no limit, in `sdk/bounce.js`.**
-- **Must start a new visit when the activity changes.** A visit gains an `activity_id`.
+- **Must keep a child's activities, blocks and favorites in both modes**, so that changing the mode changes nothing else, and can be undone.
+- **Must put a new child in Adventure unless the adult picks**, since a Playroom with no activities opens nothing.
+- **Must apply a change of mode or rule at the computer's next sync, to the pages already open too.**
+- **Must go on applying the last rules with no internet.**
+- **Never let a rule turn off kid safe**: an activity opens nothing that kid safe blocks.
+- **Never apply a rule to an adult**, or before a computer joins a family.
+
+#### Places
+
+Activities and blocks name **places**. A place covers itself and everything under it:
+
+| Place | Covers |
+|---|---|
+| `poki.com` | The whole site, when it is a site's own domain ("Sites") |
+| `kids.youtube.com` | That host and its subdomains |
+| `scratch.mit.edu/projects` | That path and what is under it, and not `/projects-old` |
+| `youtube.com/watch?v=abc` | Addresses with that path and that parameter, whatever other parameters they have |
+
+- **Never add wildcards or patterns** (rationale). An adult picks from buttons: this page, everything under this path, or the whole site.
+- **Must ignore `http` or `https`, a leading `www.`, and everything after `#`.** A port other than the usual one is part of the host.
+- **Must let the narrower place win**: the longer host, then the longer path, then more parameters. Of two rules for the same place, the child's own beats one for every child, and then a block beats an activity.
+- **Must have one implementation of matching**, on the computer. The server and the phone never decide whether a page opens.
+- **Must check every address a pane itself goes to**: typed, linked, redirected to, opened in a new window, gone back to, or changed in place by the page. **Never check what is embedded in a page**: many games are on a domain of their own.
+
+#### Blocked pages
+
+- **Must show the child a page that says it is blocked**, with the adult's message, a way back, and in either mode an "Ask" button. Kid safe's own page has no such button.
+- **Must record each blocked page**, kid safe's included: the child, the moment, the page, the activity they were in, and why. The same page again within 10 minutes raises the count of the first. **Never record one because the filter can't be reached.**
+- **Must keep, seal, send and delete it as a visit is**, without secrets in its URL, and show it in the child's own history as an adult sees it.
+- **Never notify an adult that a page was blocked.** Only asking does.
+- **Must show kid safe's apart from the rest**, and never offer to allow one.
+
+#### Asking
+
+- **Must email the family's adults when a child asks**, at most once an hour for each child, without naming the page. The phone lists what is waiting, and any adult answers.
+- **Must offer, with the page asked for, what was lately blocked in the same activity**, to allow together: a site that signs in through another needs both.
+- **Must add what is allowed to the activity the child was in, for everyone who has it**, and say so on the button. Asked from outside any activity, it makes a new one, for that child unless the adult picks more.
+- **Must show the child the answer**, with the adult's message when it is no.
+- **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing. An unanswered one ends after 7 days.
+
+The activity a child is in is the one whose tile they opened, until they open another, or an address that only another one covers.
+
+#### Favorites and changing modes
+
+- **Must let a child in Adventure star the page they are on**, and unstar it. It needs internet.
+- **Never treat a favorite as allowed**: in Playroom it opens only if an activity covers it. A child could otherwise approve their own.
+- **Must offer, when an adult moves a child to Playroom, their favorites and their most used sites of the last 30 days**, and make an activity of each one the adult keeps.
+
+#### Tables
+
+On the server. A computer has the same, with text in place of what is sealed, no `digest` or `key_id`, and its own numbers for people.
 
 ```sql
+-- person gains: mode INTEGER CHECK (mode IN (1, 2)), 1 for Playroom and 2 for
+-- Adventure, and CHECK (is_child = (mode IS NOT NULL))
 CREATE TABLE activity (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  name BLOB NOT NULL, start_url BLOB NOT NULL    -- sealed
+);
+CREATE TABLE activity_place (
+  activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
+  digest BLOB NOT NULL,                          -- of the place
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  place BLOB NOT NULL,                           -- sealed
+  PRIMARY KEY (activity_id, digest)
+) WITHOUT ROWID;
+CREATE TABLE activity_for (
+  activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
+  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE  -- NULL: every child
+);
+CREATE UNIQUE INDEX activity_for_once ON activity_for (activity_id, ifnull(person_id, 0));
+CREATE INDEX activity_for_person ON activity_for (person_id);
+CREATE TABLE block (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE, -- NULL: every child
+  digest BLOB NOT NULL,                          -- of the place
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  place BLOB NOT NULL, message BLOB              -- sealed
+);
+CREATE UNIQUE INDEX block_once ON block (digest, ifnull(person_id, 0));
+CREATE INDEX block_person ON block (person_id);
+CREATE TABLE favorite (
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  PRIMARY KEY (person_id, page_id)
+) WITHOUT ROWID;
+CREATE INDEX favorite_page ON favorite (page_id);
+CREATE TABLE blocked (
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  blocked_ms INTEGER NOT NULL,                   -- the first time
+  device_id INTEGER NOT NULL REFERENCES device (id),
+  device_blocked_id INTEGER NOT NULL,            -- that computer's own number for it
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,  -- NULL: in none
+  reason INTEGER NOT NULL CHECK (reason IN (1, 2, 3)),  -- no rule names it, a block, kid safe
+  times INTEGER NOT NULL CHECK (times > 0),
+  PRIMARY KEY (person_id, blocked_ms, device_id, device_blocked_id)
+) WITHOUT ROWID;
+CREATE INDEX blocked_page ON blocked (page_id);
+CREATE INDEX blocked_activity ON blocked (activity_id);
+CREATE TABLE ask (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,
+  asked_ms INTEGER NOT NULL,
+  is_allowed INTEGER CHECK (is_allowed IN (0, 1)),            -- NULL: waiting
+  key_id INTEGER REFERENCES history_key (id), message BLOB,   -- sealed
+  CHECK ((message IS NULL) = (key_id IS NULL))
+);
+CREATE UNIQUE INDEX ask_waiting ON ask (person_id, page_id) WHERE is_allowed IS NULL;
+CREATE INDEX ask_page ON ask (page_id);
+```
+
+- **Must keep a page while a visit, a favorite, a blocked page or an ask names it.**
+- **Must sync rules whole, and only when they changed**: a computer sends the version it has, and the answer holds everything when the family's is another. Only an adult's phone writes them.
+- **Must keep an activity with no child**, so that it can be given again.
+
+### Titles on any site
+
+A **title** is one thing inside a site that the site names, such as a game or a lesson (`docs/specs/titles.md`). Today only an app's titles are allowed and timed, on one computer. Any site is to name them, and a family is to share them. How the API changes is not designed.
+
+- **Must let an activity or a block name a title inside a place.**
+- **Must count a site's time whether or not it names a title**, so that naming one falsely mislabels only the site's own time.
+- **Must give the API only to a site an adult has allowed to use it.** Any other page could learn from it that a child may be there.
+- **Never tell a site more than whether a title is allowed and how long is left.**
+- **Must show a title's name as the site's own words.**
+- **Must allow everything, with no limit, in `sdk/bounce.js`.**
+- **Must start a new visit when the title changes.** A visit gains a `title_id`.
+- **Must keep saves apart by origin and path inside a site.** Grouping never lets one subdomain read another's.
+- **Never delete time or saves because a place is no longer allowed.** The time was spent, and the saves return if it is allowed again.
+
+```sql
+CREATE TABLE title (
   id INTEGER PRIMARY KEY,
   site_id INTEGER NOT NULL REFERENCES site (id),
   digest BLOB NOT NULL UNIQUE,                   -- of the site and the site's own ID for it
@@ -337,8 +460,6 @@ CREATE TABLE activity (
   name BLOB NOT NULL                             -- sealed
 );
 ```
-
-- **Never delete time or saves because a site is no longer allowed.** The time was spent, and the saves return if it is allowed again.
 
 ### The family's own key
 
@@ -348,39 +469,23 @@ Adults look mostly from a phone's browser, where a key is easily lost: Safari [d
 
 ### Limits
 
-Rules sync whole, as people do, and only an adult makes one. A site and an activity each gain a `category`, NULL for the default, and a visit gains the one it had then.
+Limits sync with the other rules. An activity, a site and a title each gain a `category`, NULL for the default, and a visit gains the one it had then, and its activity.
 
 ```sql
--- In both, a NULL person is every child.
-CREATE TABLE allowed (
-  id INTEGER PRIMARY KEY,
-  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE,
-  site_id INTEGER NOT NULL REFERENCES site (id),
-  path TEXT,                                     -- NULL: the whole site
-  activity_id INTEGER REFERENCES activity (id)   -- NULL: every activity
-);
-CREATE UNIQUE INDEX allowed_once
-  ON allowed (site_id, ifnull(person_id, 0), ifnull(path, ''), ifnull(activity_id, 0));
+-- A NULL person is every child.
 CREATE TABLE day_limit (
   id INTEGER PRIMARY KEY,
   person_id INTEGER REFERENCES person (id) ON DELETE CASCADE,
   -- What it limits: one of these, or the whole day when all are NULL.
   category INTEGER CHECK (category IN (1, 2)),
   site_id INTEGER REFERENCES site (id),
-  activity_id INTEGER REFERENCES activity (id),
+  activity_id INTEGER REFERENCES activity (id) ON DELETE CASCADE,
+  title_id INTEGER REFERENCES title (id),
   ms INTEGER NOT NULL,
-  CHECK ((category IS NOT NULL) + (site_id IS NOT NULL) + (activity_id IS NOT NULL) <= 1)
+  CHECK ((category IS NOT NULL) + (site_id IS NOT NULL) + (activity_id IS NOT NULL) + (title_id IS NOT NULL) <= 1)
 );
 CREATE UNIQUE INDEX day_limit_once
-  ON day_limit (ifnull(person_id, 0), ifnull(category, 0), ifnull(site_id, 0), ifnull(activity_id, 0));
-CREATE TABLE request (
-  id INTEGER PRIMARY KEY,
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  device_id INTEGER NOT NULL REFERENCES device (id),
-  page_id INTEGER NOT NULL REFERENCES page (id), -- kept while asked for, visited or not
-  asked_ms INTEGER NOT NULL,
-  granted INTEGER CHECK (granted IN (0, 1))      -- NULL: not answered
-);
+  ON day_limit (ifnull(person_id, 0), ifnull(category, 0), ifnull(site_id, 0), ifnull(activity_id, 0), ifnull(title_id, 0));
 CREATE TABLE pass (
   id INTEGER PRIMARY KEY,
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
@@ -392,15 +497,17 @@ CREATE TABLE pass (
 );
 ```
 
-- **Must share one daily limit across a child's devices**, and apply the strictest of the day's, the category's, the site's and the activity's. What is playing right now is sent live for this, and never stored.
+- **Must share one daily limit across a child's devices**, and apply the strictest of the day's, the category's, the site's, the activity's and the title's. What is playing right now is sent live for this, and never stored.
 - **Must keep applying the last synced rules offline**, and add the time when the device reconnects.
 - **Must count a site nobody has labeled as the family's default category**, candy at first.
 
 ### Undecided
 
+- **What a tile shows** besides its name. Proposed: the site's own icon.
+- **Allowing one channel of YouTube**, whose videos' addresses don't name it. No place can cover it.
 - **How an adult leaves a family by themselves, or becomes an admin** after they have joined.
 - **Billing**, whose details only an admin changes.
-- **How rules for every child and for one child combine.** Proposed: allowed sites add up, and a child's own limit replaces the shared one.
+- **How limits for every child and for one child combine.** Places are settled ("Places"). Proposed for limits: a child's own replaces the shared one.
 - **A computer with no camera**, for a child with a card. Proposed: the adult's phone scans the computer's screen, and the adult taps who is playing.
 - **How adult settings open offline**, when no adult is signed in on a child's computer.
 - **A video watched with its sound off**, which has no input and no sound. Proposed: a playing video counts as sound.
