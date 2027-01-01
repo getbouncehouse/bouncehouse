@@ -4,7 +4,7 @@
 // docs/specs/titles.md says; nothing is counted down.
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { Category, CategoryChoice, PaneName, PaneState, PersonSummary, Route, SplitName, ToolbarState } from '../src/api';
+import type { Category, CategoryChoice, HistoryPage, PaneName, PaneState, PersonSummary, Route, SplitName, ToolbarState } from '../src/api';
 import { PANES, openPanes } from '../src/split';
 
 /** What a story's backend starts from, and how it answers what the fixture alone cannot. */
@@ -18,6 +18,8 @@ export interface Backend {
   failures?: Record<string, string>;
   /** What the right two digits are answered with. Without it, they are wrong. */
   match?: Omit<Extract<ToolbarState['family'], { step: 'match' }>, 'step' | 'joined'>;
+  /** What a child's history answers, page by page. */
+  history?: HistoryPage[];
   /** Hears what Finish sent. */
   finished?: (args: Record<string, unknown>) => void;
 }
@@ -104,6 +106,8 @@ export function mockBackend(backend: Backend) {
           return true;
         case 'check_family':
           return;
+        case 'read_history':
+          return backend.history![Number(args.before ?? 0)];
         case 'leave_person':
           p!.person = null;
           break;
@@ -130,7 +134,7 @@ export function mockBackend(backend: Backend) {
         case 'request_person':
           return;
         case 'add_person': {
-          const added: PersonSummary = { id: 100 + nextPerson, nickname: `Player ${state.people.length + 1}`, color: '#2c9a4b', avatar: '🐢', opens: 'click' };
+          const added: PersonSummary = { id: 100 + nextPerson, nickname: `Player ${state.people.length + 1}`, color: '#2c9a4b', avatar: '🐢', opens: 'click', hasHistory: false };
           nextPerson += 1;
           state.people.push(added);
           p!.person = added.id;

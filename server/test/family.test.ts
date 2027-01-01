@@ -485,6 +485,8 @@ test('a computer sends a child’s visits and reads them back, and one that make
     site: 'poki.com', url: `https://poki.com/${n}?${'x'.repeat(2000)}`, title: '🦊'.repeat(300),
   }));
   const wrong = { ...visits[0], id: 600, activeMs: 70_000 };
+  await post('history', { visits: [{ ...visits[0], id: 601, url: 'javascript:alert(1)' }] });
+  expect((await post('history/read', { personId: miaId })).body.visits).toEqual([]);
   expect(await post('history', { visits: [wrong, ...visits] })).toEqual({ status: 200, body: { ok: true } });
   const first = await post('history/read', { personId: miaId });
   expect(first.body.visits).toHaveLength(100);
@@ -493,4 +495,38 @@ test('a computer sends a child’s visits and reads them back, and one that make
   expect(next.body.visits[0].visitId).toBe(399);
   expect((await post('history', { visits: [...visits, wrong, wrong] })).status).toBe(400);
   expect((await post('history/read', { personId: 9999 })).status).toBe(404);
+});
+
+test('any adult of the family reads a child’s history and sets the time zone, and nobody else does', async () => {
+  const server = await start();
+  const { dana, pc, familyId, miaId, danaId } = await family(server);
+  const lastMs = Date.now();
+  const visit = (id: number) => ({
+    id, personId: miaId, startedMs: lastMs - 60_000, lastMs, activeMs: 50_000, unsharedMs: 50_000, site: 'poki.com', url: 'https://poki.com/t', title: 'Tetris',
+  });
+  await pc.send('POST', 'history', { familyId, visits: Array.from({ length: 101 }, (_, n) => visit(n + 1)) });
+  const get = (browser: Browser, what: string, of = miaId) => phone(browser, 'GET', `/api/family/children/${of}/${what}`);
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const range = `from=${day(lastMs - 2 * 86_400_000)}&to=${day(lastMs + 86_400_000)}`;
+  const sites = await get(dana, `sites?${range}`);
+  expect(sites.body).toMatchObject({ totalMs: 101 * 50_000, sites: [{ domain: 'poki.com', visits: 101 }] });
+  expect((await get(dana, `hours?${range}`)).body.length).toBeGreaterThan(0);
+  const first = await get(dana, `visits?site=${sites.body.sites[0].id}`);
+  expect(first.body.visits).toHaveLength(100);
+  const { startedMs, deviceId, visitId } = first.body.before;
+  expect((await get(dana, `visits?before=${startedMs}.${deviceId}.${visitId}`)).body).toMatchObject({ visits: [{ visitId: 1 }], before: null });
+  for (const wrong of ['sites', 'sites?from=2026-02-30&to=2026-03-01', 'sites?from=2026-03-02&to=2026-03-01', 'hours?from=2026-01-01&to=2026-03-01', 'visits?before=1.2', 'visits?site=x'])
+    expect((await get(dana, wrong)).status, wrong).toBe(400);
+  expect((await get(dana, 'visits', danaId)).status).toBe(404);
+
+  expect((await phone(dana, 'PUT', '/api/family/time-zone', { name: 'Europe/Paris' })).status).toBe(200);
+  expect((await phone(dana, 'PUT', '/api/family/time-zone', { name: 'Mars/Olympus' })).status).toBe(400);
+  expect((await phone(dana, 'GET', '/api/family')).body.timeZones).toEqual([{ fromMs: 0, name: 'Europe/Paris' }]);
+
+  const eve = await signedIn(server, 'eve@example.test');
+  const { pc: laptop } = await verified(server, eve, 'Laptop');
+  await laptop.finish({ you: someone('Eve') });
+  // Eve's own family has no such child.
+  expect((await get(eve, 'visits')).status).toBe(404);
+  expect((await get(server.browser(), 'visits')).status).toBe(401);
 });

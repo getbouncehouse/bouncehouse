@@ -294,6 +294,15 @@ impl Server {
         Ok(Synced { name: field(&answer, "name")?, people: people(field(&answer, "people")?)?, keeps_history: field(&answer, "keepsHistory")?, zones, heard })
     }
 
+    /// A child's visits from every computer, as the toolbar takes them.
+    pub async fn read_visits(&self, token: &Token, family: i64, reading: &Reading) -> Answer<Value> {
+        let mut body = json!({ "familyId": family, "personId": reading.person, "before": reading.before });
+        if let Some((from, to)) = &reading.dates {
+            (body["from"], body["to"]) = (from.as_str().into(), to.as_str().into());
+        }
+        self.ask(Method::POST, "history/read", token, Some(body)).await
+    }
+
     /// Sends visits, as far as each has counted. Sending one again changes nothing.
     pub async fn send_visits(&self, token: &Token, family: i64, visits: &[UnsentVisit]) -> Answer<()> {
         let visits: Value = visits.iter().map(wire_visit).collect();
@@ -318,6 +327,16 @@ impl Server {
         let answer = self.ask(Method::POST, "openings/check", token, Some(json!({ "familyId": family, "code": code }))).await?;
         if field::<String>(&answer, "state")? == "open" { Ok(Some(field(&answer, "personId")?)) } else { Ok(None) }
     }
+}
+
+/// What to read of a child's history.
+pub struct Reading {
+    /// The family's number for the child.
+    pub person: i64,
+    /// Where the last answer ended.
+    pub before: Option<Value>,
+    /// The first and last dates to add up each site's time over, such as 2026-12-31.
+    pub dates: Option<(String, String)>,
 }
 
 fn wire_visit(v: &UnsentVisit) -> Value {

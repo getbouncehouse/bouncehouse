@@ -4,7 +4,8 @@
 //
 // Bytes cross its boundary as base64url. Each method is one synchronous step,
 // so nothing comes between its reads and its writes.
-import { History, HISTORY_SCHEMA, type SentVisit, type VisitKey, type VisitsPage } from './history.ts';
+import type { Zone } from './family-time.ts';
+import { History, HISTORY_SCHEMA, type DayHours, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
 
 export type SqlValue = string | number | null | ArrayBuffer;
 export interface FamilyStorage {
@@ -119,7 +120,7 @@ export interface Computer {
 /** The server's time, and the time zone the family was in from each moment. */
 export interface Time {
   nowMs: number;
-  timeZones: { fromMs: number; name: string }[];
+  timeZones: Zone[];
 }
 export interface Join {
   tokenHash: string;
@@ -141,6 +142,11 @@ export interface Sync {
   os: string;
   version: string;
   changed: (Look & { id: number; lastChangedMs: number })[];
+}
+/** The family's dates, both included. */
+export interface Dates {
+  from: string;
+  to: string;
 }
 /** `unknown` is no computer of this family; `removed` is one an adult removed. */
 type NotJoined = { state: 'unknown' | 'removed' };
@@ -174,7 +180,7 @@ export class Family {
     });
   }
 
-  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[] } {
+  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[] } & Time {
     const people = this.people(adults);
     this.sweep();
     return {
@@ -187,6 +193,7 @@ export class Family {
       requests: this.rows(
         'SELECT r.id, r.name, r.email, d.name AS computer FROM person_request r JOIN device d ON d.id = r.device_id ORDER BY r.id',
       ) as unknown as Request[],
+      ...this.time(),
     };
   }
 
@@ -254,12 +261,39 @@ export class Family {
     });
   }
 
-  /** A child's history, for that child, on a computer they are signed in to. */
-  readVisits(tokenHash: string, personId: number, siteId: number | null, before: VisitKey | null): ({ state: 'ok' } & VisitsPage) | { state: 'gone' } | NotJoined {
+  /**
+   * A child's history, for that child, on a computer they are signed in to.
+   * `dates` asks for their time on each site too.
+   */
+  readVisits(
+    tokenHash: string, personId: number, siteId: number | null, before: VisitKey | null, dates: Dates | null = null,
+  ): ({ state: 'ok'; time: Sites | null } & VisitsPage) | { state: 'gone' } | NotJoined {
     return this.asDevice(tokenHash, () => {
       if (!this.isChild(personId)) return { state: 'gone' };
-      return { state: 'ok', ...this.history.visits(personId, siteId, before) };
+      return { state: 'ok', time: dates && this.sitesOf(personId, dates), ...this.history.visits(personId, siteId, before) };
     });
+  }
+
+  // An adult's phone reads these. Null: no such child.
+  childSites(personId: number, dates: Dates): Sites | null {
+    return this.ofChild(personId, () => this.sitesOf(personId, dates));
+  }
+  childHours(personId: number, { from, to }: Dates): DayHours[] | null {
+    return this.ofChild(personId, () => this.history.hours(personId, this.zones(), from, to));
+  }
+  childVisits(personId: number, siteId: number | null, before: VisitKey | null): VisitsPage | null {
+    return this.ofChild(personId, () => this.history.visits(personId, siteId, before));
+  }
+  private ofChild<T>(personId: number, read: () => T): T | null {
+    return this.exists && this.isChild(personId) ? read() : null;
+  }
+  private sitesOf(personId: number, { from, to }: Dates) {
+    return this.history.sites(personId, this.zones(), from, to);
+  }
+
+  /** Puts the family in another time zone, for what is past too. */
+  setTimeZone(name: string): void {
+    this.write(() => this.rows('UPDATE time_zone SET name = ? WHERE from_ms = (SELECT max(from_ms) FROM time_zone)', name));
   }
 
   forgetVisits(): void {
@@ -471,8 +505,11 @@ export class Family {
   }
 
   private time(): Time {
-    const timeZones = this.rows('SELECT from_ms, name FROM time_zone ORDER BY from_ms').map((row) => ({ fromMs: row.from_ms as number, name: row.name as string }));
-    return { nowMs: this.now(), timeZones };
+    return { nowMs: this.now(), timeZones: this.zones() };
+  }
+
+  private zones(): Zone[] {
+    return this.rows('SELECT from_ms, name FROM time_zone ORDER BY from_ms').map((row) => ({ fromMs: row.from_ms as number, name: row.name as string }));
   }
 
   private everyone(): Person[] {

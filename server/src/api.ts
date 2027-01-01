@@ -1,3 +1,10 @@
+import type { Dates } from '../worker/family.ts';
+import type { Zone } from '../worker/family-time.ts';
+import type { DayHours, ReadVisit, Sites, VisitKey, VisitsPage } from '../worker/history.ts';
+
+export type { DayHours, Sites, VisitKey };
+export type Visit = ReadVisit;
+
 export const providerNames = {
   google: 'Google',
   apple: 'Apple',
@@ -91,6 +98,7 @@ export interface Family {
   adults: (Person & { you: boolean; isAdmin: boolean; kidSafe: boolean })[];
   children: (Person & { cardCode: string | null })[];
   computers: { id: number; name: string; seenMs: number }[];
+  timeZones: Zone[];
   requests: { id: number; name: string; email: string | null; computer: string }[];
   invitations: { name: string; email: string }[];
 }
@@ -119,3 +127,13 @@ export const removeAdult = (id: number) => send('DELETE', `family/adults/${id}`)
 export const removeComputer = (id: number) => send('DELETE', `family/computers/${id}`);
 export const answerRequest = (id: number, yes: boolean) => send('POST', `family/requests/${id}`, { yes });
 export const invite = (name: string, email: string, makesAdmin: boolean) => send('POST', 'family/invitations', { name, email, makesAdmin });
+export const setTimeZone = (name: string) => send('PUT', 'family/time-zone', { name });
+export const getSites = (child: number, { from, to }: Dates) => json<Sites>(`/api/family/children/${child}/sites?from=${from}&to=${to}`);
+export const getHours = (child: number, { from, to }: Dates) => json<DayHours[]>(`/api/family/children/${child}/hours?from=${from}&to=${to}`);
+export function getVisits(child: number, site: number | null, before: VisitKey | null) {
+  const query = new URLSearchParams({
+    ...(site === null ? {} : { site: String(site) }),
+    ...(before ? { before: `${before.startedMs}.${before.deviceId}.${before.visitId}` } : {}),
+  });
+  return json<VisitsPage>(`/api/family/children/${child}/visits?${query}`);
+}

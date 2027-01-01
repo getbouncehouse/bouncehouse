@@ -1236,6 +1236,7 @@ pub fn run() {
         family::cancel_opening,
         family::show_card,
         family::check_family,
+        family::read_history,
         updates::approve_update,
         updates::restart_to_update
     ]);

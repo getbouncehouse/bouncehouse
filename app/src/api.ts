@@ -33,6 +33,33 @@ export interface PersonSummary {
   avatar: string;
   /** What puts a pane on it: a press, an adult's phone or a child's card. */
   opens: 'click' | 'phone' | 'card';
+  /** Whether their history is kept: a child's, in a family. */
+  hasHistory: boolean;
+}
+
+/** One page a child was on, from when it showed until it changed. */
+export interface HistoryVisit {
+  startedMs: number;
+  deviceId: number;
+  visitId: number;
+  activeMs: number;
+  site: { id: number; domain: string };
+  /** Null: a page for signing in. */
+  url: string | null;
+  title: string | null;
+}
+
+/** Some of a child's history, newest first. */
+export interface HistoryPage {
+  visits: HistoryVisit[];
+  /** What asks for the visits that follow. Null: there are none. */
+  before: unknown;
+  /** Time on each site over the last 7 days, most first. Only in the first page. */
+  time: { totalMs: number; sites: { id: number; domain: string; activeMs: number; visits: number }[] } | null;
+  /** Where the family was, from each moment. */
+  timeZones: { fromMs: number; name: string }[];
+  /** Whether this is from this computer alone. */
+  here: boolean;
 }
 
 export interface PaneState {
@@ -181,6 +208,8 @@ export const finishJoining = (chosen: Chosen) => invoke<void>('finish_joining', 
 /** Asks for the family's news now, without waiting for it. */
 export const checkFamily = () => invoke<void>('check_family');
 /** Asks the family's admins to add someone: an adult has an address. */
+/** The history of the child in a pane. */
+export const readHistory = (pane: PaneName, before: unknown = null) => invoke<HistoryPage>('read_history', { pane, before });
 export const requestPerson = (name: string, email: string | null) => invoke<void>('request_person', { name, email });
 /** Asks for an adult's profile in a pane, which their phone opens. */
 export const askToOpen = (pane: PaneName, person: number) => invoke<void>('ask_to_open', { pane, person });

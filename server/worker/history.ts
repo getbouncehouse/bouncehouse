@@ -2,6 +2,7 @@
 // child's visits, and reading it back. Contract: docs/specs/family-data.md ->
 // "Keeping history on the server".
 import type { SqlValue } from './family.ts';
+import { dateAt, spans, spread, type Zone } from './family-time.ts';
 import { HistoryKey, type Kind } from './history-key.ts';
 
 export const HISTORY_SCHEMA = `
@@ -81,6 +82,24 @@ export interface VisitsPage {
   before: VisitKey | null;
 }
 
+/** A child's time on one site over some dates. */
+export interface SiteTime {
+  id: number;
+  domain: string;
+  activeMs: number;
+  visits: number;
+}
+export interface Sites {
+  /** The child's own time: what two panes counted at once is here once. */
+  totalMs: number;
+  sites: SiteTime[];
+}
+/** A day with any time, and the time in each of its hours, 0 to 23. */
+export interface DayHours {
+  date: string;
+  ms: number[];
+}
+
 type Rows = (query: string, ...values: SqlValue[]) => Record<string, unknown>[];
 const blob = (bytes: Uint8Array): ArrayBuffer => Uint8Array.from(bytes).buffer;
 const bytes = (value: unknown) => new Uint8Array(value as ArrayBuffer);
@@ -136,6 +155,43 @@ export class History {
     }));
     const last = visits.at(-1);
     return { visits, before: found.length > PAGE && last ? { startedMs: last.startedMs, deviceId: last.deviceId, visitId: last.visitId } : null };
+  }
+
+  /** Time on each site over the family's dates, both included, most first. */
+  sites(personId: number, zones: Zone[], from: string, to: string): Sites {
+    this.keys.clear();
+    const found = new Map<number, SiteTime>();
+    let totalMs = 0;
+    for (const [start, end] of spans(zones, from, to))
+      for (const row of this.rows(
+        `SELECT s.id, s.key_id, s.domain, sum(v.active_ms) AS active, sum(v.unshared_ms) AS unshared, count(*) AS visits
+         FROM visit v JOIN page p ON p.id = v.page_id JOIN site s ON s.id = p.site_id
+         WHERE v.person_id = ? AND v.started_ms >= ? AND v.started_ms < ? GROUP BY s.id`,
+        personId, start, end,
+      )) {
+        const id = row.id as number;
+        const site = found.get(id) ?? { id, domain: this.opened('domain', row.key_id, row.domain)!, activeMs: 0, visits: 0 };
+        site.activeMs += row.active as number;
+        site.visits += row.visits as number;
+        totalMs += row.unshared as number;
+        found.set(id, site);
+      }
+    return { totalMs, sites: [...found.values()].sort((a, b) => b.activeMs - a.activeMs || a.id - b.id) };
+  }
+
+  /** Time in each hour of each of the family's dates that has any, both included, oldest first. */
+  hours(personId: number, zones: Zone[], from: string, to: string): DayHours[] {
+    const days = new Map<string, number[]>();
+    for (const [start, end] of spans(zones, from, to))
+      for (const row of this.rows('SELECT started_ms, last_ms, unshared_ms FROM visit WHERE person_id = ? AND started_ms >= ? AND started_ms < ?', personId, start, end)) {
+        const began = row.started_ms as number;
+        // All of it is on the day it started in.
+        const date = dateAt(zones, began);
+        const ms = days.get(date) ?? Array<number>(24).fill(0);
+        days.set(date, ms);
+        spread(zones, began, row.last_ms as number, row.unshared_ms as number, (hour, part) => (ms[hour]! += part));
+      }
+    return [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, ms]) => ({ date, ms: ms.map(Math.round) }));
   }
 
   /** Deletes what is past 13 months: by person, since a visit's key starts with one. */

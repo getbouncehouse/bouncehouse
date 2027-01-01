@@ -323,6 +323,7 @@ impl Storage {
                 (_, true, Some(_)) => Opens::Card,
                 _ => Opens::Click,
             },
+            has_history: p.is_child && p.family_id.is_some(),
         };
         directory.people.iter().map(summary).collect()
     }
@@ -392,12 +393,15 @@ impl Storage {
 }
 
 #[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PersonSummary {
     pub id: i64,
     pub nickname: String,
     pub color: String,
     pub avatar: String,
     pub opens: Opens,
+    /// Whether their history is kept: a child's, in a family.
+    pub has_history: bool,
 }
 
 /// What puts someone in a pane.

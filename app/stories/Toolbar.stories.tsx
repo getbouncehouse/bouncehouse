@@ -4,13 +4,14 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
 import { emit } from '@tauri-apps/api/event';
 import { expect, fn, waitFor, within } from 'storybook/test';
-import type { PersonSummary, ToolbarState } from '../src/api';
+import type { HistoryPage, PersonSummary, ToolbarState } from '../src/api';
 import { Toolbar } from '../src/Toolbar';
 import toolbarCss from '../src/toolbar.css?inline';
 import familyCss from '../src/family/family.css?inline';
 import { mockBackend, type Backend } from './backend';
 import { dragPad } from './dragPad';
 import { pagesCss } from './pages';
+import { lastDays, visits, zones } from './familyHistory';
 import { fox, frog, game, household, pane, problem, retro, unicorn } from './fixtures';
 
 /** The whole window: the toolbar fills it, and the panes' pages are drawn as blanks. */
@@ -316,7 +317,7 @@ export const ShowingAGrownUp: Story = {
 // --- A family --------------------------------------------------------------
 
 const dana: PersonSummary = { ...fox, nickname: 'Dana', opens: 'phone' };
-const family = [dana, { ...frog, opens: 'card' as const }, unicorn];
+const family = [dana, { ...frog, opens: 'card' as const, hasHistory: true }, { ...unicorn, hasHistory: true }];
 const joined = (over: Partial<ToolbarState> = {}) => household({ people: family, left: pane(null), right: pane(unicorn.id), family: { joined: true, step: 'none' }, ...over });
 
 /** One pane asks who is playing; the other goes on. */
@@ -334,6 +335,42 @@ export const ClickYourName: Story = {
     await expect(canvas.queryByRole('textbox', { name: 'Nickname' })).toBeNull();
     await userEvent.click(canvas.getByRole('button', { name: 'Someone else is playing' }));
     await expect(await canvas.findByRole('heading', { name: 'Who’s playing?' })).toBeVisible();
+  },
+};
+
+const history = (over: Partial<HistoryPage> = {}): HistoryPage => ({ visits, before: null, time: lastDays(7).time, timeZones: zones, here: false, ...over });
+const openHistory: NonNullable<Story['play']> = async ({ canvas, userEvent }) => {
+  await userEvent.click(await canvas.findByRole('button', { name: /player: Mia/ }));
+  await userEvent.click(await canvas.findByRole('button', { name: 'Your history' }));
+  await expect(await canvas.findByText(/The adults in your family can see this too\./)).toBeVisible();
+};
+
+/** A child looks at their own history, and is told who else can. */
+export const YourHistory: Story = {
+  parameters: backend({ state: joined(), history: [history({ visits: visits.slice(0, 3), before: 1 }), history({ visits: visits.slice(3), time: null })] }),
+  play: async (context) => {
+    await openHistory(context);
+    await expect(await context.canvas.findByText('Sign-in page')).toBeVisible();
+    await context.userEvent.click(context.canvas.getByRole('button', { name: 'Show more' }));
+    await expect(await context.canvas.findByText('Subway Surfers')).toBeVisible();
+    await expect(context.canvas.queryByRole('button', { name: 'Show more' })).toBeNull();
+  },
+};
+
+export const YourHistoryOffline: Story = {
+  parameters: backend({ state: joined(), history: [history({ here: true })] }),
+  play: async (context) => {
+    await openHistory(context);
+    await expect(await context.canvas.findByText(/only what you did on this computer shows/)).toBeVisible();
+  },
+};
+
+/** An adult has none. */
+export const AnAdultHasNoHistory: Story = {
+  parameters: backend({ state: joined({ right: pane(dana.id) }) }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: /player: Dana/ }));
+    await expect(canvas.queryByRole('button', { name: 'Your history' })).toBeNull();
   },
 };
 

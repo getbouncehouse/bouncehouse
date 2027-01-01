@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { encode } from 'uqr';
 import {
   acceptInvitation, addChild, answerRequest, approveOpening, claimPairing, getFamily, getInvitation, getOpening, getPairing,
-  invite, removeAdult, removeChild, removeComputer, rename, setCard, setKidSafe, ShownError, type Family, type Pairing,
+  invite, removeAdult, removeChild, removeComputer, rename, setCard, setKidSafe, setTimeZone, ShownError, type Family, type Pairing,
 } from './api.ts';
 import { endErrand, type Errand } from './errand.ts';
+import { ChildHistory } from './History.tsx';
+import { zoneAt, type Zone } from '../worker/family-time.ts';
 
 type Act = (label: string, action: () => Promise<unknown>) => Promise<void>;
 interface Shared {
@@ -121,7 +123,7 @@ function OpenProfile({ code, done, act, busy }: ErrandProps) {
   );
 }
 
-type View = { on: 'child' | 'adult' | 'computer'; id: number } | { on: 'invite' | 'add' } | null;
+type View = { on: 'child' | 'history' | 'adult' | 'computer'; id: number } | { on: 'invite' | 'add' | 'zone' } | null;
 
 function YourFamily(shared: Shared) {
   const { act, busy } = shared;
@@ -153,8 +155,13 @@ function YourFamily(shared: Shared) {
   if (view?.on === 'add') return <NameForm {...forms} title="Add a child" button="Add" save={addChild} />;
   if (view?.on === 'child') {
     const child = family.children.find((one) => one.id === view.id);
-    if (child) return <ChildPage key={child.id} {...forms} child={child} isAdmin={family.isAdmin} />;
+    if (child) return <ChildPage key={child.id} {...forms} child={child} isAdmin={family.isAdmin} onHistory={() => setView({ on: 'history', id: child.id })} />;
   }
+  if (view?.on === 'history') {
+    const child = family.children.find((one) => one.id === view.id);
+    if (child) return <ChildHistory key={child.id} child={child} zones={family.timeZones} back={() => setView({ on: 'child', id: child.id })} />;
+  }
+  if (view?.on === 'zone') return <ZoneForm {...forms} zones={family.timeZones} />;
   if (view?.on === 'adult') {
     const adult = family.adults.find((one) => one.id === view.id);
     if (adult) return <AdultPage key={adult.id} {...forms} adult={adult} isAdmin={family.isAdmin} />;
@@ -216,6 +223,33 @@ function YourFamily(shared: Shared) {
           ))}
         </ul>
       </section>
+      <section className="group" aria-label="Time zone">
+        <h2>Time zone</h2>
+        <ul className="rows">
+          <li><button className="row" onClick={() => setView({ on: 'zone' })}><span>{zoneName(zoneAt(family.timeZones, Date.now()))}</span></button></li>
+        </ul>
+      </section>
+    </>
+  );
+}
+
+const zoneName = (zone: string) => zone.replaceAll('_', ' ');
+
+function ZoneForm({ zones, busy, change, back }: FormProps & { zones: Zone[] }) {
+  const now = zoneAt(zones, Date.now());
+  const [name, setName] = useState(now);
+  return (
+    <>
+      <h1>Time zone</h1>
+      <p>When your family’s day begins and ends, on every computer. A change moves the days and hours of past history too.</p>
+      <form onSubmit={submit(() => change(() => setTimeZone(name)))}>
+        <label htmlFor="zone">Time zone</label>
+        <select id="zone" value={name} onChange={(event) => setName(event.target.value)}>
+          {[...new Set([now, ...Intl.supportedValuesOf('timeZone')])].sort().map((one) => <option key={one} value={one}>{zoneName(one)}</option>)}
+        </select>
+        <button className="primary" disabled={busy}>Save</button>
+        <button type="button" className="secondary" disabled={busy} onClick={back}>Back</button>
+      </form>
     </>
   );
 }
@@ -317,32 +351,40 @@ function AdultPage({ adult, isAdmin, ...forms }: FormProps & { adult: Family['ad
   );
 }
 
-function ChildPage({ child, isAdmin, busy, change, back }: FormProps & { child: Family['children'][number]; isAdmin: boolean }) {
+function ChildPage({ child, isAdmin, onHistory, busy, change, back }: FormProps & { child: Family['children'][number]; isAdmin: boolean; onHistory: () => void }) {
   const [removing, setRemoving] = useState(false);
+  const [dropping, setDropping] = useState(false);
   const stay = () => {};
   if (removing)
     return (
       <Page danger title={`Remove ${child.name}?`} yes={`Remove ${child.name}`} busy={busy} onNo={() => setRemoving(false)} onYes={() => change(() => removeChild(child.id))}>
-        {child.name}’s profile, saves and sign-ins are deleted from every computer. This can’t be undone.
+        {child.name}’s profile, saves, sign-ins and history are deleted from every computer. This can’t be undone.
+      </Page>
+    );
+  if (dropping)
+    return (
+      <Page title={`Let ${child.name} click their name?`} yes="Click their name" busy={busy} onNo={() => setDropping(false)} onYes={() => change(() => setCard(child.id, false), () => setDropping(false))}>
+        Brothers and sisters can click it too, and then see {child.name}’s history.
       </Page>
     );
   return (
     <>
       <NameForm title={child.name} button="Save name" start={child.name} save={(name) => rename(child.id, name)} busy={busy} change={change} back={back} />
+      <div className="actions"><button className="secondary" onClick={onHistory}>See {child.name}’s history</button></div>
       {child.cardCode ? (
         <>
           <Card child={child} code={child.cardCode} />
           <div className="actions">
             <button className="primary" onClick={() => print()}>Print the card</button>
             <button className="secondary" disabled={busy} onClick={() => change(() => setCard(child.id, true), stay)}>Make a new card</button>
-            <button className="secondary" disabled={busy} onClick={() => change(() => setCard(child.id, false), stay)}>Click their name instead</button>
+            <button className="secondary" disabled={busy} onClick={() => setDropping(true)}>Click their name instead</button>
           </div>
           <p>A new card stops the old one on each computer once it is online.</p>
         </>
       ) : (
         <div className="actions">
           <button className="secondary" disabled={busy} onClick={() => change(() => setCard(child.id, true), stay)}>Start playing with a card</button>
-          <p>Now {child.name} clicks their name. Brothers and sisters can click it too.</p>
+          <p>Now {child.name} clicks their name. Brothers and sisters can click it too, and then see {child.name}’s history.</p>
         </div>
       )}
       {isAdmin && (

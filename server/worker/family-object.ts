@@ -5,6 +5,7 @@ import { Family, type FamilyStorage } from './family.ts';
 const METHODS = [
   'people', 'overview', 'join', 'sync', 'request', 'answer', 'invited', 'mayEmail', 'hasRoom', 'addChild', 'edit',
   'setCard', 'removeChild', 'removeAdult', 'removeComputer', 'askToOpen', 'checkOpening', 'opening', 'takeVisits', 'readVisits',
+  'childSites', 'childHours', 'childVisits', 'setTimeZone',
 ] as const satisfies (keyof Family)[];
 const DAY = 24 * 60 * 60_000;
 

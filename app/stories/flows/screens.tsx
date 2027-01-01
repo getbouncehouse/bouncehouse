@@ -72,7 +72,7 @@ export const Playing = ({ person }: { person: Person }) => (
 
 /** People as the app has them. Two may share a name, so each goes by their place. */
 const summaries = (people: Person[]): PersonSummary[] =>
-  people.map((p, id) => ({ id, nickname: p.name, avatar: p.avatar, color: p.color, opens: p.adult ? 'phone' : p.card ? 'card' : 'click' }));
+  people.map((p, id) => ({ id, nickname: p.name, avatar: p.avatar, color: p.color, opens: p.adult ? 'phone' : p.card ? 'card' : 'click', hasHistory: false }));
 
 export const WhosPlaying = ({ people }: { people: Person[] }) => <AppWhosPlaying people={summaries(people)} />;
 export const NewPerson = ({ name, email }: { name: string; email?: string }) => <AppNewPerson adult={email !== undefined} name={name} email={email} />;
