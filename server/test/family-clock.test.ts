@@ -121,6 +121,11 @@ test('a full family takes nobody more, until there is room', () => {
   one.request(tokenHash, 'Leo', null);
   const [request] = one.overview([]).requests;
   expect(one.answer(request!.id, true)).toEqual({ state: 'full' });
+  // An adult's request is not left approved, which could no longer be refused.
+  one.request(tokenHash, 'Alex', 'alex@example.test');
+  const adult = one.overview([]).requests.at(-1)!;
+  expect(one.answer(adult.id, true)).toEqual({ state: 'full' });
+  expect(one.answer(adult.id, false)).toEqual({ state: 'done' });
   one.removeChild(one.people([]).at(-1)!.id);
   expect(one.answer(request!.id, true)).toEqual({ state: 'done' });
 });

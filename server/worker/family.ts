@@ -244,12 +244,13 @@ export class Family {
       this.sweep();
       const [request] = this.rows('SELECT name, email, is_approved FROM person_request WHERE id = ?', id);
       if (!request || (request.is_approved && !yes)) return { state: 'gone' };
+      // The request stays as it was, for when there is room, and can still be refused.
+      if (yes && !this.hasRoom()) return { state: 'full' };
       if (yes && request.email !== null) {
         this.rows('UPDATE person_request SET is_approved = 1 WHERE id = ?', id);
         return { state: 'invite', name: request.name as string, email: request.email as string };
       }
-      // The request stays, for when there is room.
-      if (yes && this.addChild(request.name as string) === null) return { state: 'full' };
+      if (yes) this.addChild(request.name as string);
       this.rows('DELETE FROM person_request WHERE id = ?', id);
       return { state: 'done' };
     });
