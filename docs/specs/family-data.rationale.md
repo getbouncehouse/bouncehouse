@@ -51,3 +51,7 @@ Lengths come from a second timer, one that stops in sleep. `Instant` is not it: 
 The key was first to be in Postgres, apart from the history. A thief would then need one more database, but every upload would read Postgres, which syncing does not, and deleting a family would have two places to clear. The Worker's secret, which is in neither database, is what protects the key in both.
 
 Domains were first left readable, so that the server could name sites in an email after giving up the key. The list of sites is the most revealing part of a child's history, and sealing it costs little: a family has hundreds of sites against tens of thousands of pages, and totals group by number. The price is that after the move an email can count sites but not name them, and that only the family's devices can apply a new exception to old pages.
+
+## Places
+
+The first draft named a site and a path, which could not tell `kids.youtube.com` from the rest of its site. Patterns with wildcards were considered. An adult does not write one, a slip in one allows too much without anyone seeing it, and which of two is narrower has no clear answer. They would not cover the case that most needs them either: the address of a video does not say whose channel it is on. They can be added later as another kind of place.
