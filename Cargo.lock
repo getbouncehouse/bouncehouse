@@ -315,10 +315,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bounce-rules"
+version = "0.1.0"
+dependencies = [
+ "bounce-history",
+ "percent-encoding",
+ "url",
+]
+
+[[package]]
 name = "bounce-store"
 version = "0.1.0"
 dependencies = [
  "bounce-history",
+ "bounce-rules",
  "rusqlite",
  "sha2",
  "unicode-segmentation",
@@ -336,6 +346,7 @@ dependencies = [
  "bounce-history",
  "bounce-input",
  "bounce-kidsafe",
+ "bounce-rules",
  "bounce-store",
  "chrono",
  "dispatch2",

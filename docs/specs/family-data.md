@@ -1,7 +1,7 @@
 # Family data
 
-> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Limits are under `## Future`.
-> - Owns what a family's computers and server store about its people, devices, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
+> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept and synced, and nothing applies them yet: that and limits are under `## Future`.
+> - Owns what a family's computers and server store about its people, devices, rules, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
 ## Families
@@ -289,11 +289,98 @@ Source of truth: `ChildHistory` in `server/src/History.tsx`; `History` in `app/s
 
 Source of truth: `HistoryKey` in `server/worker/history-key.ts`.
 
+## Playroom and Adventure
+
+What each child may open. No pane applies it yet, and no screen sets it ("Applying the rules"). Each child is in one of two modes, which differ only in what happens to a page no rule names:
+
+| Mode | `person.mode` | A page no rule names |
+|---|---|---|
+| **Playroom** | 1 | Is blocked |
+| **Adventure** | 2 | Opens |
+
+An **activity** is a tile an adult made, such as "Minecraft": a name, the address it opens, and every place it covers. It is for one child, several, or every child. A **block** is a place a child may not open, with a message from the adult if they wrote one.
+
+- **Must keep a child's activities, blocks and favorites in both modes**, so that changing the mode changes nothing else, and can be undone.
+- **Must put a new child in Adventure unless the adult picks**, since a Playroom with no activities opens nothing.
+- **Never apply a rule to an adult**, or before a computer joins a family.
+- **Must have one implementation of matching**, on the computer. The server and the phone never decide whether a page opens.
+
+Source of truth: `Rules` in `crates/bounce-rules/src/lib.rs`.
+
+### Places
+
+Activities and blocks name **places**. A place covers itself and everything under it:
+
+| Place | Covers |
+|---|---|
+| `poki.com`, a site's own domain | Every page of that site, as "Sites" draws it: `youtube.com` covers `youtu.be`, and `mit.edu` does not cover `scratch.mit.edu` |
+| `kids.youtube.com`, any other host | That host and its subdomains, of the same site |
+| `scratch.mit.edu/projects` | That path and what is under it, on every host the place would cover without it, and not `/projects-old` |
+| `youtube.com/watch?v=abc` | The same, with that parameter, whatever others there are: `m.youtube.com/watch?v=abc` too |
+
+- **Never add wildcards or patterns** (rationale).
+- **Must ignore `http` or `https`, a leading `www.`, and everything after `#`.** A port other than the usual one is part of the host.
+- **Must read `youtu.be/abc` as `youtube.com/watch?v=abc`**, in a rule and in an address: it is the same video.
+- **Must let the narrower place win**: the longer host, then the longer path, then more parameters. Of two rules for the same place, the child's own beats one for every child, and then a block beats an activity.
+
+Source of truth: `Place` in `crates/bounce-rules/src/place.rs`; `placeOf` in `server/worker/place.ts`, which only spells one.
+
+### Rules on the server
+
+| Call | From | What it does |
+|---|---|---|
+| `GET /api/family/rules` | An adult's phone | Every activity and block |
+| `POST /api/family/activities`, `PUT` and `DELETE /api/family/activities/:id` | An adult's phone | Makes, changes or removes an activity |
+| `PUT /api/family/blocks`, `DELETE /api/family/blocks/:id` | An adult's phone | Blocks a place, or changes its message, or removes it |
+| `POST /api/computer/sync` | A computer | Sends its `rulesVersion`, and is given `rules`, or null when that is the family's |
+
+- **Must sync rules whole, and only when they changed**: the answer holds everything when the computer's version is another. Only an adult's phone writes them, and any adult may.
+- **Must keep an activity with no child**, so that it can be given again.
+- **Must keep the number of an activity or a block that stays** when a computer takes new rules: what was blocked names it.
+
+A computer has the same tables but `rules`, with text in place of what is sealed, no `digest` or `key_id`, its own numbers for people, and the version in `this_device.rules_version`.
+
+```sql
+CREATE TABLE rules (
+  id INTEGER PRIMARY KEY CHECK (id = 1),         -- one row, from the first change
+  version INTEGER NOT NULL
+);
+CREATE TABLE activity (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  name BLOB NOT NULL, start_url BLOB NOT NULL    -- sealed
+);
+CREATE TABLE activity_place (
+  activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
+  digest BLOB NOT NULL,                          -- of the place
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  place BLOB NOT NULL,                           -- sealed
+  PRIMARY KEY (activity_id, digest)
+) WITHOUT ROWID;
+CREATE TABLE activity_for (
+  activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
+  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE  -- NULL: every child
+);
+CREATE UNIQUE INDEX activity_for_once ON activity_for (activity_id, ifnull(person_id, 0));
+CREATE INDEX activity_for_person ON activity_for (person_id);
+CREATE TABLE block (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE, -- NULL: every child
+  digest BLOB NOT NULL,                          -- of the place
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  place BLOB NOT NULL, message BLOB              -- sealed
+);
+CREATE UNIQUE INDEX block_once ON block (digest, ifnull(person_id, 0));
+CREATE INDEX block_person ON block (person_id);
+```
+
+Source of truth: `RuleBook` in `server/worker/rules.ts`; `take_rules` in `crates/bounce-store/src/rules.rs`.
+
 ## Future
 
 **Scope: family-data** — in order. These are the direction, and change as each is designed.
 
-1. **Playroom and Adventure**: what each child may open, asking for more, and what was blocked.
+1. **Applying the rules** of Playroom and Adventure: blocking, asking for more, and what was blocked.
 2. **Titles on any site**, with the retro player as their first user, and saves kept by site.
 3. **Limits**: daily limits, and candy and veggies.
 4. **Supervised sessions**, started from an adult's phone.
@@ -307,40 +394,15 @@ In these tables a category is 1 for candy and 2 for veggies, and a color is `0xR
 
 - **Must let an adult say where the family was and when**, as a later step: the list then has more rows.
 
-### Playroom and Adventure
+### Applying the rules
 
-Ready to build. Each child is in one of two modes, which an adult sets on their phone. They differ only in what happens to a page no rule names:
+Ready to build, on the modes, rules and tables of "Playroom and Adventure". A child's start page shows their activities, and in Adventure their favorites after them.
 
-| Mode | A page no rule names | The child's start page |
-|---|---|---|
-| **Playroom** | Is blocked, and the child may ask for it | Their activities |
-| **Adventure** | Opens | Their activities, then their favorites |
-
-An **activity** is a tile an adult made, such as "Minecraft": a name, the address it opens, and every place it covers. It is for one child, several, or every child. A **block** is a place a child may not open, with a message from the adult if they wrote one.
-
-- **Must keep a child's activities, blocks and favorites in both modes**, so that changing the mode changes nothing else, and can be undone.
-- **Must put a new child in Adventure unless the adult picks**, since a Playroom with no activities opens nothing.
+- **Must check every address a pane itself goes to**: typed, linked, redirected to, opened in a new window, gone back to, or changed in place by the page. **Never check what is embedded in a page**: many games are on a domain of their own.
 - **Must apply a change of mode or rule at the computer's next sync, to the pages already open too.**
 - **Must go on applying the last rules with no internet.**
 - **Never let a rule turn off kid safe**: an activity opens nothing that kid safe blocks.
-- **Never apply a rule to an adult**, or before a computer joins a family.
-
-#### Places
-
-Activities and blocks name **places**. A place covers itself and everything under it:
-
-| Place | Covers |
-|---|---|
-| `poki.com`, a site's own domain | Every page of that site, as "Sites" draws it: `youtube.com` covers `youtu.be`, and `mit.edu` does not cover `scratch.mit.edu` |
-| `kids.youtube.com`, any other host | That host and its subdomains, of the same site |
-| `scratch.mit.edu/projects` | That path and what is under it, on every host the place would cover without it, and not `/projects-old` |
-| `youtube.com/watch?v=abc` | The same, with that parameter, whatever others there are: `m.youtube.com/watch?v=abc` too |
-
-- **Never add wildcards or patterns** (rationale). An adult picks from buttons: this page, everything under this path, or the whole site.
-- **Must ignore `http` or `https`, a leading `www.`, and everything after `#`.** A port other than the usual one is part of the host.
-- **Must let the narrower place win**: the longer host, then the longer path, then more parameters. Of two rules for the same place, the child's own beats one for every child, and then a block beats an activity.
-- **Must have one implementation of matching**, on the computer. The server and the phone never decide whether a page opens.
-- **Must check every address a pane itself goes to**: typed, linked, redirected to, opened in a new window, gone back to, or changed in place by the page. **Never check what is embedded in a page**: many games are on a domain of their own.
+- **Must let an adult pick a place from buttons**: this page, everything under this path, or the whole site.
 
 #### Blocked pages
 
@@ -372,38 +434,9 @@ The activity a child is in is the one whose tile they opened, until they open an
 
 #### Tables
 
-On the server. A computer has the same, with text in place of what is sealed, no `digest` or `key_id`, and its own numbers for people.
+These are made already, on the server and, with the differences in "Rules on the server", on a computer. Nothing writes to them yet.
 
 ```sql
--- person gains: mode INTEGER CHECK (mode IN (1, 2)), 1 for Playroom and 2 for
--- Adventure, and CHECK (is_child = (mode IS NOT NULL))
-CREATE TABLE activity (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  key_id INTEGER NOT NULL REFERENCES history_key (id),
-  name BLOB NOT NULL, start_url BLOB NOT NULL    -- sealed
-);
-CREATE TABLE activity_place (
-  activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
-  digest BLOB NOT NULL,                          -- of the place
-  key_id INTEGER NOT NULL REFERENCES history_key (id),
-  place BLOB NOT NULL,                           -- sealed
-  PRIMARY KEY (activity_id, digest)
-) WITHOUT ROWID;
-CREATE TABLE activity_for (
-  activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
-  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE  -- NULL: every child
-);
-CREATE UNIQUE INDEX activity_for_once ON activity_for (activity_id, ifnull(person_id, 0));
-CREATE INDEX activity_for_person ON activity_for (person_id);
-CREATE TABLE block (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE, -- NULL: every child
-  digest BLOB NOT NULL,                          -- of the place
-  key_id INTEGER NOT NULL REFERENCES history_key (id),
-  place BLOB NOT NULL, message BLOB              -- sealed
-);
-CREATE UNIQUE INDEX block_once ON block (digest, ifnull(person_id, 0));
-CREATE INDEX block_person ON block (person_id);
 CREATE TABLE favorite (
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
@@ -446,8 +479,6 @@ CREATE INDEX ask_block_block ON ask_block (block_id);
 ```
 
 - **Must keep a page while a visit, a favorite, a blocked page or an ask names it.**
-- **Must sync rules whole, and only when they changed**: a computer sends the version it has, and the answer holds everything when the family's is another. Only an adult's phone writes them.
-- **Must keep an activity with no child**, so that it can be given again.
 
 ### Titles on any site
 

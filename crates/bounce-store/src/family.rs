@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use bounce_rules::Mode;
 use rusqlite::{Connection, Transaction, params};
 
 use crate::history::{set_zones, sweep};
@@ -23,6 +24,8 @@ pub struct FamilyPerson {
     pub id: i64,
     pub player_key: [u8; 16],
     pub is_child: bool,
+    /// A child's, and nobody else's.
+    pub mode: Option<Mode>,
     pub kid_safe: bool,
     pub name: String,
     pub card_code: Option<[u8; 16]>,
@@ -143,7 +146,7 @@ impl Store {
     /// Everyone here in the server's terms, by the family's number.
     fn family_people(&self) -> Result<Vec<FamilyPerson>> {
         let mut query = self.conn.prepare(
-            "SELECT ifnull(family_person_id, 0), player_key, is_child, kid_safe, nickname, card_code, avatar, color, last_changed_ms FROM person ORDER BY 1",
+            "SELECT ifnull(family_person_id, 0), player_key, is_child, kid_safe, nickname, card_code, avatar, color, last_changed_ms, mode FROM person ORDER BY 1",
         )?;
         let rows = query.query_map([], |r| {
             Ok(FamilyPerson {
@@ -156,6 +159,7 @@ impl Store {
                 avatar: r.get(6)?,
                 color: r.get(7)?,
                 last_changed_ms: r.get(8)?,
+                mode: r.get::<_, Option<i64>>(9)?.and_then(Mode::from_number),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -167,10 +171,10 @@ impl Store {
     /// disk.
     pub fn leave(&mut self) -> Result<()> {
         let tx = self.conn.transaction()?;
-        // With each person go their entries, their play time, their tally and their visits.
+        // With each person go their entries, their play time, their tally, their visits and what was blocked.
         tx.execute_batch(
-            "DELETE FROM person; DELETE FROM app; DELETE FROM category_limit; DELETE FROM site; DELETE FROM time_zone;
-             UPDATE this_device SET family_id = NULL, device_id = NULL, joining = NULL, default_category = 1, clock_ahead_ms = 0;",
+            "DELETE FROM person; DELETE FROM app; DELETE FROM category_limit; DELETE FROM site; DELETE FROM time_zone; DELETE FROM activity; DELETE FROM block;
+             UPDATE this_device SET family_id = NULL, device_id = NULL, joining = NULL, default_category = 1, clock_ahead_ms = 0, rules_version = 0;",
         )?;
         tx.execute("UPDATE this_device SET name = ?1", [&self.system_name])?;
         let pilot = insert_person(&tx, random_key())?;
@@ -226,10 +230,10 @@ pub struct FamilyLook {
 }
 
 /// Refuses an answer that would leave the store unusable, before any of it is
-/// taken: a family has an adult, and no two people share a number.
+/// taken: a family has an adult, no two people share a number, and a mode is a child's.
 fn check(people: &[FamilyPerson]) -> Result<()> {
     let ids: HashSet<i64> = people.iter().map(|p| p.id).collect();
-    let sound = |p: &FamilyPerson| check_avatar(&p.avatar).is_ok() && normalize_nickname(&p.name).is_ok() && (0..=0xff_ffff).contains(&p.color);
+    let sound = |p: &FamilyPerson| check_avatar(&p.avatar).is_ok() && normalize_nickname(&p.name).is_ok() && (0..=0xff_ffff).contains(&p.color) && p.is_child == p.mode.is_some();
     if ids.len() == people.len() && people.iter().any(|p| !p.is_child) && people.iter().all(sound) { Ok(()) } else { Err(Error::BadAnswer) }
 }
 
@@ -262,8 +266,8 @@ fn take(tx: &Transaction<'_>, people: &[FamilyPerson], sent: &HashMap<i64, i64>)
             None => add(tx, person)?,
         };
         tx.execute(
-            "UPDATE person SET player_key = ?2, is_child = ?3, kid_safe = ?4, nickname = ?5, card_code = ?6 WHERE id = ?1",
-            params![id, person.player_key, person.is_child, person.kid_safe, person.name, person.card_code],
+            "UPDATE person SET player_key = ?2, is_child = ?3, kid_safe = ?4, nickname = ?5, card_code = ?6, mode = ?7 WHERE id = ?1",
+            params![id, person.player_key, person.is_child, person.kid_safe, person.name, person.card_code, person.mode.map(Mode::number)],
         )?;
         let changed_ms: i64 = tx.query_row("SELECT last_changed_ms FROM person WHERE id = ?1", [id], |r| r.get(0))?;
         if sent.get(&person.id).is_none_or(|sent| *sent == changed_ms) {
@@ -279,8 +283,8 @@ fn take(tx: &Transaction<'_>, people: &[FamilyPerson], sent: &HashMap<i64, i64>)
 /// Adds someone the family has and this computer does not.
 fn add(conn: &Connection, person: &FamilyPerson) -> Result<i64> {
     conn.execute(
-        "INSERT INTO person (family_person_id, player_key, is_child, nickname, avatar, color, last_changed_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![person.id, person.player_key, person.is_child, person.name, person.avatar, person.color, person.last_changed_ms],
+        "INSERT INTO person (family_person_id, player_key, is_child, mode, nickname, avatar, color, last_changed_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![person.id, person.player_key, person.is_child, person.mode.map(Mode::number), person.name, person.avatar, person.color, person.last_changed_ms],
     )?;
     let id = conn.last_insert_rowid();
     // Never the pilot profile's identifier, even once its person was deleted: it may not be erased yet.
@@ -298,6 +302,7 @@ mod tests {
             id,
             player_key: [id as u8; 16],
             is_child,
+            mode: is_child.then_some(Mode::Adventure),
             kid_safe: true,
             name: name.into(),
             card_code: None,
@@ -374,11 +379,14 @@ mod tests {
         twins[2].id = 2;
         let mut colorless = family();
         colorless[1].color = -1;
+        let mut modeless = family();
+        modeless[1].mode = None;
         for (people, keep) in [
             (vec![], vec![]),
             (vec![person(2, "Mia", true)], vec![]),
             (twins, vec![]),
             (colorless, vec![]),
+            (modeless, vec![]),
             (family(), vec![(id, 9)]),
             (family(), vec![(id, 1), (id, 2)]),
         ] {
@@ -402,11 +410,12 @@ mod tests {
         // Mia is gone, Sam has a card, and Leo is new.
         let mut now = family();
         now.remove(1);
-        now[1].card_code = Some([9; 16]);
+        (now[1].card_code, now[1].mode) = (Some([9; 16]), Some(Mode::Playroom));
         now.push(person(4, "Leo", true));
         assert!(store.take_people("Den PC", &now, &sent).unwrap());
         let people = store.people().unwrap();
         assert_eq!(people.iter().map(|p| (p.nickname.as_str(), p.card_code)).collect::<Vec<_>>(), [("Dana", None), ("Sam", Some([9; 16])), ("Leo", None)]);
+        assert_eq!(people.iter().map(|p| p.mode).collect::<Vec<_>>(), [None, Some(Mode::Playroom), Some(Mode::Adventure)]);
         assert_eq!(store.pane_person(1).unwrap(), None);
         assert_eq!(saved(&store, &app, Owner::Person(ids[1])), None);
         assert_eq!(store.profiles_to_erase().unwrap().len(), 1);

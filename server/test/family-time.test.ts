@@ -60,7 +60,7 @@ test('a child’s time by site and by hour, which a new time zone moves', () => 
   ]);
   one.setTimeZone('America/New_York');
   expect(one.childHours(mia, { from: '2026-07-01', to: '2026-07-31' })!.map(({ date }) => date)).toEqual(['2026-07-09']);
-  expect(one.sync(tokenHash, { os: 'os', version: '1', changed: [] })).toMatchObject({ timeZones: [{ fromMs: 0, name: 'America/New_York' }] });
+  expect(one.sync(tokenHash, { os: 'os', version: '1', rulesVersion: 0, changed: [] })).toMatchObject({ timeZones: [{ fromMs: 0, name: 'America/New_York' }] });
   expect(one.readVisits(tokenHash, mia, null, null, { from: '2026-07-09', to: '2026-07-09' })).toMatchObject({ time: { totalMs: 50 * MIN } });
   const [dana] = one.people([]);
   expect([one.childSites(dana!.id, { from: '2026-07-09', to: '2026-07-09' }), one.childVisits(99, null, null)]).toEqual([null, null]);

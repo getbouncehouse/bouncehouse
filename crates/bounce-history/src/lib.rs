@@ -9,5 +9,5 @@ mod time;
 
 pub use page::{Page, title_kept};
 pub use recorder::{Now, Recorder, Signals, Visit};
-pub use site::site_of;
+pub use site::{site_of, site_of_host};
 pub use time::{Clock, Zones};

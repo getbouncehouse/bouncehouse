@@ -10,7 +10,7 @@ import { lastDays, visits, zones } from './familyHistory';
 const family: Family = {
   isAdmin: true,
   adults: [{ id: 1, name: 'Dana', avatar: '🦊', color: 0xe2552d, you: true, isAdmin: true, kidSafe: true }],
-  children: [{ id: 2, name: 'Mia', avatar: '🦄', color: 0x9b51e0, cardCode: null }, { id: 3, name: 'Sam', avatar: '🐸', color: 0x2d7be2, cardCode: 'AAAAAAAAAAAAAAAAAAAAAA' }],
+  children: [{ id: 2, name: 'Mia', avatar: '🦄', color: 0x9b51e0, cardCode: null, mode: 2 }, { id: 3, name: 'Sam', avatar: '🐸', color: 0x2d7be2, cardCode: 'AAAAAAAAAAAAAAAAAAAAAA', mode: 1 }],
   computers: [{ id: 1, name: 'Living room PC', seenMs: Date.now() }],
   timeZones: zones,
   requests: [],

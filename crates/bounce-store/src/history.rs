@@ -19,10 +19,11 @@ pub(crate) fn set_zones(conn: &Connection, zones: &[(i64, String)]) -> Result<()
     Ok(())
 }
 
-/// Forgets each page nobody visited, and each site with no page.
+/// Forgets each page that nothing names, and each site with no page.
 pub(crate) fn sweep(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "DELETE FROM page WHERE NOT EXISTS (SELECT 1 FROM visit WHERE page_id = page.id);
+        "DELETE FROM page WHERE NOT EXISTS (SELECT 1 FROM visit WHERE page_id = page.id) AND NOT EXISTS (SELECT 1 FROM favorite WHERE page_id = page.id)
+           AND NOT EXISTS (SELECT 1 FROM blocked WHERE page_id = page.id) AND NOT EXISTS (SELECT 1 FROM ask WHERE page_id = page.id);
          DELETE FROM site WHERE NOT EXISTS (SELECT 1 FROM page WHERE site_id = site.id);",
     )?;
     Ok(())
@@ -212,7 +213,7 @@ mod tests {
     const ZONE: &str = "America/Los_Angeles";
 
     fn person(id: i64, is_child: bool) -> FamilyPerson {
-        FamilyPerson { id, player_key: [id as u8; 16], is_child, kid_safe: true, name: format!("P{id}"), card_code: None, avatar: "🦉".into(), color: 1, last_changed_ms: 5 }
+        FamilyPerson { id, player_key: [id as u8; 16], is_child, mode: is_child.then_some(bounce_rules::Mode::Adventure), kid_safe: true, name: format!("P{id}"), card_code: None, avatar: "🦉".into(), color: 1, last_changed_ms: 5 }
     }
 
     /// A family of an adult and two children, by this computer's numbers.
