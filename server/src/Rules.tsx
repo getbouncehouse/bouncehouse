@@ -461,9 +461,11 @@ export function BlockedPage({ child, zones, children, busy, change, back }: Form
   );
   return (
     <>
-      <h1>Blocked for {child.name}</h1>
-      <p>{child.name} can see this too.</p>
-      {!first ? <Waiting failed={failed} reload={reload} /> : !blocked.length && <p className="nothing">Nothing was blocked.</p>}
+      <h1>What {child.name} couldn’t open</h1>
+      {blocked.length > 0 && <p>These were blocked when {child.name} tried them. {child.name} can see this list too.</p>}
+      {!first ? <Waiting failed={failed} reload={reload} /> : !first.blocked.length && (
+        <p className="nothing">Nothing here. When your rules or Kid safe stop {child.name} from opening a page, it’s listed here.</p>
+      )}
       {list('By your rules', blocked.filter(({ reason }) => reason !== REASON.kidSafe), (one) =>
         one.reason === REASON.block ? <small>You blocked it</small> : <button className="link" onClick={() => setMaking(one)}>Make it an activity</button>)}
       {list('By Kid safe', blocked.filter(({ reason }) => reason === REASON.kidSafe), () => null)}
