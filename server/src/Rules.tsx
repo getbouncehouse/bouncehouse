@@ -72,10 +72,10 @@ function quickYeses(ask: Ask, child: Child, children: Child[]): [label: string, 
   if (!block) {
     if (!isPlayroom) return [['Yes', YES]];
     const choices = placesFor(ask.url, ask.site);
-    return [...new Set([choices[0]!, choices.at(-1)!])].map(({ what, place }) => [what === 'page' ? 'Open this page' : `Open all of ${shown(place)}`, { ...YES, place }]);
+    return [...new Set([choices[0]!, choices.at(-1)!])].map(({ what, place }) => [what === 'page' ? 'Allow this page' : `Allow all of ${shown(place)}`, { ...YES, place }]);
   }
   return [
-    ...(canBeAlone(ask) ? [['Open this page', { ...YES, alone: true }] as [string, Yes]] : []),
+    ...(canBeAlone(ask) ? [['Allow this page', { ...YES, alone: true }] as [string, Yes]] : []),
     // With more than one, an adult sees them all before they go.
     ...(ask.blocks.length === 1 && !isPlayroom
       ? [[`Stop blocking ${shown(block.place)}${block.personId === null && children.length > 1 ? ' for every child' : ''}`, YES] as [string, Yes]]
@@ -141,7 +141,7 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
             {canBeAlone(ask) && (
               <label className="choice">
                 <input type="radio" name="how" checked={alone} onChange={() => setAlone(true)} />
-                Open this page alone
+                Allow this page alone
                 <small>Only for {child.name}. The rest stays blocked.</small>
               </label>
             )}
@@ -154,7 +154,7 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
         )}
         {picksPlace && (
           <fieldset>
-            <legend>Open</legend>
+            <legend>Allow</legend>
             {choices.map((choice) => (
               <label key={choice.place} className="choice">
                 <input type="radio" name="place" checked={place === choice.place} onChange={() => setPlace(choice.place)} />
@@ -170,7 +170,7 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
             {ask.lately.map((host) => (
               <label key={host} className="choice">
                 <input type="checkbox" checked={also.includes(host)} onChange={(event) => setAlso(event.target.checked ? [...also, host] : also.filter((one) => one !== host))} />
-                Open all of {shown(host)} too
+                Allow all of {shown(host)} too
               </label>
             ))}
             <p>A site may need another one, such as to sign in.</p>
