@@ -11,6 +11,7 @@ import { connectDatabase } from 'pgstencil/postgres';
 import { MOST_PEOPLE, randomCode, type Adult, type NewPerson, type Sync } from './family.ts';
 import { invitationEmail, requestEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
+import type { SentVisit, VisitKey } from './history.ts';
 
 export interface FamilyServices {
   origin: string;
@@ -34,6 +35,9 @@ type Ctx = Context<Vars>;
 
 /** What a list of a family's people may hold: a few more, since two people added at once can both find the last place. */
 const MOST_LISTED = MOST_PEOPLE + 20;
+
+/** Visits a computer may send at once. */
+const MOST_VISITS = 500;
 
 /** A refusal, with a message that can be shown as it is. */
 class Refused extends Error {
@@ -90,6 +94,30 @@ const look = (value: Body) => ({ avatar: words(value.avatar, 16), color: number(
 function person(value: unknown): NewPerson {
   const one = object(value);
   return { playerKey: bytes(one.playerKey, 16), name: nameOf(one.name), ...look(one) };
+}
+const moment = (value: unknown) => number(value, 0, Number.MAX_SAFE_INTEGER);
+/** Null for one that makes no sense: refusing it would hold up every other visit, each time it is sent. */
+function sentVisit(value: unknown): SentVisit | null {
+  const words = (value: unknown, most: number) => {
+    if (typeof value !== 'string' || !value || value.length > most) throw bad();
+    return value;
+  };
+  const maybe = (value: unknown, most: number) => (value === null || value === undefined ? null : words(value, most));
+  try {
+    const one = object(value);
+    const visit = {
+      id: moment(one.id), personId: number(one.personId), startedMs: moment(one.startedMs), lastMs: moment(one.lastMs),
+      activeMs: moment(one.activeMs), unsharedMs: moment(one.unsharedMs),
+      site: words(one.site, 255), url: maybe(one.url, 4096), title: maybe(one.title, 1024),
+    };
+    return visit.unsharedMs <= visit.activeMs && visit.activeMs <= visit.lastMs - visit.startedMs ? visit : null;
+  } catch {
+    return null;
+  }
+}
+function visitKey(value: unknown): VisitKey {
+  const one = object(value);
+  return { startedMs: moment(one.startedMs), deviceId: number(one.deviceId), visitId: moment(one.visitId) };
 }
 /** A time zone as this server knows it. UTC for one it doesn't, so that a computer still joins: an adult can change it. */
 function timeZone(value: unknown): string {
@@ -213,7 +241,8 @@ async function invite(c: Ctx, by: Member, to: Invitee) {
 
 export function familyRoutes(services: (c: Context) => FamilyServices) {
   const app = new Hono<Vars>();
-  app.use('*', bodyLimit({ maxSize: 64 * 1024 }));
+  const [small, history] = [bodyLimit({ maxSize: 64 * 1024 }), bodyLimit({ maxSize: 4 * 1024 * 1024 })];
+  app.use('*', (c, next) => (c.req.path === '/api/computer/history' ? history : small)(c, next));
   app.use('*', async (c, next) => {
     const now = services(c);
     // A browser attaches the login to a subdomain's requests too.
@@ -368,6 +397,23 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     });
     const { state: _, ...answer } = joined(await family.sync(token, { ...systemOf(input), changed }));
     return c.json(answer);
+  });
+
+  app.post('/api/computer/history', async (c) => {
+    const { token, input, family } = await computer(c);
+    const visits = list(input.visits, MOST_VISITS, sentVisit).filter((visit) => visit !== null);
+    const answer = joined(await family.takeVisits(token, visits));
+    if (answer.state === 'notKept') throw new Refused(409, 'This family’s history stays on its computers.', 'notKept');
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/history/read', async (c) => {
+    const { token, input, family } = await computer(c);
+    const site = input.site === null || input.site === undefined ? null : number(input.site, 1, Number.MAX_SAFE_INTEGER);
+    const before = input.before === null || input.before === undefined ? null : visitKey(input.before);
+    const answer = joined(await family.readVisits(token, number(input.personId), site, before));
+    if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
+    return c.json({ visits: answer.visits, before: answer.before });
   });
 
   app.post('/api/computer/requests', async (c) => {

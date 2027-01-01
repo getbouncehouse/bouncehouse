@@ -37,10 +37,10 @@ export function checkDatabase(databaseUrl, hyperdrive) {
   );
 }
 
-/** Throws unless the Worker has what it signs people in with. */
+/** Throws unless the Worker has what it signs people in and keeps history with. */
 export function checkSecrets(names) {
   const held = new Set(names);
-  for (const name of ['AUTH_SECRET', 'POSTMARK_SERVER_TOKEN']) assert.ok(held.has(name), `The Worker has no ${name}`);
+  for (const name of ['AUTH_SECRET', 'HISTORY_SECRET', 'POSTMARK_SERVER_TOKEN']) assert.ok(held.has(name), `The Worker has no ${name}`);
   for (const name of names) {
     const [, provider, half] = name.match(/^(\w+)_CLIENT_(ID|SECRET)$/) ?? [];
     const other = `${provider}_CLIENT_${half === 'ID' ? 'SECRET' : 'ID'}`;

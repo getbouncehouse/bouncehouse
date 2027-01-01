@@ -32,7 +32,7 @@ const auth = createAuthApp({
   oauth: oauthFromEnvironment(process.env),
 });
 // Beside the database they belong to: a family is only its number there.
-const family = localFamilies(`.pgstencil/families-${new URL(databaseUrl).pathname.slice(1)}`);
+const family = localFamilies(`.pgstencil/families-${new URL(databaseUrl).pathname.slice(1)}`, 'bouncehouse-server-local-development-only');
 const app = new Hono();
 const families = familyRoutes((c) => ({
   origin,

@@ -473,3 +473,24 @@ test('a computer hears the server’s time and the family’s time zone, which i
   const { pc: laptop } = await verified(server, eve, 'Laptop');
   expect((await laptop.finish({ you: someone('Eve'), timeZone: 'Mars/Olympus' })).body.timeZones).toEqual([{ fromMs: 0, name: 'UTC' }]);
 });
+
+test('a computer sends a child’s visits and reads them back, and one that makes no sense holds up nothing', async () => {
+  const server = await start();
+  const { pc, familyId, miaId } = await family(server);
+  const post = (path: string, body: object) => pc.send('POST', path, { familyId, ...body });
+  const lastMs = Date.now();
+  // As long as a URL and a title get, in the largest batch.
+  const visits = Array.from({ length: 499 }, (_, n) => ({
+    id: n + 1, personId: miaId, startedMs: lastMs - 60_000, lastMs, activeMs: 50_000, unsharedMs: 50_000,
+    site: 'poki.com', url: `https://poki.com/${n}?${'x'.repeat(2000)}`, title: '🦊'.repeat(300),
+  }));
+  const wrong = { ...visits[0], id: 600, activeMs: 70_000 };
+  expect(await post('history', { visits: [wrong, ...visits] })).toEqual({ status: 200, body: { ok: true } });
+  const first = await post('history/read', { personId: miaId });
+  expect(first.body.visits).toHaveLength(100);
+  expect(first.body.visits[0]).toMatchObject({ visitId: 499, site: { domain: 'poki.com' }, title: '🦊'.repeat(300) });
+  const next = await post('history/read', { personId: miaId, before: first.body.before, site: first.body.visits[0].site.id });
+  expect(next.body.visits[0].visitId).toBe(399);
+  expect((await post('history', { visits: [...visits, wrong, wrong] })).status).toBe(400);
+  expect((await post('history/read', { personId: 9999 })).status).toBe(404);
+});

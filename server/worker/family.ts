@@ -4,6 +4,7 @@
 //
 // Bytes cross its boundary as base64url. Each method is one synchronous step,
 // so nothing comes between its reads and its writes.
+import { History, HISTORY_SCHEMA, type SentVisit, type VisitKey, type VisitsPage } from './history.ts';
 
 export type SqlValue = string | number | null | ArrayBuffer;
 export interface FamilyStorage {
@@ -63,7 +64,7 @@ CREATE TABLE email_day (
 CREATE TABLE time_zone (
   from_ms INTEGER PRIMARY KEY, -- the first is 0
   name TEXT NOT NULL
-);`;
+);${HISTORY_SCHEMA}`;
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -150,11 +151,15 @@ export const randomCode = (bytes = 16) => Buffer.from(crypto.getRandomValues(new
 
 export class Family {
   private exists: boolean;
+  private readonly history: History;
 
   constructor(
     private readonly storage: FamilyStorage,
     private readonly now: () => number = Date.now,
+    /** The Worker's, which locks the key to the family's history. */
+    secret?: string,
   ) {
+    this.history = new History((query, ...values) => this.rows(query, ...values), now, secret);
     this.exists = this.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'person'").length > 0;
   }
 
@@ -219,7 +224,7 @@ export class Family {
     });
   }
 
-  sync(tokenHash: string, sync: Sync): ({ state: 'ok'; name: string; people: Person[] } & Time) | NotJoined {
+  sync(tokenHash: string, sync: Sync): ({ state: 'ok'; name: string; people: Person[]; keepsHistory: boolean } & Time) | NotJoined {
     return this.asDevice(tokenHash, (device) => {
       this.rows(
         `UPDATE device SET os = ?1, app_version = ?2, seen_ms = ?3
@@ -231,8 +236,39 @@ export class Family {
           'UPDATE person SET avatar = ?1, color = ?2, last_changed_ms = ?3 WHERE id = ?4 AND last_changed_ms < ?3',
           change.avatar, change.color, Math.min(change.lastChangedMs, this.now()), change.id,
         );
-      return { state: 'ok', name: device.name, people: this.everyone(), ...this.time() };
+      return { state: 'ok', name: device.name, people: this.everyone(), keepsHistory: this.keepsHistory(), ...this.time() };
     });
+  }
+
+  /** Whether the server keeps this family's history. */
+  private keepsHistory(): boolean {
+    return true;
+  }
+
+  /** Takes what a computer recorded. Safe to repeat: no visit is ever lowered. */
+  takeVisits(tokenHash: string, visits: SentVisit[]): { state: 'ok' } | { state: 'notKept' } | NotJoined {
+    return this.asDevice(tokenHash, (device) => {
+      if (!this.keepsHistory()) return { state: 'notKept' };
+      this.history.take(device.id, visits);
+      return { state: 'ok' };
+    });
+  }
+
+  /** A child's history, for that child, on a computer they are signed in to. */
+  readVisits(tokenHash: string, personId: number, siteId: number | null, before: VisitKey | null): ({ state: 'ok' } & VisitsPage) | { state: 'gone' } | NotJoined {
+    return this.asDevice(tokenHash, () => {
+      if (!this.isChild(personId)) return { state: 'gone' };
+      return { state: 'ok', ...this.history.visits(personId, siteId, before) };
+    });
+  }
+
+  forgetVisits(): void {
+    if (this.exists) this.write(() => this.history.forget());
+  }
+
+  /** When `forgetVisits` next has something to do. Null: never, as it stands. */
+  forgetVisitsAt(): number | null {
+    return this.exists ? this.history.forgetAt() : null;
   }
 
   /** `notify` says to email the admins: for a request that is new, and within the day's emails. */
@@ -337,7 +373,11 @@ export class Family {
   }
 
   removeChild(id: number): boolean {
-    return this.write(() => this.rows('DELETE FROM person WHERE id = ? AND is_child = 1 RETURNING id', id).length > 0);
+    return this.write(() => {
+      if (!this.rows('DELETE FROM person WHERE id = ? AND is_child = 1 RETURNING id', id).length) return false;
+      this.history.sweep();
+      return true;
+    });
   }
 
   /** After Postgres has let them go, or their next page would make it again. */
@@ -455,6 +495,10 @@ export class Family {
       'INSERT INTO person (player_key, is_child, adult_id, nickname, avatar, color, last_changed_ms) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id',
       buffer(person.playerKey), adultId === null ? 1 : 0, adultId, person.name, person.avatar, person.color, this.now(),
     )[0]!.id as number;
+  }
+
+  private isChild(id: number) {
+    return this.rows('SELECT 1 FROM person WHERE id = ? AND is_child = 1', id).length > 0;
   }
 
   private isRemoved(adultId: number) {
