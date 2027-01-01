@@ -9,6 +9,5 @@ it('shows an adult’s message as they typed it, never as markup', async () => {
   const quote = root.querySelector('blockquote')!;
   await vi.waitFor(() => expect(quote.textContent).toBe(message));
   expect(quote.childElementCount).toBe(0);
-  expect(root.querySelector('.asked')!.textContent).toContain(message);
   expect(root.querySelector('b, img')).toBeNull();
 });

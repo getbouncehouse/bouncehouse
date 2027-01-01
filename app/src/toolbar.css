@@ -59,6 +59,7 @@ html, body, #root { margin: 0; height: 100%; overflow: hidden; background: var(-
 button { font: inherit; color: inherit; cursor: pointer; }
 .icon { width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; font-size: 17px; }
 .icon:hover:enabled { background: var(--line); }
+.icon .home-icon { display: block; width: 16px; height: 16px; margin: auto; }
 .icon:disabled { opacity: 0.35; cursor: default; }
 .save { flex: none; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); white-space: nowrap; }
 .save:hover { background: var(--line); }

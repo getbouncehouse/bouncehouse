@@ -505,7 +505,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       blockIds: list(input.blockIds, MOST_BLOCKS, (id) => number(id)),
     }));
     if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
-    if (answer.state === 'full') throw new Refused(429, `You’ve asked for ${MOST_WAITING} pages. Wait for an adult to answer.`);
+    if (answer.state === 'full') throw new Refused(429, `You’ve asked for ${MOST_WAITING} pages. Wait for a grown-up to answer.`);
     // The ask stands without its email: an adult sees it on their page.
     if (answer.notify) {
       const { services } = c.var;

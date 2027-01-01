@@ -7,6 +7,7 @@ import { ISSUES, TEMPORARY_TITLE, copyText, noticeTitle, padsHint, problemTitle 
 import { barAtBottom, numbered, openPanes, paneLetter, paneText, paneTitle, splitOf, thePane } from './split';
 import { Empty, Joining } from './family/Family';
 import { History } from './History';
+import { HOME, HOME_ICON } from './icons';
 import { Titlebar, thisPlatform, type Platform } from './Titlebar';
 import {
   addApp,
@@ -548,8 +549,8 @@ function AddressBar({ pane, split, state, person, shared, onPrompt, onPeople }: 
         ‹
       </button>
       {person?.hasHistory && (
-        <button type="button" className="icon" title="See your activities" disabled={isStartPage(url)} onClick={() => void openStart(pane).catch((e: unknown) => setError(String(e)))}>
-          ⌂
+        <button type="button" className="icon" aria-label={HOME} title={HOME} disabled={isStartPage(url)} onClick={() => void openStart(pane).catch((e: unknown) => setError(String(e)))}>
+          <span dangerouslySetInnerHTML={{ __html: HOME_ICON }} />
         </button>
       )}
       <button type="button" className="icon" title="Reload" onClick={() => paneHistory(pane, 'reload')}>

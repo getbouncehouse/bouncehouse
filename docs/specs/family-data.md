@@ -386,7 +386,7 @@ Source of truth: `RulesPage` in `server/src/Rules.tsx`; `RuleBook` in `server/wo
 - **Must apply a change of mode or rule at the computer's next sync, to the pages already open too.** One that was blocked and no longer is opens by itself.
 - **Must go on applying the last rules with no internet.**
 - **Never let a rule turn off kid safe**: an activity opens nothing that kid safe blocks.
-- **Must show the child `app/blocked.html` in its place**, with the adult's message, a way back, and in either mode an "Ask" button. Kid safe's own reasons have no such button.
+- **Must show the child `app/blocked.html` in its place**, with the adult's message, a way back, and in either mode a button that asks for it, gone while an adult has yet to answer. Kid safe's own reasons have no such button.
 - **Must read what that page is about from the webview's address, and check it against the rules again**, for the message and for an ask: any site can open that page with anything in its address.
 - **Must record each blocked page**, kid safe's included: the child, the moment, the page, the activity they were in, and why. The same page again within 10 minutes raises the count of the first. **Never record one because the filter can't be reached.**
 - **Must keep the host of a blocked sign-in page as its URL**, such as `https://accounts.google.com/`, so that an adult can allow that host and not its whole site.

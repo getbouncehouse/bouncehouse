@@ -71,13 +71,13 @@ export const AnAdultAnswered: Story = {
   },
   play: async ({ canvas }) => {
     await expect(await canvas.findByRole('link', { name: 'youtube.com' })).toBeVisible();
-    await expect(canvas.getByText('An adult said no to roblox.com: “After homework. Promise!”')).toBeVisible();
+    await expect(canvas.getByText('A grown-up said no to roblox.com: “After homework. Promise!”')).toBeVisible();
   },
 };
 
 export const NothingYet: Story = {
   args: { activities: [] },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByText(/An adult in your family can give you activities/)).toBeVisible();
+    await expect(await canvas.findByText(/A grown-up in your family can give you activities/)).toBeVisible();
   },
 };

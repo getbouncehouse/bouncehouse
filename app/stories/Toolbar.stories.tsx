@@ -512,7 +512,7 @@ export const StarWithoutTheInternet: Story = {
 export const NoStarInPlayroom: Story = {
   parameters: backend({ state: playing(null) }),
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByTitle('See your activities'));
+    await userEvent.click(await canvas.findByTitle('Pick something else'));
     await expect(canvas.queryByRole('button', { name: /star/i })).toBeNull();
   },
 };

@@ -2,6 +2,8 @@
 // activities, and in Adventure their favorites, and what an adult answered.
 // Each is a button or a link, so a pad that is the pane's mouse works them.
 
+import { icon, type IconName } from './icons';
+
 /** As app/src-tauri/src/start.rs tells it. */
 export interface Start {
   isPlayroom: boolean;
@@ -22,8 +24,26 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   return made;
 }
 
-function group(name: string, tiles: HTMLElement[]) {
-  const section = el('section', {}, el('h2', { textContent: name }), el('div', { className: 'tiles' }, ...tiles));
+/** An icon, as an element. */
+function picture(name: IconName) {
+  const made = document.createElement('template');
+  made.innerHTML = icon(name);
+  return made.content.firstElementChild!;
+}
+
+/** White text reads on each. */
+const COLORS = ['#2f7d4f', '#a85a14', '#4b5fc4', '#8a4bb0', '#1f7485', '#b83a5e'];
+
+/** A tile's first letter, in a color that is always the same for its name. */
+function letter(name: string) {
+  const made = el('i', { textContent: [...name.trim()][0]?.toUpperCase() ?? '' });
+  made.setAttribute('aria-hidden', 'true');
+  made.style.background = COLORS[[...name].reduce((sum, one) => (sum * 31 + one.codePointAt(0)!) % 9973, 7) % COLORS.length]!;
+  return made;
+}
+
+function group(name: string, shows: IconName, tiles: HTMLElement[]) {
+  const section = el('section', {}, el('h2', {}, picture(shows), name), el('div', { className: 'tiles' }, ...tiles));
   section.setAttribute('aria-label', name);
   return section;
 }
@@ -43,15 +63,15 @@ export function showStart(root: HTMLElement, backend: StartBackend): () => Promi
     error.setAttribute('role', 'alert');
     const answers = start.answers.map(({ url, site, isAllowed, message }) =>
       isAllowed
-        ? el('p', {}, 'You can open ', el('a', { href: url, title: url, textContent: site }), ' now.')
-        : el('p', { title: url }, `An adult said no to ${site}${message ? `: “${message}”` : '.'}`));
+        ? el('p', {}, picture('yes'), el('span', {}, 'You can open ', el('a', { href: url, title: url, textContent: site }), ' now.'))
+        : el('p', { title: url }, picture('no'), el('span', { textContent: `A grown-up said no to ${site}${message ? `: “${message}”` : '.'}` })));
     if (answers.length) root.append(el('div', { className: 'answers' }, ...answers));
     const open = (id: number) => void backend.open(id).catch((e: unknown) => (error.textContent = String(e)));
     if (start.activities.length)
-      root.append(group('Activities', start.activities.map(({ id, name }) => el('button', { type: 'button', textContent: name, onclick: () => open(id) }))));
-    else if (start.isPlayroom) root.append(el('p', { className: 'none' }, 'An adult in your family can give you activities from their phone.'));
+      root.append(group('Activities', 'activities', start.activities.map(({ id, name }) => el('button', { type: 'button', onclick: () => open(id) }, letter(name), el('span', { textContent: name })))));
+    else if (start.isPlayroom) root.append(el('p', { className: 'none' }, 'A grown-up in your family can give you activities from their phone.'));
     if (start.favorites.length)
-      root.append(group('Favorites', start.favorites.map(({ url, name, site }) => el('a', { href: url, title: url }, el('span', { textContent: name }), ...(name === site ? [] : [el('small', { textContent: site })])))));
+      root.append(group('Favorites', 'star', start.favorites.map(({ url, name, site }) => el('a', { href: url, title: url }, letter(name), el('span', { textContent: name }), ...(name === site ? [] : [el('small', { textContent: site })])))));
     root.append(error);
   };
   void refresh();
