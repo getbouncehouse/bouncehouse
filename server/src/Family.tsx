@@ -193,7 +193,7 @@ function YourFamily(shared: Shared) {
       <h1>Your family</h1>
       {family.asks.map((ask) => {
         const child = family.children.find((one) => one.id === ask.childId);
-        return child && <AskCard key={ask.id} ask={ask} child={child} onPress={() => setView({ on: 'ask', id: ask.id })} />;
+        return child && <AskCard key={ask.id} {...forms} ask={ask} child={child} children={family.children} more={() => setView({ on: 'ask', id: ask.id })} />;
       })}
       {family.requests.map(({ id, name, email, computer }) => (
         <section key={id} className="asked" aria-label={`A profile for ${name}?`}>

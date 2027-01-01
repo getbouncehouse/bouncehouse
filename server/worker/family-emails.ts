@@ -40,14 +40,18 @@ export const invitationEmail = (t: { from: string; origin: string; to: string; b
     ignore: 'You can ignore this email. Nothing happens unless you accept.',
   });
 
-/** To every adult, when a child asks for a page. Which one is only on their phone's page. */
-export const askEmail = (t: { from: string; origin: string; to: string; child: string; computer: string }) =>
+/**
+ * To every adult, when a child asks for a page. It names the site, and not in
+ * what a locked phone shows. The page's whole address, which can say much more,
+ * is only on the phone's page, as an email outlives the ask.
+ */
+export const askEmail = (t: { from: string; origin: string; to: string; child: string; site: string; computer: string }) =>
   message({
     from: t.from,
     to: [t.to],
     subject: `A child asked to open something on ${APP}`,
-    heading: `${t.child} asked for a page`,
-    how: `They asked on ${t.computer}. See what it is, and say yes or no.`,
+    heading: `${t.child} asked to open ${t.site}`,
+    how: `They asked on ${t.computer}. See which page, and say yes or no.`,
     link: `${t.origin}/`,
     label: 'Answer',
     unasked: 'Not now?',

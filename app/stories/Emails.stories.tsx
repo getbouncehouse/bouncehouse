@@ -111,7 +111,7 @@ export const InvitationPlainText: Story = { args: { ...invitation, part: 'text' 
 const asked = { ...ours, to: 'dana@example.com', computer: 'Living room PC' };
 export const ChildAskedFor: Story = { args: requestEmail({ ...asked, name: 'Leo', email: null }) };
 export const AdultAskedFor: Story = { args: { ...requestEmail({ ...asked, name: 'Alex', email: 'alex@example.com' }), width: 375 } };
-/** To every adult. It never names the page. */
-const askedToOpen = askEmail({ ...ours, to: 'dana@example.com', child: 'Mia', computer: 'Living room PC' });
+/** To every adult. It names the site, and never the page. */
+const askedToOpen = askEmail({ ...ours, to: 'dana@example.com', child: 'Mia', site: 'roblox.com', computer: 'Living room PC' });
 export const PageAskedFor: Story = { args: askedToOpen };
 export const PageAskedForPhoneDark: Story = { args: { ...askedToOpen, width: 375, appearance: 'dark' } };

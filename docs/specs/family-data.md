@@ -422,12 +422,12 @@ Source of truth: `instead_of` and `apply` in `app/src-tauri/src/blocked.rs`; `op
 `POST /api/computer/asks` sends the page, the activity the child is in and every block that covers the page, which the computer works out. An adult's phone lists what is waiting, and any adult answers with `POST /api/family/asks/:id`: the first answer stands.
 
 - **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing, and names the blocks there are now. Each ask is deleted after 7 days, and its page if nothing else names it, by the same alarm as a visit.
-- **Must email every adult of the family when a child asks**, at most once an hour for each child, and never name the page or its site.
+- **Must email every adult of the family when a child asks**, at most once an hour for each child, naming the site, outside the subject and preview line, and never the page (rationale).
 - **Must offer, to a child in Playroom, the hosts lately blocked in the same activity** along with the page, to allow together: a site that signs in through another needs both.
 - **Must make a yes open the page**, whatever rules cover it. When blocks do, the phone names them all, and not only the one that won, and offers two answers:
   - **This page alone**: an activity of the child's own gains it, and a block of the child's own on exactly this page is removed. Nothing is narrower, so it opens. **Never offer it for a blocked sign-in page that a block on a path covers**: only its host was kept, which is wider.
   - **Remove the blocks**, all of them, for whoever each is for. In Playroom the place the adult picks is added to an activity too, or no rule would name the page.
-- **Must otherwise add what is allowed to the activity the child was in, for everyone who has it**, and say so on the button. Asked from outside any activity, it makes a new one, for that child unless the adult picks every child.
+- **Must otherwise put what is allowed in an activity of its own**, named after the site, for that child unless the adult picks every child. Another page of the site joins it. **May add it to the activity the child was in** only when the adult picks so (rationale).
 
 ```sql
 CREATE TABLE ask (

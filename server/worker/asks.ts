@@ -51,6 +51,8 @@ export type Answer =
       also: string[];
       /** Whether an activity this makes is for every child. */
       everyone: boolean;
+      /** Put it in the activity the child was in, for everyone who has that. Otherwise in one of its own, named after the site. */
+      join: boolean;
     };
 
 type Rows = (query: string, ...values: SqlValue[]) => Record<string, unknown>[];
@@ -148,14 +150,15 @@ export class Asks {
     const page = placeOf(url)!;
     const made = { name: site, startUrl: url };
     if (answer.alone) {
-      const own = activity !== null && this.isOwn(activity, child) ? activity : this.ownNamed(child, site);
+      const own = answer.join && activity !== null && this.isOwn(activity, child) ? activity : this.named(site, child);
       const added = this.gain(own, { ...made, places: [page, ...answer.also], children: [child] });
       if (added !== 'ok') return added;
       this.book.removeOwnBlock(child, page);
     } else {
       // Elsewhere no rule needs to name it.
       if (ask.mode === MODE.playroom) {
-        const added = this.gain(activity, { ...made, places: [answer.place ?? page, ...answer.also], children: answer.everyone ? null : [child] });
+        const into = answer.join && activity !== null ? activity : this.named(site, answer.everyone ? null : child);
+        const added = this.gain(into, { ...made, places: [answer.place ?? page, ...answer.also], children: answer.everyone ? null : [child] });
         if (added !== 'ok') return added;
       }
       for (const { block_id } of this.rows('SELECT block_id FROM ask_block WHERE ask_id = ?', id)) this.book.removeBlock(block_id as number);
@@ -180,9 +183,10 @@ export class Asks {
     return whose.length === 1 && whose[0]!.person_id === child;
   }
 
-  /** The child's own activity of a name, so that two pages of a site share a tile. */
-  private ownNamed(child: number, name: string): number | null {
-    const found = this.book.all().activities.find((one) => one.name === name && one.children?.length === 1 && one.children[0] === child);
+  /** The activity of a name that is only this child's, or with null every child's, so that two pages of a site share a tile. */
+  private named(name: string, child: number | null): number | null {
+    const isTheirs = (children: number[] | null) => (child === null ? children === null : children?.length === 1 && children[0] === child);
+    const found = this.book.all().activities.find((one) => one.name === name && isTheirs(one.children));
     return found?.id ?? null;
   }
 

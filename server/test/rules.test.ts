@@ -141,19 +141,27 @@ function asked(mode: 1 | 2, from: 'activity' | 'nowhere', blocks: [place: string
   };
   return { one, token, sync, mia, leo, ask, asks, rules };
 }
-const yes = { yes: true as const, alone: false, place: null, also: [], everyone: false };
+const yes = { yes: true as const, alone: false, place: null, also: [], everyone: false, join: false };
 
-test('a yes with no blocks adds the place to the activity the child was in, for everyone, or makes one', () => {
+test('a yes with no blocks adds the place to an activity named after the site, or to the one the child was in if the adult says so', () => {
   const shared = asked(MODE.playroom, 'activity', []);
   expect(shared.asks()).toMatchObject([{ childId: shared.mia, url: 'https://a.example/x/y?b=2&a=1', activity: { name: 'Poki', isOwn: false }, blocks: [], lately: [] }]);
-  expect(shared.one.answerAsk(1, { ...yes, place: 'a.example', also: ['login.example'] })).toBe('ok');
+  expect(shared.one.answerAsk(1, { ...yes, place: 'a.example', also: ['login.example'], join: true })).toBe('ok');
   expect(shared.rules().activities).toEqual([{ name: 'Poki', places: ['a.example', 'login.example', 'poki.com'], children: null }]);
   expect(shared.asks()).toEqual([]);
   expect(shared.one.answerAsk(1, { yes: false, message: null })).toBe('gone');
   for (const everyone of [false, true]) {
-    const alone = asked(MODE.playroom, 'nowhere', []);
-    alone.one.answerAsk(1, { ...yes, everyone });
-    expect(alone.rules().activities).toEqual([{ name: 'a.example', places: ['a.example/x/y?a=1&b=2'], children: everyone ? null : [alone.mia] }]);
+    for (const from of ['nowhere', 'activity'] as const) {
+      const apart = asked(MODE.playroom, from, []);
+      apart.one.answerAsk(1, { ...yes, everyone });
+      const made = { name: 'a.example', places: ['a.example/x/y?a=1&b=2'], children: everyone ? null : [apart.mia] };
+      const poki = { name: 'Poki', places: ['poki.com'], children: null };
+      expect(apart.rules().activities).toEqual(from === 'activity' ? [poki, made] : [made]);
+      // Another page of the site shares its tile.
+      apart.ask('https://a.example/z');
+      apart.one.answerAsk(2, { ...yes, everyone });
+      expect(apart.rules().activities.at(-1)).toEqual({ ...made, places: [...made.places, 'a.example/z'] });
+    }
   }
 });
 
