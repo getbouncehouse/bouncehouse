@@ -71,14 +71,21 @@ const blockedFor = ({ blocks }: Ask, child: Child, children: Child[]) =>
 /** Says what goes when an ask's blocks do. */
 const allowAll = (ask: Ask, child: Child, children: Child[]) =>
   `Allow all of ${ask.blocks.length === 1 ? shown(ask.blocks[0]!.place) : 'these pages'} for ${blockedFor(ask, child, children)}`;
-/** What blocked the page is gone since the child asked, so it opens, and no answer would stop it. */
-const opensNow = ({ blocks }: Ask, child: Child) => !blocks.length && child.mode === MODE.adventure;
+/**
+ * No block it met is left, so it may open already. Or it may not: an ask names
+ * no block made after it, and only a computer knows what covers a page.
+ */
+const mayOpen = ({ blocks }: Ask, child: Child) => !blocks.length && child.mode === MODE.adventure;
+
+/** What a no does. */
+const refusal = (ask: Ask, child: Child) => (mayOpen(ask, child) ? `Tell ${child.name} no` : 'Keep it blocked');
 
 /** The yeses that need no more than a press. Each is only for the child, unless its label says otherwise. */
 function quickYeses(ask: Ask, child: Child, children: Child[]): [label: string, answer: Yes][] {
   const isPlayroom = child.mode === MODE.playroom;
   if (!ask.blocks.length) {
-    if (!isPlayroom) return [['Allow', YES]];
+    // So that it opens past a block made since, too.
+    if (!isPlayroom) return [['Allow this page', { ...YES, alone: true }]];
     const choices = placesFor(ask.url, ask.site);
     return [...new Set([choices[0]!, choices.at(-1)!])].map(({ what, place }) => [what === 'page' ? 'Allow this page' : `Allow all of ${shown(place)}`, { ...YES, place }]);
   }
@@ -96,14 +103,14 @@ export const AskCard = ({ ask, child, children, busy, change, more }: Omit<FormP
   <section className="asked" aria-label={`${child.name} asks for a page`}>
     <strong>{child.name} asks to open {ask.site}</strong>
     <p><a className="address" href={ask.url} target="_blank" rel="noreferrer noopener">{ask.url}</a></p>
-    {opensNow(ask, child) && <p>What blocked it when {child.name} asked is gone.</p>}
+    {mayOpen(ask, child) && <p>What blocked it when {child.name} asked is gone, so it may open already.</p>}
     <div className="actions">
       {quickYeses(ask, child, children).map(([label, answer]) => (
         <button key={label} className="primary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, answer))}>{label}</button>
       ))}
-      {!opensNow(ask, child) && <button className="secondary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, { yes: false, message: null }))}>Keep it blocked</button>}
+      <button className="secondary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, { yes: false, message: null }))}>{refusal(ask, child)}</button>
     </div>
-    {!opensNow(ask, child) && <button className="link" onClick={more}>More choices</button>}
+    <button className="link" onClick={more}>More choices</button>
   </section>
 );
 
@@ -124,11 +131,11 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
   if (step === 'keep')
     return (
       <>
-        <h1>Keep this page blocked</h1>
+        <h1>{refusal(ask, child)}</h1>
         <form onSubmit={submit(() => answer({ yes: false, message: message.trim() || null }))}>
           <label htmlFor="message">Tell {child.name} why, if you like</label>
           <input id="message" maxLength={200} value={message} onChange={(event) => setMessage(event.target.value)} />
-          <button className="primary" disabled={busy}>Keep it blocked</button>
+          <button className="primary" disabled={busy}>{refusal(ask, child)}</button>
           <button type="button" className="secondary" disabled={busy} onClick={() => setStep('answer')}>Back</button>
         </form>
       </>
@@ -151,7 +158,7 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
       <p>A site may need another one, such as to sign in.</p>
     </fieldset>
   );
-  const keep = !opensNow(ask, child) && <button type="button" className="secondary" disabled={busy} onClick={() => setStep('keep')}>Keep it blocked and say why</button>;
+  const keep = <button type="button" className="secondary" disabled={busy} onClick={() => setStep('keep')}>{refusal(ask, child)} and say why</button>;
 
   if (blocks.length > 0 && step === 'answer') {
     return (
@@ -180,11 +187,11 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
   }
   const joins = join && ask.activity !== null;
   const picked = choices.find((choice) => choice.place === place)!;
-  const what = !isPlayroom ? 'it' : picked.what === 'page' ? 'this page' : `${WHAT[picked.what].toLowerCase()} ${shown(place)}`;
+  const what = !isPlayroom || picked.what === 'page' ? 'this page' : `${WHAT[picked.what].toLowerCase()} ${shown(place)}`;
   return (
     <>
       {page}
-      <form onSubmit={submit(() => answer(isPlayroom ? { ...YES, place, also, everyone: !joins && everyone, join: joins } : YES))}>
+      <form onSubmit={submit(() => answer(isPlayroom ? { ...YES, place, also, everyone: !joins && everyone, join: joins } : { ...YES, alone: true }))}>
         {isPlayroom && (
           <fieldset>
             <legend>Allow</legend>

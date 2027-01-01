@@ -186,6 +186,15 @@ test('a yes to this page alone gives the child an activity with it, and only the
   }
 });
 
+test('a yes to this page names it past a block the ask never heard of', () => {
+  const { one, asks, rules, mia } = asked(MODE.adventure, 'nowhere', [['a.example', false]]);
+  one.removeBlock(one.rules().blocks[0]!.id);
+  one.saveBlock({ personId: null, place: 'a.example/x', message: null });
+  expect(asks()[0]!.blocks).toEqual([]);
+  expect(one.answerAsk(1, { ...yes, alone: true })).toBe('ok');
+  expect(rules()).toEqual({ activities: [{ name: 'a.example', places: ['a.example/x/y?a=1&b=2'], children: [mia] }], blocks: ['a.example/x'] });
+});
+
 test('a yes that removes the blocks removes them all, and in Playroom an activity names the place', () => {
   const blocks: [string, boolean][] = [['a.example', false], ['a.example/x', true], ['a.example/x', false]];
   const adventure = asked(MODE.adventure, 'nowhere', blocks);
