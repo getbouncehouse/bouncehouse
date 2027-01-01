@@ -60,12 +60,13 @@ test('migrations and the Worker must reach one database, uncached, migrations di
 });
 
 test('a provider needs both its secrets', () => {
-  const always = ['AUTH_SECRET', 'POSTMARK_SERVER_TOKEN'];
+  const always = ['AUTH_SECRET', 'HISTORY_SECRET', 'POSTMARK_SERVER_TOKEN'];
   checkSecrets(always);
   checkSecrets([...always, 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']);
   assert.throws(() => checkSecrets([...always, 'GOOGLE_CLIENT_ID']), /no GOOGLE_CLIENT_SECRET/);
   assert.throws(() => checkSecrets([...always, 'APPLE_CLIENT_SECRET']), /no APPLE_CLIENT_ID/);
-  assert.throws(() => checkSecrets(['AUTH_SECRET']), /POSTMARK/);
+  assert.throws(() => checkSecrets(['AUTH_SECRET', 'HISTORY_SECRET']), /POSTMARK/);
+  assert.throws(() => checkSecrets(['AUTH_SECRET', 'POSTMARK_SERVER_TOKEN']), /HISTORY_SECRET/);
 });
 
 test('the live check fails for another revision, database or manifest', async () => {

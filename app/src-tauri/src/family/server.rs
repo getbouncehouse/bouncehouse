@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
-use bounce_store::{FamilyLook, FamilyPerson, Membership};
+use bounce_store::{FamilyLook, FamilyPerson, Membership, UnsentVisit};
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -174,6 +174,8 @@ pub struct Synced {
     /// What this computer is called.
     pub name: String,
     pub people: Vec<FamilyPerson>,
+    /// Whether the server keeps the family's history.
+    pub keeps_history: bool,
     pub zones: Vec<(i64, String)>,
     pub heard: Heard,
 }
@@ -289,7 +291,13 @@ impl Server {
         let asked_ms = timer_ms();
         let answer = self.ask(Method::POST, "sync", token, Some(with_system(json!({ "familyId": family, "changed": changed })))).await?;
         let (zones, heard) = time(&answer, asked_ms)?;
-        Ok(Synced { name: field(&answer, "name")?, people: people(field(&answer, "people")?)?, zones, heard })
+        Ok(Synced { name: field(&answer, "name")?, people: people(field(&answer, "people")?)?, keeps_history: field(&answer, "keepsHistory")?, zones, heard })
+    }
+
+    /// Sends visits, as far as each has counted. Sending one again changes nothing.
+    pub async fn send_visits(&self, token: &Token, family: i64, visits: &[UnsentVisit]) -> Answer<()> {
+        let visits: Value = visits.iter().map(wire_visit).collect();
+        self.ask(Method::POST, "history", token, Some(json!({ "familyId": family, "visits": visits }))).await.map(drop)
     }
 
     /// Asks the family's admins to add someone: a child, or an adult by their address.
@@ -310,6 +318,13 @@ impl Server {
         let answer = self.ask(Method::POST, "openings/check", token, Some(json!({ "familyId": family, "code": code }))).await?;
         if field::<String>(&answer, "state")? == "open" { Ok(Some(field(&answer, "personId")?)) } else { Ok(None) }
     }
+}
+
+fn wire_visit(v: &UnsentVisit) -> Value {
+    json!({
+        "id": v.id, "personId": v.person, "startedMs": v.started_ms, "lastMs": v.last_ms, "activeMs": v.active_ms, "unsharedMs": v.unshared_ms,
+        "site": v.site, "url": v.url, "title": v.title,
+    })
 }
 
 /// `body`, saying what this computer runs.

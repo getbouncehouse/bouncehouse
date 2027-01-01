@@ -37,13 +37,15 @@ export function nodeStorage(path = ':memory:'): FamilyStorage {
 }
 
 /** The local server's families, one file each in `directory`. */
-export function localFamilies(directory: string): (id: number) => RemoteFamily {
+export function localFamilies(directory: string, secret: string): (id: number) => RemoteFamily {
   mkdirSync(directory, { recursive: true });
   const open = new Map<number, RemoteFamily>();
   return (id) => {
     let family = open.get(id);
     if (!family) {
-      const here = new Family(nodeStorage(`${directory}/${id}.sqlite`));
+      const here = new Family(nodeStorage(`${directory}/${id}.sqlite`), Date.now, secret);
+      // In production, an alarm's work.
+      here.forgetVisits();
       family = new Proxy({} as RemoteFamily, {
         get: (_, method: keyof RemoteFamily) => async (...args: unknown[]) =>
           (here[method] as (...args: unknown[]) => unknown).apply(here, args),

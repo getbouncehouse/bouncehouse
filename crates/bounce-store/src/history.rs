@@ -28,6 +28,21 @@ pub(crate) fn sweep(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// A visit as the server is sent it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsentVisit {
+    pub id: i64,
+    /// The family's number for the child.
+    pub person: i64,
+    pub started_ms: i64,
+    pub last_ms: i64,
+    pub active_ms: i64,
+    pub unshared_ms: i64,
+    pub site: String,
+    pub url: Option<String>,
+    pub title: Option<String>,
+}
+
 impl Store {
     /// Where the family was, from each moment. Empty before this computer joins one.
     pub fn time_zones(&self) -> Result<Vec<(i64, String)>> {
@@ -95,6 +110,39 @@ impl Store {
         };
         tx.commit()?;
         Ok(number)
+    }
+
+    /// Visits with time the server has not been sent, oldest first.
+    pub fn unsent_visits(&self, most: usize) -> Result<Vec<UnsentVisit>> {
+        let mut query = self.conn.prepare(
+            "SELECT visit.id, person.family_person_id, started_ms, last_ms, active_ms, unshared_ms, domain, url, title
+             FROM visit JOIN person ON person.id = visit.person_id JOIN page ON page.id = page_id JOIN site ON site.id = site_id
+             WHERE active_ms > sent_ms AND family_person_id IS NOT NULL ORDER BY visit.id LIMIT ?1",
+        )?;
+        let rows = query.query_map([most as i64], |r| {
+            Ok(UnsentVisit {
+                id: r.get(0)?,
+                person: r.get(1)?,
+                started_ms: r.get(2)?,
+                last_ms: r.get(3)?,
+                active_ms: r.get(4)?,
+                unshared_ms: r.get(5)?,
+                site: r.get(6)?,
+                url: r.get(7)?,
+                title: r.get(8)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Marks each visit sent as far as it was, which may be less than it has counted since.
+    pub fn sent_visits(&mut self, sent: &[UnsentVisit]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for visit in sent {
+            tx.execute("UPDATE visit SET sent_ms = max(sent_ms, ?2) WHERE id = ?1", [visit.id, visit.active_ms])?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Forgets every visit that began before a moment, and what only it named.
@@ -169,6 +217,28 @@ mod tests {
         let mut alone = Store::open_in_memory().unwrap();
         let id = alone.people().unwrap()[0].id;
         assert_eq!(alone.keep_visit(&visit(id, None, 1), None).unwrap(), None);
+    }
+
+    #[test]
+    fn a_visit_is_sent_until_the_server_has_all_of_it() {
+        let (mut store, [_, mia, sam]) = family();
+        let mut first = visit(mia, Some("https://poki.com/t"), 1_000);
+        let number = store.keep_visit(&first, None).unwrap();
+        store.keep_visit(&visit(sam, None, 2_000), None).unwrap();
+        let sent = store.unsent_visits(10).unwrap();
+        // By the family's number for each child, not this computer's.
+        assert_eq!(sent.iter().map(|v| (v.person, v.url.as_deref())).collect::<Vec<_>>(), [(2, Some("https://poki.com/t")), (3, None)]);
+        assert_eq!(store.unsent_visits(1).unwrap(), sent[..1]);
+        // It counted on while that was on its way.
+        (first.last_ms, first.active_ms) = (9_000, 8_000);
+        store.keep_visit(&first, number).unwrap();
+        store.sent_visits(&sent).unwrap();
+        let rest = store.unsent_visits(10).unwrap();
+        assert_eq!(rest.iter().map(|v| (v.id, v.active_ms)).collect::<Vec<_>>(), [(sent[0].id, 8_000)]);
+        store.sent_visits(&rest).unwrap();
+        // A late answer to the first takes nothing back.
+        store.sent_visits(&sent).unwrap();
+        assert!(store.unsent_visits(10).unwrap().is_empty());
     }
 
     #[test]

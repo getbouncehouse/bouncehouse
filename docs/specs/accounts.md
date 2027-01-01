@@ -45,7 +45,7 @@ Source of truth: `.github/workflows/server-production.yml`; `preflight` and `smo
 
 ### One-time setup
 
-- **The Worker's secrets**, set with `wrangler secret put` and never in GitHub: `AUTH_SECRET`, `POSTMARK_SERVER_TOKEN`, and `<PROVIDER>_CLIENT_ID` and `<PROVIDER>_CLIENT_SECRET` for each provider. A provider's callback is `https://bouncehou.se/api/auth/callback/<provider>`.
+- **The Worker's secrets**, set with `wrangler secret put` and never in GitHub: `AUTH_SECRET`, `HISTORY_SECRET`, `POSTMARK_SERVER_TOKEN`, and `<PROVIDER>_CLIENT_ID` and `<PROVIDER>_CLIENT_SECRET` for each provider. A provider's callback is `https://bouncehou.se/api/auth/callback/<provider>`. **Never change `HISTORY_SECRET`, and must keep it in a password manager**: no family's history opens without it (`docs/specs/family-data.md` -> "Who can read it").
 - **The Cloudflare account's `workers.dev` name**, `bouncehouse`: Cloudflare refuses a Worker with a Durable Object until the account has one. Nothing is served there.
 - **The `server-production` environment** admits only `main` and needs an admin's approval, which admins can't bypass. Its secrets are `DATABASE_URL`; `CLOUDFLARE_API_TOKEN`, which may edit Workers and the `bouncehou.se` zone's routes, and read Hyperdrive; and `BACKUP_AGE_IDENTITY`, from `age-keygen -pq`. **Must keep that key in a password manager too**: GitHub never shows it again, and no backup opens without it.
 - **The `server-release-tag` environment** admits only `main`. It holds the tagger App's `SERVER_TAG_APP_CLIENT_ID` variable and `SERVER_TAG_APP_PRIVATE_KEY` secret.

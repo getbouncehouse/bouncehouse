@@ -93,6 +93,7 @@ export async function start(enabled: readonly Ours[] = ours, files: Record<strin
     APP_ORIGIN: origin,
     BUILD_SHA: 'a'.repeat(40),
     AUTH_SECRET: 'a-test-secret-with-at-least-32-characters',
+    HISTORY_SECRET: 'another-test-secret-with-at-least-32-characters',
     EMAIL_FROM: 'Bounce House <signin@bouncehou.se>',
     POSTMARK_SERVER_TOKEN: 'test-token',
   };

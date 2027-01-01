@@ -1,6 +1,6 @@
 # Family data
 
-> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history; sending and reading it, and limits, are under `## Future`.
+> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server; the screens that read it, and limits, are under `## Future`.
 > - Owns what a family's computers and server store about its people, devices, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
@@ -143,7 +143,7 @@ Source of truth: `site_of` in `crates/bounce-history/src/site.rs`.
 
 ## History
 
-Only a child of a family has history. A **visit** is a child on one page, from when its address shows until it changes. The computer it happened on is the only one that writes it, so nothing merges (rationale). Nothing is sent anywhere yet ("Keeping history on the server").
+Only a child of a family has history. A **visit** is a child on one page, from when its address shows until it changes. The computer it happened on is the only one that writes it, so nothing merges (rationale). Each is sent to the server ("Keeping history on the server").
 
 - **Never record an adult**, on their computer either. Before a computer joins a family it records nobody, since nobody has said who is a child.
 - **Must keep the full URL and title**, so that an adult can see patterns inside a site and give a child room to explore.
@@ -197,20 +197,89 @@ Two visits of one child may start in the same millisecond, as in two panes at mi
 
 Every total is a sum over visits: `active_ms` for a site, `unshared_ms` for a day. Two children playing together are visits that overlap.
 
-Reserved: `sent_ms` and its index, by which the **family-data** scope under `## Future` sends.
-
 Source of truth: `Recorder` in `crates/bounce-history/src/recorder.rs`, and its tests, which run each rule on a test clock; `Page` in `crates/bounce-history/src/page.rs`; `tick` in `app/src-tauri/src/history.rs`; `keep_visit` in `crates/bounce-store/src/history.rs`.
+
+## Keeping history on the server
+
+The computer keeps raising a visit's time, and the server keeps the larger.
+
+| Call | What it does |
+|---|---|
+| `POST /api/computer/history` | Sends up to 500 visits whose time has grown, each with its number, person, site, URL and title. A computer does so with its timed sync |
+| `POST /api/computer/history/read` | One child's visits from every computer, newest first, of one site or all |
+
+- **Must let the sync answer say whether the server keeps this family's history.** A computer records either way, and once it does sends everything it has.
+- **Must make sending safe to repeat.** A computer marks as sent only the time it sent, and the server never lowers one.
+- **Must accept and drop a visit the server won't keep**, so that it never blocks the rest: of someone removed or an adult, past 13 months, more than a day ahead, or one that makes no sense.
+- **Must name a person by the family's number, a site by its domain and a page by its URL.** Each copy numbers sites and pages for itself.
+- **Must page through visits by their whole key**, never by start time alone, which would skip one of two that started together.
+- **Never keep on a computer what another one recorded.** With no internet a child sees what happened on this one.
+- **Must delete a visit after 13 months there too**, then a page and a site that nothing names, by the Durable Object's alarm, for a family that has stopped syncing.
+- **Must decide in one function whether a family's history is kept.** It says yes for every family.
+
+```sql
+CREATE TABLE history_key (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  locked BLOB NOT NULL,                          -- the family's key, locked with the Worker's secret
+  made_ms INTEGER NOT NULL
+);
+CREATE TABLE site (
+  id INTEGER PRIMARY KEY,
+  digest BLOB NOT NULL UNIQUE,                   -- of the domain
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  domain BLOB NOT NULL                           -- sealed
+);
+CREATE TABLE page (
+  id INTEGER PRIMARY KEY,
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  site_id INTEGER NOT NULL REFERENCES site (id),
+  digest BLOB NOT NULL,                          -- of the URL, or of the site alone
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  url BLOB, title BLOB,                          -- sealed; a NULL url is the site's sign-in pages
+  UNIQUE (person_id, digest)
+);
+CREATE INDEX page_site ON page (site_id, person_id);
+CREATE TABLE visit (
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  started_ms INTEGER NOT NULL,
+  device_id INTEGER NOT NULL REFERENCES device (id),
+  device_visit_id INTEGER NOT NULL,              -- that computer's own number for it
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  last_ms INTEGER NOT NULL,                      -- when it last counted
+  active_ms INTEGER NOT NULL,                    -- the time that counted
+  unshared_ms INTEGER NOT NULL,                  -- the part no other pane was already counting
+  PRIMARY KEY (person_id, started_ms, device_id, device_visit_id),
+  CHECK (unshared_ms BETWEEN 0 AND active_ms),
+  CHECK (active_ms <= last_ms - started_ms)
+) WITHOUT ROWID;
+CREATE INDEX visit_page ON visit (page_id);
+```
+
+A page keeps the site it was first sent with.
+
+Source of truth: `History` in `server/worker/history.ts`; `keepsHistory` in `server/worker/family.ts`; `planForgetting` in `server/worker/family-object.ts`; `send_history` in `app/src-tauri/src/family/mod.rs`.
+
+## Who can read it
+
+**We hold the key** to a family's history: one for each family, kept in its Durable Object and locked with `HISTORY_SECRET`, a secret of the Worker's (rationale). The server seals domains, URLs and titles with it. Without it, what is stored shows when each child was browsing, for how long, on how many sites, and the family's time zones.
+
+- **Must mark every sealed value with its key**, so that old and new can exist when the key is replaced.
+- **Never build a server feature that needs a sealed value**, other than showing it to a signed-in adult, or to a child on their computer. It would stop working the day we give up the key.
+- **Must make a `digest` with the family's key**, from what it stands for and which kind of thing that is, so that nobody without the key can guess a site and check.
+- **Never say that we cannot read a child's history**: we can.
+
+Source of truth: `HistoryKey` in `server/worker/history-key.ts`.
 
 ## Future
 
 **Scope: family-data** — in order. These are the direction, and change as each is designed.
 
-1. **History**: sending visits, a child's view of their own, an adult's on their phone, and the time zone setting.
+1. **History**: a child's view of their own, an adult's on their phone, and the time zone setting.
 2. **Activities**, with the retro player as their first user, and saves kept by site.
 3. **Limits**: allowed sites, daily limits, candy and veggies, and asking to visit.
 4. **Supervised sessions**, started from an adult's phone.
 5. **A yearly summary** of what each child played, made while its visits last.
-6. **The key to a child's history held by the family**, and not by us.
+6. **The key to a child's history held by the family**, and not by us ("The family's own key").
 7. **Time zones that change over time**, for a family who travels ("Changing the time zone").
 
 In these tables a category is 1 for candy and 2 for veggies, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
@@ -254,80 +323,27 @@ CREATE TABLE activity (
 
 - **Never delete time or saves because a site is no longer allowed.** The time was spent, and the saves return if it is allowed again.
 
-### Keeping history on the server
+### Reading history
 
-Ready to build. The computer keeps raising a visit's time, and the server keeps the larger.
-
-- **Must delete a visit after 13 months there too**, then a page and a site that nothing names, on a timer, for a family that has stopped syncing.
-- **Must show a child their own history**, the same pages and times an adult sees, and tell them there, from the first visit, that an adult can see it. They cannot delete it, and looking at it uses none of their time.
-- **Must warn an adult who picks clicking a name** that a sibling can then see that child's history.
-
-```sql
-CREATE TABLE history_key (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  locked BLOB NOT NULL,                          -- the family's key, locked with the Worker's secret
-  made_ms INTEGER NOT NULL
-);
-CREATE TABLE site (
-  id INTEGER PRIMARY KEY,
-  digest BLOB NOT NULL UNIQUE,                   -- of the domain
-  key_id INTEGER NOT NULL REFERENCES history_key (id),
-  domain BLOB NOT NULL                           -- sealed
-);
-CREATE TABLE page (
-  id INTEGER PRIMARY KEY,
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  site_id INTEGER NOT NULL REFERENCES site (id),
-  digest BLOB NOT NULL,                          -- of the URL, or of the site alone
-  key_id INTEGER NOT NULL REFERENCES history_key (id),
-  url BLOB, title BLOB,                          -- sealed; a NULL url is the site's sign-in pages
-  UNIQUE (person_id, digest)
-);
-CREATE INDEX page_site ON page (site_id, person_id);
-CREATE TABLE visit (
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  started_ms INTEGER NOT NULL,
-  device_id INTEGER NOT NULL REFERENCES device (id),
-  device_visit_id INTEGER NOT NULL,              -- that computer's own number for it
-  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
-  last_ms INTEGER NOT NULL,                      -- when it last counted
-  active_ms INTEGER NOT NULL,                    -- the time that counted
-  unshared_ms INTEGER NOT NULL,                  -- the part no other pane was already counting
-  PRIMARY KEY (person_id, started_ms, device_id, device_visit_id),
-  CHECK (unshared_ms BETWEEN 0 AND active_ms),
-  CHECK (active_ms <= last_ms - started_ms)
-) WITHOUT ROWID;
-CREATE INDEX visit_page ON visit (page_id);
-```
-
-### Sending and reading history
+Ready to build.
 
 | Call | From | What it does |
 |---|---|---|
-| `POST /api/computer/history` | A computer, each minute | Sends up to 500 visits whose time has grown, each with its number, person, site, URL and title |
-| `POST /api/computer/history/read` | A computer | The history of the child signed in to a pane, from every computer |
 | `GET /api/family/children/:id/sites?from&to` | An adult's phone | Time and visits for each site |
 | `GET /api/family/children/:id/hours?from&to` | An adult's phone | Time for each hour of each day |
 | `GET /api/family/children/:id/visits?site&before` | An adult's phone | Pages, newest first, of one site or all |
 
-- **Must let the sync answer say whether the server keeps this family's history.** A computer records either way, and once it does sends everything it has.
-- **Must make sending safe to repeat.** A computer marks as sent only the time it sent, and the server never lowers one.
-- **Must accept and drop a visit the server won't keep**, of someone removed or an adult, or past 13 months, so that it never blocks the rest.
-- **Must name a person by the family's number, a site by its domain and a page by its URL.** Each copy numbers sites and pages for itself.
+- **Must let a computer read only the child signed in to its pane**, which the computer enforces: the server knows the computer, not who is at it.
 - **Must take `from` and `to` as the family's dates**, both included.
 - **Must spread a visit's time evenly from its start to its last moment** in a report by hour.
-- **Must page through visits by their whole key**, never by start time alone, which would skip one of two that started together.
-- **Never keep on a computer what another one recorded.** With no internet a child sees what happened on this one.
+- **Must show a child their own history**, the same pages and times an adult sees, and tell them there, from the first visit, that an adult can see it. They cannot delete it, and looking at it uses none of their time.
+- **Must warn an adult who picks clicking a name** that a sibling can then see that child's history.
 
-### Who can read it
+### The family's own key
 
-Adults look mostly from a phone's browser, where a key is easily lost: Safari [deletes a site's data](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days of use without a visit. So at first **we hold the key**: one for each family, kept in its Durable Object and locked with a secret of the Worker's (rationale). The server seals domains, URLs and titles with it. The goal is that the family's devices hold it and we cannot read them, likely through a passkey. We would still see when each child was browsing, for how long, on how many sites, and the family's time zones.
+Adults look mostly from a phone's browser, where a key is easily lost: Safari [deletes a site's data](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days of use without a visit. The goal is that the family's devices hold the key and we cannot read what it seals, likely through a passkey.
 
-- **Must mark every sealed value with its key**, so that old and new can exist during the move.
-- **Never build a server feature that needs a sealed value**, other than showing it to a signed-in adult, or to a child on their computer. It would stop working the day we give up the key.
-- **Must make a `digest` with the family's key**, from what it stands for and which kind of thing that is, so that nobody without the key can guess a site and check.
 - **Must destroy the key when a family deletes its account.**
-- **Never say that we cannot read a child's history** until that is so.
 
 ### Limits
 

@@ -7,7 +7,7 @@ mod server;
 pub use server::kept_as;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,10 @@ const ASK_EVERY: Duration = Duration::from_secs(2);
 /// How long after a lost answer it is asked for again.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 const SYNC_EVERY: Duration = Duration::from_secs(60);
+/// A little less, so that each timed sync sends, and others soon after it don't.
+const SEND_AFTER: Duration = Duration::from_secs(55);
+/// Visits the server takes at once.
+const MOST_VISITS: usize = 500;
 /// A window can come to the front many times in a row: on Windows, going from
 /// one pane to another may count.
 const FRONT_AFTER: Duration = Duration::from_secs(5);
@@ -173,6 +177,8 @@ pub struct Families {
     wake: tokio::sync::Notify,
     /// When the last sync began.
     synced: Mutex<Option<Instant>>,
+    /// Whether the server said, in the last sync, that it keeps the history.
+    keeps_history: AtomicBool,
     token: Mutex<Option<Token>>,
 }
 
@@ -546,8 +552,13 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
             let attempt = shared.families.joining.load(Ordering::SeqCst);
             finish(app.clone(), shared.clone(), setup, attempt).await;
         }
+        let mut sent: Option<Instant> = None;
         loop {
             sync(&app, &shared).await;
+            if sent.is_none_or(|at| at.elapsed() >= SEND_AFTER) {
+                sent = Some(Instant::now());
+                send_history(&app, &shared).await;
+            }
             crate::erase_profile(&app, &shared).await;
             tokio::select! {
                 () = shared.families.wake.notified() => {}
@@ -572,7 +583,8 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
         (Err(e), _) | (_, Err(e)) => return log(&format!("family: no sync: {e}")),
     };
     match server.sync(&token, membership.family, &looks).await {
-        Ok(server::Synced { name, people, zones, heard }) => {
+        Ok(server::Synced { name, people, keeps_history, zones, heard }) => {
+            shared.families.keeps_history.store(keeps_history, Ordering::SeqCst);
             if let Err(e) = crate::take_people(app, shared, &name, &people, &looks) {
                 log(&format!("family: a sync was not taken: {e}"));
             }
@@ -591,6 +603,33 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
         },
         Err(Failure::Offline(_)) => {}
         Err(e) => log(&format!("family: the server refused a sync: {}", e.message())),
+    }
+}
+
+/// Sends what has counted since it was last sent. What gets no answer is sent
+/// again the next time. Never logs what it sends.
+async fn send_history<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
+    while shared.families.keeps_history.load(Ordering::SeqCst) {
+        let (Ok(membership), Ok(token), Ok(server)) = (membership(shared), shared.families.token(app), server()) else { return };
+        let visits = lock(&shared.storage.store).unsent_visits(MOST_VISITS);
+        let visits = match visits {
+            Ok(visits) if visits.is_empty() => return,
+            Ok(visits) => visits,
+            Err(e) => return log(&format!("history: what to send was not read: {e}")),
+        };
+        match server.send_visits(&token, membership.family, &visits).await {
+            Ok(()) => {
+                if let Err(e) = lock(&shared.storage.store).sent_visits(&visits) {
+                    return log(&format!("history: not marked as sent: {e}"));
+                }
+            }
+            // The next sync hears of a removal, or that the server keeps none.
+            Err(Failure::Offline(_)) => return,
+            Err(e) => return log(&format!("history: the server refused it: {}", e.message())),
+        }
+        if visits.len() < MOST_VISITS {
+            return;
+        }
     }
 }
 
