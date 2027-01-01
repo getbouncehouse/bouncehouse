@@ -51,7 +51,7 @@ export const askEmail = (t: { from: string; origin: string; to: string; child: s
     to: [t.to],
     subject: `A child asked to open something on ${APP}`,
     heading: `${t.child} asked to open ${t.site}`,
-    how: `They asked on ${t.computer}. See which page, and say yes or no.`,
+    how: `They asked on ${t.computer}. See which page, and allow or deny it.`,
     link: `${t.origin}/`,
     label: 'Answer',
     unasked: 'Not now?',

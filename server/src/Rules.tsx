@@ -70,7 +70,7 @@ function quickYeses(ask: Ask, child: Child, children: Child[]): [label: string, 
   const isPlayroom = child.mode === MODE.playroom;
   const [block] = ask.blocks;
   if (!block) {
-    if (!isPlayroom) return [['Yes', YES]];
+    if (!isPlayroom) return [['Allow', YES]];
     const choices = placesFor(ask.url, ask.site);
     return [...new Set([choices[0]!, choices.at(-1)!])].map(({ what, place }) => [what === 'page' ? 'Allow this page' : `Allow all of ${shown(place)}`, { ...YES, place }]);
   }
@@ -92,7 +92,7 @@ export const AskCard = ({ ask, child, children, busy, change, more }: Omit<FormP
       {quickYeses(ask, child, children).map(([label, answer]) => (
         <button key={label} className="primary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, answer))}>{label}</button>
       ))}
-      <button className="secondary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, { yes: false, message: null }))}>No</button>
+      <button className="secondary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, { yes: false, message: null }))}>Deny</button>
     </div>
     <button className="link" onClick={more}>More choices</button>
   </section>
@@ -103,56 +103,81 @@ const WHAT: Record<PlaceChoice['what'], string> = { page: 'This page', path: 'Ev
 export function AskPage({ ask, child, children, busy, change, back }: FormProps & { ask: Ask; child: Child; children: Child[] }) {
   const isPlayroom = child.mode === MODE.playroom;
   const choices = placesFor(ask.url, ask.site);
-  const isBlocked = ask.blocks.length > 0;
-  const [alone, setAlone] = useState(canBeAlone(ask));
+  const { blocks } = ask;
+  const [step, setStep] = useState<'answer' | 'unblock' | 'deny'>('answer');
   const [place, setPlace] = useState(choices.at(-1)!.place);
   const [also, setAlso] = useState<string[]>([]);
   const [everyone, setEveryone] = useState(false);
   const [join, setJoin] = useState(false);
-  const [refusing, setRefusing] = useState(false);
   const [message, setMessage] = useState('');
   const answer = (given: Parameters<typeof answerAsk>[1]) => change(() => answerAsk(ask.id, given));
 
-  if (refusing)
+  if (step === 'deny')
     return (
       <>
-        <h1>Say no to {child.name}</h1>
+        <h1>Deny {ask.site}?</h1>
         <form onSubmit={submit(() => answer({ yes: false, message: message.trim() || null }))}>
           <label htmlFor="message">Tell {child.name} why, if you like</label>
           <input id="message" maxLength={200} value={message} onChange={(event) => setMessage(event.target.value)} />
-          <button className="primary" disabled={busy}>Say no</button>
-          <button type="button" className="secondary" disabled={busy} onClick={() => setRefusing(false)}>Back</button>
+          <button className="primary" disabled={busy}>Deny</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => setStep('answer')}>Back</button>
         </form>
       </>
     );
-  const picksPlace = isPlayroom && !alone;
-  // This page alone goes in an activity nobody else has.
-  const from = (alone || isPlayroom) && (!alone || ask.activity?.isOwn) ? ask.activity : null;
-  const joins = join && from !== null;
-  return (
+  const page = (
     <>
       <h1>{child.name} asks to open a page</h1>
       <p><a className="address" href={ask.url} target="_blank" rel="noreferrer noopener">{ask.url}</a></p>
-      <form onSubmit={submit(() => answer({ yes: true, alone, place: picksPlace ? place : null, also: isPlayroom ? also : [], everyone: picksPlace && !joins && everyone, join: joins }))}>
-        {isBlocked && (
+    </>
+  );
+  const sites = isPlayroom && ask.lately.length > 0 && (
+    <fieldset>
+      <legend>Blocked around the same time</legend>
+      {ask.lately.map((host) => (
+        <label key={host} className="choice">
+          <input type="checkbox" checked={also.includes(host)} onChange={(event) => setAlso(event.target.checked ? [...also, host] : also.filter((one) => one !== host))} />
+          Allow all of {shown(host)} too
+        </label>
+      ))}
+      <p>A site may need another one, such as to sign in.</p>
+    </fieldset>
+  );
+  const deny = <button type="button" className="secondary" disabled={busy} onClick={() => setStep('deny')}>Deny</button>;
+  const those = blocks.length === 1 ? 'the block' : 'the blocks';
+
+  if (blocks.length > 0 && step === 'answer') {
+    const whose = blocks.some(({ personId }) => personId === null) && children.length > 1 ? 'every child' : child.name;
+    const all = blocks.length === 1 ? `all of ${shown(blocks[0]!.place)}` : 'all of these pages';
+    return (
+      <>
+        {page}
+        <form onSubmit={submit(() => undefined)}>
           <fieldset>
             <legend>You blocked</legend>
-            <ul>{ask.blocks.map(({ place, personId }) => <li key={`${place} ${personId}`}>{shown(place)}, for {personId === null ? 'every child' : child.name}</li>)}</ul>
-            {canBeAlone(ask) && (
-              <label className="choice">
-                <input type="radio" name="how" checked={alone} onChange={() => setAlone(true)} />
-                Allow this page alone
-                <small>Only for {child.name}. The rest stays blocked.</small>
-              </label>
-            )}
-            <label className="choice">
-              <input type="radio" name="how" checked={!alone} onChange={() => setAlone(false)} />
-              {ask.blocks.length === 1 ? 'Remove the block' : 'Remove these blocks'}
-              <small>{ask.blocks.some(({ personId }) => personId === null) && children.length > 1 ? 'For every child.' : `For ${child.name}.`}</small>
-            </label>
+            <ul>{blocks.map(({ place, personId }) => <li key={`${place} ${personId}`}>{shown(place)}, for {personId === null ? 'every child' : child.name}</li>)}</ul>
           </fieldset>
-        )}
-        {picksPlace && (
+          {sites}
+          {canBeAlone(ask) && (
+            <button type="button" className="primary" disabled={busy} onClick={() => answer({ ...YES, alone: true, also })}>Allow only this page, only for {child.name}</button>
+          )}
+          {isPlayroom ? (
+            // Without a block, Playroom still opens only what an activity names.
+            <button type="button" className="primary" disabled={busy} onClick={() => setStep('unblock')}>Remove {those} for {whose} and choose what to allow</button>
+          ) : (
+            <button type="button" className="primary" disabled={busy} onClick={() => answer(YES)}>Remove {those} and allow {all} for {whose}</button>
+          )}
+          {deny}
+          <button type="button" className="secondary" disabled={busy} onClick={back}>Back</button>
+        </form>
+      </>
+    );
+  }
+  const joins = join && ask.activity !== null;
+  return (
+    <>
+      {page}
+      <form onSubmit={submit(() => answer(isPlayroom ? { ...YES, place, also, everyone: !joins && everyone, join: joins } : YES))}>
+        {isPlayroom && (
           <fieldset>
             <legend>Allow</legend>
             {choices.map((choice) => (
@@ -164,19 +189,8 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
             ))}
           </fieldset>
         )}
-        {isPlayroom && ask.lately.length > 0 && (
-          <fieldset>
-            <legend>Blocked around the same time</legend>
-            {ask.lately.map((host) => (
-              <label key={host} className="choice">
-                <input type="checkbox" checked={also.includes(host)} onChange={(event) => setAlso(event.target.checked ? [...also, host] : also.filter((one) => one !== host))} />
-                Allow all of {shown(host)} too
-              </label>
-            ))}
-            <p>A site may need another one, such as to sign in.</p>
-          </fieldset>
-        )}
-        {from && (
+        {sites}
+        {isPlayroom && ask.activity && (
           <fieldset>
             <legend>Put it in</legend>
             <label className="choice">
@@ -186,20 +200,20 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
             </label>
             <label className="choice">
               <input type="radio" name="into" checked={join} onChange={() => setJoin(true)} />
-              {from.name}, where {child.name} was
-              <small>{from.isOwn ? `Only ${child.name} has it.` : 'For everyone who has it.'}</small>
+              {ask.activity.name}, where {child.name} was
+              <small>{ask.activity.isOwn ? `Only ${child.name} has it.` : 'For everyone who has it.'}</small>
             </label>
           </fieldset>
         )}
-        {picksPlace && !joins && children.length > 1 && (
+        {isPlayroom && !joins && children.length > 1 && (
           <label className="choice">
             <input type="checkbox" checked={everyone} onChange={(event) => setEveryone(event.target.checked)} />
             For every child
           </label>
         )}
-        <button className="primary" disabled={busy}>Yes</button>
-        <button type="button" className="secondary" disabled={busy} onClick={() => setRefusing(true)}>No</button>
-        <button type="button" className="secondary" disabled={busy} onClick={back}>Back</button>
+        <button className="primary" disabled={busy}>{blocks.length ? `Remove ${those} and allow` : 'Allow'}</button>
+        {!blocks.length && deny}
+        <button type="button" className="secondary" disabled={busy} onClick={() => (blocks.length ? setStep('answer') : back())}>Back</button>
       </form>
     </>
   );

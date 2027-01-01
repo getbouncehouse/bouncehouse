@@ -63,7 +63,7 @@ export type Answer =
       also: string[];
       /** Whether an activity this makes is for every child. */
       everyone: boolean;
-      /** Put it in the activity the child was in, for everyone who has that. Otherwise in one of its own, named after the site. */
+      /** Put the place in the activity the child was in, for everyone who has that. Otherwise, and for this page alone, in one of its own, named after the site. */
       join: boolean;
     };
 
@@ -182,8 +182,7 @@ export class Asks {
     const page = placeOf(url)!;
     const made = { name: site, startUrl: url };
     if (answer.alone) {
-      const own = answer.join && activity !== null && this.isOwn(activity, child) ? activity : this.named(site, child);
-      const added = this.gain(own, { ...made, places: [page, ...answer.also], children: [child] });
+      const added = this.gain(this.named(site, child), { ...made, places: [page, ...answer.also], children: [child] });
       if (added !== 'ok') return added;
       this.book.removeOwnBlock(child, page);
     } else {
