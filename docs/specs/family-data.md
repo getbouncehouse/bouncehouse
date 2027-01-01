@@ -333,8 +333,8 @@ Activities and blocks name **places**. A place covers itself and everything unde
 |---|---|
 | `poki.com`, a site's own domain | Every page of that site, as "Sites" draws it: `youtube.com` covers `youtu.be`, and `mit.edu` does not cover `scratch.mit.edu` |
 | `kids.youtube.com`, any other host | That host and its subdomains, of the same site |
-| `scratch.mit.edu/projects` | That path and what is under it, and not `/projects-old` |
-| `youtube.com/watch?v=abc` | Addresses with that path and that parameter, whatever other parameters they have |
+| `scratch.mit.edu/projects` | That path and what is under it, on every host the place would cover without it, and not `/projects-old` |
+| `youtube.com/watch?v=abc` | The same, with that parameter, whatever others there are: `m.youtube.com/watch?v=abc` too |
 
 - **Never add wildcards or patterns** (rationale). An adult picks from buttons: this page, everything under this path, or the whole site.
 - **Must ignore `http` or `https`, a leading `www.`, and everything after `#`.** A port other than the usual one is part of the host.
@@ -355,7 +355,9 @@ Activities and blocks name **places**. A place covers itself and everything unde
 
 - **Must email the family's adults when a child asks**, at most once an hour for each child, without naming the page. The phone lists what is waiting, and any adult answers.
 - **Must offer, with the page asked for, what was lately blocked in the same activity**, to allow together: a site that signs in through another needs both.
-- **Must make a yes open the page.** When a block stopped it, the phone names the block and offers to remove it, for whoever it is for; to let only this child past a block for every child, by an activity of their own with the block's place; or to allow this page alone, unless the page is all the block names.
+- **Must make a yes open the page**, whatever rules cover it. An ask holds every block that covers its page, and not only the one that won. When there are any, the phone names them and offers two answers:
+  - **This page alone**: an activity of the child's own gains it, and a block of the child's own on exactly this page is removed. Nothing is narrower, so it opens.
+  - **Remove the blocks**, all of them, for whoever each is for. In Playroom the place the adult picks is added to an activity too, or no rule would name the page.
 - **Must otherwise add what is allowed to the activity the child was in, for everyone who has it**, and say so on the button. Asked from outside any activity, it makes a new one, for that child unless the adult picks more.
 - **Must show the child the answer**, with the adult's message when it is no.
 - **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing. An unanswered one ends after 7 days.
@@ -428,7 +430,6 @@ CREATE TABLE ask (
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
   activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,
-  block_id INTEGER REFERENCES block (id) ON DELETE SET NULL,
   asked_ms INTEGER NOT NULL,
   is_allowed INTEGER CHECK (is_allowed IN (0, 1)),            -- NULL: waiting
   key_id INTEGER REFERENCES history_key (id), message BLOB,   -- sealed
@@ -436,6 +437,12 @@ CREATE TABLE ask (
 );
 CREATE UNIQUE INDEX ask_waiting ON ask (person_id, page_id) WHERE is_allowed IS NULL;
 CREATE INDEX ask_page ON ask (page_id);
+CREATE TABLE ask_block (                         -- every block that covered the page
+  ask_id INTEGER NOT NULL REFERENCES ask (id) ON DELETE CASCADE,
+  block_id INTEGER NOT NULL REFERENCES block (id) ON DELETE CASCADE,
+  PRIMARY KEY (ask_id, block_id)
+) WITHOUT ROWID;
+CREATE INDEX ask_block_block ON ask_block (block_id);
 ```
 
 - **Must keep a page while a visit, a favorite, a blocked page or an ask names it.**
