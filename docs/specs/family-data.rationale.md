@@ -32,13 +32,15 @@ A `profile` row outlives its person so that a profile still on disk, after a cra
 
 The first draft recorded events, numbered by the family's Durable Object, and built tables from them with one Rust implementation in the app and, as WebAssembly, in the Worker. An event log merges the changes of several writers, and a visit has one. Dropping it removed event types, snapshots and the shared build. What is lost is a record of who changed a rule, and when.
 
-That draft also kept six tables of totals. Sums over visits are fast enough: measured in SQLite on Windows 11, 2026-12, with made-up visits of four children, 200 a day each for 13 months (317,000 visits, 69 MB), one child's week by site took 3 ms, a year by site 102 ms, and the latest 100 pages of their busiest site 15 ms. It has not been measured on Cloudflare.
+That draft also kept six tables of totals. Sums over visits are fast enough: measured in SQLite on Windows 11, 2026-12, with made-up visits of four children, 200 a day each for 13 months (317,000 visits, 68 MB), one child's week by site took about 3 ms, a year by site 100 ms, and the latest 100 pages of their busiest site 15 ms. It has not been measured on Cloudflare.
 
 The key was first a child, a start time and a computer. A child in two panes breaks it: when the day ends, or one button wakes both panes, two visits start in the same millisecond.
 
 ## Time
 
-A day was first the computer's local date. Two computers could then disagree about today, and a shared limit would have no one day to count. Anyone may change the time zone of a Windows computer by default, while changing its clock takes an administrator, so a child could have begun a new day from the taskbar. The price is that a family who travels keeps the day of home until an adult changes it.
+A day was first the computer's local date, stored with each visit. Two computers could then disagree about today, and a shared limit would have no one day to count. Anyone may change the time zone of a Windows computer by default, while changing its clock takes an administrator, so a child could have begun a new day from the taskbar.
+
+A day stored by one time zone for the family was next. After a move from California to New York, a visit at 9:30 on Friday evening would show as 12:30 on Saturday morning and still count toward Friday. One current time zone and no stored day agrees with itself, but loses that it was an evening, which is what a family who travels wants to see. A list of time zones keeps it, and a change that an adult forgot can be put right later.
 
 ## Who can read it
 
