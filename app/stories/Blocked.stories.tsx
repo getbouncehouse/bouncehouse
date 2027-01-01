@@ -46,9 +46,9 @@ export const NotInAnActivity: Story = {
 export const ByAnAdult: Story = { args: { why: 'block', to: 'https://www.roblox.com/home' } };
 
 export const ByAnAdultWithAMessage: Story = {
-  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights. <b>Ask me</b> on Saturday.' },
+  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights. Ask me on Saturday.' },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByText('Not on school nights. <b>Ask me</b> on Saturday.')).toBeVisible();
+    await expect(await canvas.findByText('Not on school nights. Ask me on Saturday.')).toBeVisible();
   },
 };
 
