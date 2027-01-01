@@ -56,6 +56,8 @@ pub struct Shared {
     /// Where the window's size last put everything.
     layout: Mutex<Option<Layout>>,
     started: Instant,
+    /// The address of each pane's page, as its webview last told it: read
+    /// here without waiting for the main thread.
     urls: Mutex<[String; Pane::COUNT]>,
     split: Mutex<Split>,
     /// Where each pane was when a split with fewer closed it.
@@ -121,6 +123,17 @@ impl Shared {
     fn page_gone(&self, pane: Pane) {
         self.titles.page_left(&self.storage, pane);
         lock(&self.urls)[pane.index()].clear();
+    }
+
+    /// A pane's webview says its address is `url`, with or without a new
+    /// document. True if that is news.
+    fn page_at(&self, pane: Pane, url: &Url) -> bool {
+        let shown = &mut lock(&self.urls)[pane.index()];
+        let news = shown != url.as_str();
+        if news {
+            *shown = url.to_string();
+        }
+        news
     }
 
     /// A pane opened, on its own profile or a temporary one: what was wrong
@@ -877,19 +890,21 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
     let covered = shared.families.covers();
     #[cfg(windows)]
     let (opening, temporary) = (shared.clone(), shared.storage.temporary_webview_id(person));
-    let shared = shared.clone();
+    let (shared, on_move) = (shared.clone(), shared.clone());
+    // Kept by the page-load handler, so it ends with the webview.
+    let watch = Arc::new(native::UrlWatch::default());
+    let watching = watch.clone();
     let builder = builder
         .initialization_script_for_all_frames(GAMEPAD_SHIM)
         .on_page_load(move |webview, payload| {
-            match payload.event() {
-                PageLoadEvent::Finished => lock(&shared.urls)[pane.index()] = payload.url().to_string(),
-                // Whatever the old document was playing stops counting.
-                PageLoadEvent::Started => {
-                    #[cfg(windows)]
-                    lock(&shared.opening)[pane.index()].take();
-                    shared.titles.page_left(&shared.storage, pane);
-                }
+            let _ = &watching;
+            // Whatever the old document was playing stops counting.
+            if payload.event() == PageLoadEvent::Started {
+                #[cfg(windows)]
+                lock(&shared.opening)[pane.index()].take();
+                shared.titles.page_left(&shared.storage, pane);
             }
+            shared.page_at(pane, payload.url());
             let app = webview.app_handle();
             let changed = Changed::only(pane);
             push_snapshots(app, &shared, changed);
@@ -922,6 +937,17 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
     let webview = window.add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width, rect.height)).map_err(|e| e.to_string())?;
     if covered {
         let _ = webview.hide();
+    }
+    // No page load tells of `history.pushState`.
+    let app = window.app_handle().clone();
+    let watched = watch.start(&webview, move |url, loading| {
+        let shown = lock(&on_move.urls)[pane.index()].clone();
+        if native::shows(&shown, url, loading) && on_move.page_at(pane, url) {
+            notify_toolbar(&app, &on_move);
+        }
+    });
+    if let Err(e) = watched {
+        problems::log(&format!("panes: the {pane} pane's address follows page loads only: {e}"));
     }
     #[cfg(windows)]
     if let Ok(login) = login {

@@ -97,9 +97,12 @@ Each pane's bar has its address, with back and reload.
 | `localhost` or `127.0.0.1`, with optional port and path | `http://` that |
 | Anything else, including other schemes | Nothing; the bar shows the error |
 
+- **Must follow the webview's address, `history.pushState` included** (rationale).
+- **Never show another origin's address before its page shows.**
+
 There is no search. A pane opens on the **controller check** (`app/padtest.html`), which draws what that pane's Gamepad API reports; its address bar shows empty.
 
-Source of truth: `address_to_url` in `crates/bounce-core/src/lib.rs`; `navigate` in `app/src-tauri/src/lib.rs`.
+Source of truth: `address_to_url` in `crates/bounce-core/src/lib.rs`; `navigate` in `app/src-tauri/src/lib.rs`; `UrlWatch` in `app/src-tauri/src/native.rs`.
 
 ## Trust boundary
 

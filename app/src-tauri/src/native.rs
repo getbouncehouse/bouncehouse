@@ -1,5 +1,6 @@
 //! What Tauri has no API for, done on the webview's native handle: replacing a
 //! document-start script after the webview exists, reading the page title,
+//! hearing of an address that changes with no page load,
 //! moving and drawing a mouse in one webview that is not the system's,
 //! rounding a webview's corners, telling whether it has the keyboard, and the
 //! user agent a pane sends. Why the script and title are needed:
@@ -11,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use bounce_input::PointerEvent;
 use tauri::webview::PlatformWebview;
-use tauri::{Runtime, Webview};
+use tauri::{Runtime, Url, Webview};
 
 /// One replaceable document-start script of one webview, run in every frame.
 #[derive(Default)]
@@ -33,6 +34,35 @@ impl DocumentScript {
         let slot = self.clone();
         ask(webview, move |platform| imp::replace(platform, &slot, &js))?
     }
+}
+
+/// Hears a webview's new address, and whether it is loading a page.
+type OnUrl = Box<dyn Fn(&Url, bool)>;
+
+/// Tells of each change of one webview's address, `history.pushState`'s too,
+/// for as long as this is kept: on a Mac it keeps the native webview, so the
+/// webview itself must own it.
+#[derive(Default)]
+pub struct UrlWatch {
+    #[cfg(target_os = "macos")]
+    observer: Mutex<Option<imp::UrlObserver>>,
+}
+
+impl UrlWatch {
+    /// Calls `f` on the main thread with each new address, and whether the
+    /// webview is loading a page.
+    pub fn start<R: Runtime>(self: &Arc<Self>, webview: &Webview<R>, f: impl Fn(&Url, bool) + Send + 'static) -> Result<(), String> {
+        let watch = self.clone();
+        ask(webview, move |platform| imp::watch_url(platform, &watch, Box::new(f)))?
+    }
+}
+
+/// Whether a webview whose page is at `shown` and whose address became `url`
+/// has a page there. A WKWebView gives the address of a page it is opening
+/// before that page replaces the old one: that waits for the page load, unless
+/// it is on the old page's origin, as every `history.pushState` is.
+pub fn shows(shown: &str, url: &Url, loading: bool) -> bool {
+    !loading || Url::parse(shown).is_ok_and(|shown| shown.origin() == url.origin())
 }
 
 /// Starts this program again in place of itself, answering to macOS for what it
@@ -180,10 +210,11 @@ mod imp {
     use tauri::webview::PlatformWebview;
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_10;
     use webview2_com::take_pwstr;
-    use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, BasicAuthenticationRequestedEventHandler};
+    use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, BasicAuthenticationRequestedEventHandler, SourceChangedEventHandler};
     use windows_core::{HSTRING, Interface, PWSTR};
+    use tauri::Url;
 
-    use super::DocumentScript;
+    use super::{DocumentScript, OnUrl, UrlWatch};
 
     pub fn replace(platform: &PlatformWebview, slot: &DocumentScript, js: &str) -> Result<(), String> {
         let fail = |e: windows_core::Error| e.to_string();
@@ -244,6 +275,20 @@ mod imp {
         }
     }
 
+    pub fn watch_url(platform: &PlatformWebview, _: &UrlWatch, f: OnUrl) -> Result<(), String> {
+        let changed = SourceChangedEventHandler::create(Box::new(move |webview, _| {
+            let Some(webview) = webview else { return Ok(()) };
+            let mut source = PWSTR::null();
+            unsafe { webview.Source(&mut source)? };
+            if let Ok(url) = Url::parse(&take_pwstr(source)) {
+                // `Source` changes only once the new page has replaced the old.
+                f(&url, false);
+            }
+            Ok(())
+        }));
+        unsafe { platform.controller().CoreWebView2().and_then(|webview| webview.add_SourceChanged(&changed, &mut 0)) }.map_err(|e| e.to_string())
+    }
+
     pub fn title(platform: &PlatformWebview) -> Option<String> {
         unsafe {
             let webview = platform.controller().CoreWebView2().ok()?;
@@ -256,21 +301,24 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 mod imp {
+    use std::ffi::c_void;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicIsize, Ordering};
 
     use bounce_input::PointerEvent;
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::rc::Retained;
-    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+    use dispatch2::MainThreadBound;
+    use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
     use objc2_app_kit::{NSCursor, NSEvent, NSEventModifierFlags, NSEventType, NSImageScaling, NSImageView, NSScreen, NSView};
     use objc2_core_foundation::CGPoint;
     use objc2_core_graphics::{CGEvent, CGScrollEventUnit};
-    use objc2_foundation::{NSPoint, NSProcessInfo, NSRect, NSSize, NSString};
+    use objc2_foundation::{NSKeyValueObservingOptions, NSObject, NSObjectNSKeyValueObserverRegistration, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, ns_string};
     use objc2_web_kit::{WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView};
+    use tauri::Url;
     use tauri::webview::PlatformWebview;
 
-    use super::{Arrow, DocumentScript, SCRIPT_MARKER};
+    use super::{Arrow, DocumentScript, OnUrl, SCRIPT_MARKER, UrlWatch};
 
     /// How much larger than the system's pointer a pane's is, to be seen from a couch.
     const ARROW_SCALE: f64 = 1.5;
@@ -289,6 +337,54 @@ mod imp {
             }
         }
     );
+
+    pub struct WatcherIvars {
+        webview: Retained<WKWebView>,
+        f: OnUrl,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "BounceHouseUrlWatcher"]
+        #[ivars = WatcherIvars]
+        struct UrlWatcher;
+
+        impl UrlWatcher {
+            #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+            fn observe(&self, _path: Option<&NSString>, _of: Option<&AnyObject>, _change: Option<&AnyObject>, _context: *mut c_void) {
+                let WatcherIvars { webview, f } = self.ivars();
+                let (url, loading) = unsafe { (webview.URL(), webview.isLoading()) };
+                if let Some(url) = url.and_then(|url| url.absoluteString()).and_then(|url| Url::parse(&url.to_string()).ok()) {
+                    f(&url, loading);
+                }
+            }
+        }
+    );
+
+    /// Stops watching when it is dropped, on the main thread.
+    pub struct UrlObserver(#[allow(dead_code)] MainThreadBound<Watching>);
+
+    struct Watching(Retained<UrlWatcher>);
+
+    impl Drop for Watching {
+        fn drop(&mut self) {
+            unsafe { self.0.ivars().webview.removeObserver_forKeyPath(&self.0, ns_string!("URL")) };
+        }
+    }
+
+    pub fn watch_url(platform: &PlatformWebview, watch: &UrlWatch, f: OnUrl) -> Result<(), String> {
+        let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+        let webview = unsafe { Retained::retain(platform.inner() as *mut WKWebView) }.ok_or("no webview")?;
+        let watcher = UrlWatcher::alloc(main).set_ivars(WatcherIvars { webview, f });
+        let watcher: Retained<UrlWatcher> = unsafe { msg_send![super(watcher), init] };
+        // SAFETY: `Watching` removes the observer before it goes.
+        unsafe {
+            watcher.ivars().webview.addObserver_forKeyPath_options_context(&watcher, ns_string!("URL"), NSKeyValueObservingOptions::New, std::ptr::null_mut());
+        }
+        *crate::problems::lock(&watch.observer) = Some(UrlObserver(MainThreadBound::new(Watching(watcher), main)));
+        Ok(())
+    }
 
     pub fn has_keyboard(platform: &PlatformWebview) -> bool {
         let webview = unsafe { &*(platform.inner() as *const WKWebView) };
@@ -459,11 +555,32 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod url_tests {
+    use super::*;
+
+    #[test]
+    fn an_address_still_loading_counts_only_on_the_page_s_own_origin() {
+        let url = |url: &str| Url::parse(url).unwrap();
+        let page = "https://game.example/play/";
+        assert!(shows(page, &url("https://game.example/lobby"), false));
+        assert!(shows(page, &url("https://game.example/lobby"), true));
+        assert!(!shows(page, &url("https://bank.example/"), true));
+        assert!(shows(page, &url("https://bank.example/"), false));
+        assert!(!shows("", &url("https://bank.example/"), true));
+    }
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
+    use tauri::Url;
     use tauri::webview::PlatformWebview;
 
-    use super::DocumentScript;
+    use super::{DocumentScript, OnUrl, UrlWatch};
+
+    pub fn watch_url(_: &PlatformWebview, _: &UrlWatch, _: OnUrl) -> Result<(), String> {
+        Err("no word of address changes on this platform".into())
+    }
 
     pub fn replace(_: &PlatformWebview, _: &DocumentScript, _: &str) -> Result<(), String> {
         Err("no document-start scripts on this platform".into())
