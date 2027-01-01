@@ -395,3 +395,22 @@ fn a_visit_that_was_not_kept_is_given_again() {
     room.run(SECOND);
     assert_eq!(room.visits(), [at(POKI, [0, 11, 11, 11])]);
 }
+
+#[test]
+fn a_reading_of_the_time_taken_before_the_last_one_counts_nothing_again() {
+    let mut room = Room::new();
+    room.using = vec![Left];
+    room.show(Left, MIA, POKI);
+    room.run(5 * SECOND);
+    // The time is read for a tick, then a page load settles at a later one
+    // before the tick is heard.
+    let earlier = room.now;
+    room.pass(1500);
+    room.show(Left, MIA, POKI);
+    let later = room.now;
+    room.now = earlier;
+    room.hear();
+    room.now = later;
+    room.run(3 * SECOND);
+    assert_eq!(room.visits(), [at(POKI, [0, 9, 9, 9])]);
+}
