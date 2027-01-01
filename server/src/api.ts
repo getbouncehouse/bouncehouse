@@ -12,8 +12,13 @@ export interface Session {
   user: { id: string; email: string };
 }
 
-/** A refusal whose message can be shown as it is. */
-export class ShownError extends Error {}
+/** A failure whose message can be shown as it is. */
+export class ShownError extends Error {
+  /** `isAnswer`: the server said no, so asking again gets the same. */
+  constructor(message: string, readonly isAnswer = false) {
+    super(message);
+  }
+}
 
 async function json<T>(path: string, init?: RequestInit, refused?: string): Promise<T> {
   let response: Response;
@@ -27,7 +32,7 @@ async function json<T>(path: string, init?: RequestInit, refused?: string): Prom
   if (!response.ok) {
     // A family's routes say themselves what went wrong, their own failures included.
     const said = path.startsWith('/api/auth/') ? null : ((await response.json().catch(() => null)) as { message?: string } | null);
-    if (said?.message) throw new ShownError(said.message);
+    if (said?.message) throw new ShownError(said.message, response.status < 500);
     if (response.status >= 500) throw new ShownError('Sign-in is having trouble. Try again in a few minutes.');
     throw new ShownError(refused ?? 'That did not work. Try again.');
   }

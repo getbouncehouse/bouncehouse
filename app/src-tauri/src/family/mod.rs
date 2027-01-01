@@ -75,7 +75,7 @@ pub enum Why {
     Ended,
     Wrong,
     Offline,
-    /// For a reason of the server's own, which the message says.
+    /// For another reason, the server's or this computer's, which the message says.
     Refused,
 }
 
@@ -258,13 +258,25 @@ fn current(shared: &Shared, attempt: u64) -> bool {
 }
 
 fn failed(e: &Failure) -> Step {
+    if let Failure::Local(why) = e {
+        log(&format!("family: joining failed here: {why}"));
+    }
     let why = match e {
         Failure::Offline(_) => Why::Offline,
         e if e.is("ended") => Why::Ended,
         e if e.is("wrong") => Why::Wrong,
-        Failure::Refused { .. } => Why::Refused,
+        Failure::Refused { .. } | Failure::Local(_) => Why::Refused,
     };
     Step::Failed { why, message: e.message() }
+}
+
+/// Why Finish came to nothing. The server may have added this computer before
+/// the computer itself failed.
+fn unfinished(e: &Failure) -> Step {
+    match (failed(e), e) {
+        (Step::Failed { why, message }, Failure::Local(_)) => Step::Failed { why, message: format!("{message} If your phone lists this computer in your family, remove it there first.") },
+        (step, _) => step,
+    }
 }
 
 // --- Joining ------------------------------------------------------------------
@@ -324,7 +336,7 @@ async fn await_scan<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>, token: T
         }
         match claimed {
             Ok(true) => return set_step(&app, &shared, Step::Digits),
-            Err(e @ Failure::Refused { .. }) => return set_step(&app, &shared, failed(&e)),
+            Err(e @ (Failure::Refused { .. } | Failure::Local(_))) => return set_step(&app, &shared, failed(&e)),
             Ok(false) | Err(Failure::Offline(_)) => {}
         }
     }
@@ -362,31 +374,38 @@ pub async fn send_digits<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Sh
         return Err("nothing is asking for the digits".into());
     }
     let attempt = shared.families.joining.load(Ordering::SeqCst);
-    check_digits(&app, &shared, &digits, attempt, None).await
+    check_digits(&app, &shared, &digits, attempt, None).await;
+    Ok(())
 }
 
-async fn check_digits<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, digits: &str, attempt: u64, message: Option<String>) -> Result<(), String> {
-    let token = shared.families.token(app)?;
+/// What asking the server takes. Without it, asking again is no use.
+fn key<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> Result<(Token, &'static Server), Failure> {
+    Ok((shared.families.token(app).map_err(Failure::Local)?, server().map_err(Failure::Local)?))
+}
+
+async fn check_digits<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, digits: &str, attempt: u64, message: Option<String>) {
     set_step(app, shared, Step::Checking { waiting: false });
     loop {
-        let answer = server()?.digits(&token, digits).await;
+        let answer = match key(app, shared) {
+            Ok((token, server)) => server.digits(&token, digits).await,
+            Err(e) => Err(e),
+        };
         if !current(shared, attempt) {
-            return Ok(());
+            return;
         }
-        let step = match answer {
-            Ok(verified) => matching(shared, verified, message, digits)?,
+        let step = match answer.and_then(|verified| matching(shared, verified, message.clone(), digits).map_err(Failure::Local)) {
+            Ok(step) => step,
             Err(Failure::Offline(_)) => {
                 set_step(app, shared, Step::Checking { waiting: true });
                 tokio::time::sleep(RETRY_AFTER).await;
                 if !current(shared, attempt) {
-                    return Ok(());
+                    return;
                 }
                 continue;
             }
             Err(e) => failed(&e),
         };
-        set_step(app, shared, step);
-        return Ok(());
+        return set_step(app, shared, step);
     }
 }
 
@@ -451,7 +470,8 @@ fn joined(setup: &Setup, finished: server::Finished) -> Result<Joined, String> {
 }
 
 /// Asks until the server answers, however long that takes: it may have made
-/// the family already.
+/// the family already. A failure of this computer's own is shown instead, and
+/// ends the try: the screen has no Cancel while it asks.
 async fn finish<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>, setup: Setup, attempt: u64) {
     set_step(&app, &shared, Step::Finishing { waiting: false });
     let forget = |shared: &Shared| {
@@ -460,26 +480,22 @@ async fn finish<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>, setup: Setup
         }
     };
     loop {
-        let answer = match (shared.families.token(&app), server()) {
-            (Ok(token), Ok(server)) => server.finish(&token, &setup.choices).await,
-            (Err(e), _) | (_, Err(e)) => Err(Failure::Offline(e)),
+        let answer = match key(&app, &shared) {
+            Ok((token, server)) => server.finish(&token, &setup.choices).await,
+            Err(e) => Err(e),
         };
-        match answer {
+        let taken = match answer {
             Ok(mut finished) => {
                 let names = std::mem::take(&mut finished.not_invited);
                 let _alone = shared.families.syncing.lock().await;
-                let taken = joined(&setup, finished).and_then(|joined| crate::join_family(&app, &shared, &joined));
-                match taken {
-                    Ok(()) => set_step(&app, &shared, if names.is_empty() { Step::None } else { Step::NotInvited { names } }),
-                    Err(e) => {
-                        log(&format!("family: the family was not taken: {e}"));
-                        set_step(&app, &shared, Step::Finishing { waiting: true });
-                        tokio::time::sleep(SYNC_EVERY).await;
-                        continue;
-                    }
-                }
-                shared.families.changed();
-                return;
+                joined(&setup, finished).and_then(|joined| crate::join_family(&app, &shared, &joined)).map(|()| names).map_err(Failure::Local)
+            }
+            Err(e) => Err(e),
+        };
+        match taken {
+            Ok(names) => {
+                set_step(&app, &shared, if names.is_empty() { Step::None } else { Step::NotInvited { names } });
+                return shared.families.changed();
             }
             Err(Failure::Offline(e)) => {
                 log(&format!("family: no answer to Finish: {e}"));
@@ -489,15 +505,11 @@ async fn finish<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>, setup: Setup
             // The family is not the one that was matched: ask who is in it now.
             Err(e) if e.is("changed") => {
                 forget(&shared);
-                let again = check_digits(&app, &shared, &setup.digits, attempt, Some(e.message()));
-                if Box::pin(again).await.is_err() {
-                    set_step(&app, &shared, failed(&e));
-                }
-                return;
+                return Box::pin(check_digits(&app, &shared, &setup.digits, attempt, Some(e.message()))).await;
             }
             Err(e) => {
                 forget(&shared);
-                return set_step(&app, &shared, failed(&e));
+                return set_step(&app, &shared, unfinished(&e));
             }
         }
     }
@@ -776,6 +788,11 @@ mod tests {
         *lock(&families.step) = failed(&Failure::Refused { code: "wrong".into(), message: "No.".into() });
         assert_eq!(serde_json::to_value(families.summary(false)).unwrap(), serde_json::json!({ "joined": false, "step": "failed", "why": "wrong", "message": "No." }));
         assert!(families.covers());
+        // A failure of this computer's own is never taken for the internet's, or shown in its own words.
+        let shown = |step: Step| serde_json::to_value(step).unwrap();
+        let local = Failure::Local("the keychain: locked".into());
+        assert_eq!(shown(failed(&local)), serde_json::json!({ "step": "failed", "why": "refused", "message": "Something went wrong on this computer. Try again." }));
+        assert!(shown(unfinished(&local))["message"].as_str().unwrap().ends_with("remove it there first."));
         let whose: Vec<(i64, Whose)> = serde_json::from_str(r#"[[1,"you"],[2,{"known":4}],[3,{"new":0}]]"#).unwrap();
         assert_eq!(whose, [(1, Whose::You), (2, Whose::Known(4)), (3, Whose::New(0))]);
     }

@@ -3,7 +3,7 @@ import { Family, type FamilyStorage } from './family.ts';
 
 /** The family's methods another part of the server may call. */
 const METHODS = [
-  'people', 'overview', 'join', 'sync', 'request', 'answer', 'invited', 'mayEmail', 'addChild', 'edit',
+  'people', 'overview', 'join', 'sync', 'request', 'answer', 'invited', 'mayEmail', 'hasRoom', 'addChild', 'edit',
   'setCard', 'removeChild', 'removeAdult', 'removeComputer', 'askToOpen', 'checkOpening', 'opening',
 ] as const satisfies (keyof Family)[];
 type Method = (typeof METHODS)[number];

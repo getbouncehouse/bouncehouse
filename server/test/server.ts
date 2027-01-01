@@ -64,11 +64,14 @@ export async function start(enabled: readonly Ours[] = ours, files: Record<strin
   cleanups.push(() => provider.close());
   const codes: string[] = [];
   const mails: Mail[] = [];
+  /** Addresses Postmark refuses. */
+  const unreachable = new Set<string>();
   const outboundService = async (request: WorkerRequest) => {
     const url = new URL(request.url);
     if (url.href === 'https://api.postmarkapp.com/email') {
       const mail = (await request.json()) as Mail;
       expect(mail.From).toBe('Bounce House <signin@bouncehou.se>');
+      if (unreachable.has(mail.To)) return WorkerResponse.json({ ErrorCode: 406, Message: 'Inactive recipient' }, { status: 422 });
       mails.push(mail);
       const code = mail.TextBody.match(/^\d{6}$/m);
       if (code) codes.push(code[0]);
@@ -187,5 +190,5 @@ export async function start(enabled: readonly Ours[] = ours, files: Record<strin
         ?.user ?? null;
     return { request, post, email, oauth, user, cookies };
   }
-  return { worker, browser, codes, mails, database: context.database.url };
+  return { worker, browser, codes, mails, unreachable, database: context.database.url };
 }

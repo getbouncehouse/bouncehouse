@@ -23,6 +23,8 @@ pub enum Failure {
     Offline(String),
     /// The server's answer is no: its code, if it has one, and words for a person.
     Refused { code: String, message: String },
+    /// This computer itself failed, which asking again won't mend.
+    Local(String),
 }
 
 impl Failure {
@@ -35,6 +37,7 @@ impl Failure {
         match self {
             Failure::Offline(_) => "Can’t reach Bounce House. Check the internet, then try again.".into(),
             Failure::Refused { message, .. } => message.clone(),
+            Failure::Local(_) => "Something went wrong on this computer. Try again.".into(),
         }
     }
 }

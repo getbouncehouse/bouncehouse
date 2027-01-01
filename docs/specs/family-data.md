@@ -59,7 +59,7 @@ The adult says whose each profile already on the computer was, and the rest are 
 - **Must offer to add a child or invite an adult only to an admin**, which the answer to the digits says.
 - **Must let the adult change anyone's name, avatar and color before finishing.** Someone new looks like the profile they are given until a look is picked for them.
 - **Must send the `player_key` of the profile a new person is given as theirs**, and a new one for a person given none: they stay the same player to every page. Someone the family already has keeps the family's.
-- **Must keep the choices, and the `player_key` of each new person, until the server has answered**, across a restart too, so that a second try sends the same ones.
+- **Must keep the choices, and the `player_key` of each new person, until the server has answered**, across a restart too, so that a second try sends the same ones. A failure of the computer's own, such as its keychain's, forgets them and is shown: **never ask again for anything but a lost answer.**
 - **Never change or delete anything before the answer**, then do it all in one transaction, and send every pane to "Who's playing?" (`docs/specs/panes.md` -> "Profiles").
 - **Must warn that a child given a profile gets its sign-ins.**
 - **Must keep the saves of a profile given to someone the family already has** as theirs on this computer. They meet the family's when saves sync.
@@ -92,6 +92,7 @@ Source of truth: `spawn` and `check` in `app/src-tauri/src/family/mod.rs`; `take
 
 - **Must take an adult's own phone to open their profile** on a computer of the family: they scan a QR code and approve, without digits (rationale). An approval works once, within 10 minutes of asking.
 - **Must let only an admin add or delete people**: invite or remove an adult, add or remove a child, and answer a request. A computer another adult joins may match profiles to people, but adds nobody.
+- **Must refuse to add anyone past 100 people**, adults and children together, and let a computer that adds nobody still join. The lists a computer sends must hold them all.
 - **Must keep an admin in every family.** An admin removes any adult but themselves.
 - **Must delete a removed adult everywhere**, as a child is, and never let a list of adults read before the removal bring them back. They keep their sign-in, and may join another family. **Never remove the computers they joined.**
 - **Must invite an adult by email.** The adult who starts a family is its admin. An invitation is an emailed link that works once, for 7 days, with any sign-in; a newer one to the same address replaces it, and it is refused for someone who is in a family.
