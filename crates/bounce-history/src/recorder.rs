@@ -180,7 +180,12 @@ impl Recorder {
     }
 
     /// Counts the time since it was last settled, as the panes have been.
+    /// A reading older than the last one settled, as one taken before
+    /// another caller settled, counts nothing and leaves the last.
     fn settle(&mut self, now: Now, zones: &Zones) {
+        if self.at.is_some_and(|at| now.timer_ms < at.timer_ms || now.awake_ms < at.awake_ms) {
+            return;
+        }
         let Some(was) = self.at.replace(now) else { return };
         let (passed, awake) = (now.timer_ms - was.timer_ms, now.awake_ms - was.awake_ms);
         if passed - awake > SLEPT_MS || passed > STOPPED_MS {

@@ -15,7 +15,7 @@ import { askEmail, invitationEmail, requestEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
 import { MOST_FAVORITES, REASON, type SentBlocked, type SentVisit, type VisitKey } from './history.ts';
 import { placeOf } from './place.ts';
-import { MODE, MOST_ACTIVITIES, MOST_BLOCKS, type Mode, type NewActivity, type NewBlock } from './rules.ts';
+import { MODE, MOST_ACTIVITIES, MOST_BLOCKS, MOST_PLACES, type Mode, type NewActivity, type NewBlock } from './rules.ts';
 
 export interface FamilyServices {
   origin: string;
@@ -45,7 +45,6 @@ const MOST_DAYS = 400;
 /** Days a report by hour may span. */
 const MOST_DAYS_BY_HOUR = 31;
 /** Places one activity covers. */
-const MOST_PLACES = 100;
 /** Visits a computer may send at once. */
 const MOST_VISITS = 500;
 
@@ -714,6 +713,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const family = familyOf(c, await member(c));
     const answer = await family.answerAsk(id(c), askAnswer(await body(c)));
     if (answer === 'gone') throw new Refused(409, 'That has been answered, or it ended.', 'gone');
+    if (answer === 'crowded') throw new Refused(409, 'That activity has as many places as it can. Put this in one of its own.', 'full');
     if (answer === 'full') throw new Refused(409, 'That’s as many activities as a family can have. Remove one first.', 'full');
     return c.json({ ok: true });
   });

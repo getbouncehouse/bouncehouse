@@ -80,6 +80,13 @@ const mayOpen = ({ blocks }: Ask, child: Child) => !blocks.length && child.mode 
 /** What a no does. */
 const refusal = (ask: Ask, child: Child) => (mayOpen(ask, child) ? `Tell ${child.name} no` : 'Keep it blocked');
 
+const Icon = ({ d }: { d: string }) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="8.5" /><path d={d} /></svg>
+);
+/** Only on what allows a page, never on a step toward it. */
+const YesIcon = () => <Icon d="m8 12.3 2.8 2.7L16 9.5" />;
+const NoIcon = () => <Icon d="m6 6 12 12" />;
+
 /** The yeses that need no more than a press. Each is only for the child, unless its label says otherwise. */
 function quickYeses(ask: Ask, child: Child, children: Child[]): [label: string, answer: Yes][] {
   const isPlayroom = child.mode === MODE.playroom;
@@ -106,9 +113,9 @@ export const AskCard = ({ ask, child, children, busy, change, more }: Omit<FormP
     {mayOpen(ask, child) && <p>What blocked it when {child.name} asked is gone, so it may open already.</p>}
     <div className="actions">
       {quickYeses(ask, child, children).map(([label, answer]) => (
-        <button key={label} className="primary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, answer))}>{label}</button>
+        <button key={label} className="primary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, answer))}><YesIcon />{label}</button>
       ))}
-      <button className="secondary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, { yes: false, message: null }))}>{refusal(ask, child)}</button>
+      <button className="secondary" disabled={busy} onClick={() => change(() => answerAsk(ask.id, { yes: false, message: null }))}><NoIcon />{refusal(ask, child)}</button>
     </div>
     <button className="link" onClick={more}>More choices</button>
   </section>
@@ -135,7 +142,7 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
         <form onSubmit={submit(() => answer({ yes: false, message: message.trim() || null }))}>
           <label htmlFor="message">Tell {child.name} why, if you like</label>
           <input id="message" maxLength={200} value={message} onChange={(event) => setMessage(event.target.value)} />
-          <button className="primary" disabled={busy}>{refusal(ask, child)}</button>
+          <button className="primary" disabled={busy}><NoIcon />{refusal(ask, child)}</button>
           <button type="button" className="secondary" disabled={busy} onClick={() => setStep('answer')}>Back</button>
         </form>
       </>
@@ -158,7 +165,7 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
       <p>A site may need another one, such as to sign in.</p>
     </fieldset>
   );
-  const keep = <button type="button" className="secondary" disabled={busy} onClick={() => setStep('keep')}>{refusal(ask, child)} and say why</button>;
+  const keep = <button type="button" className="secondary" disabled={busy} onClick={() => setStep('keep')}><NoIcon />{refusal(ask, child)} and say why</button>;
 
   if (blocks.length > 0 && step === 'answer') {
     return (
@@ -171,13 +178,13 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
           </fieldset>
           {sites}
           {canBeAlone(ask) && (
-            <button type="button" className="primary" disabled={busy} onClick={() => answer({ ...YES, alone: true, also })}>Allow only this page, only for {child.name}</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => answer({ ...YES, alone: true, also })}><YesIcon />Allow only this page, only for {child.name}</button>
           )}
           {isPlayroom ? (
             // Without a block, Playroom still opens only what an activity names.
             <button type="button" className="primary" disabled={busy} onClick={() => setStep('unblock')}>Choose what to allow</button>
           ) : (
-            <button type="button" className="primary" disabled={busy} onClick={() => answer(YES)}>{allowAll(ask, child, children)}</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => answer(YES)}><YesIcon />{allowAll(ask, child, children)}</button>
           )}
           {keep}
           <button type="button" className="secondary" disabled={busy} onClick={back}>Back</button>
@@ -227,6 +234,7 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
           </label>
         )}
         <button className="primary" disabled={busy}>
+          <YesIcon />
           {blocks.length ? `Remove the block${blocks.length === 1 ? '' : 's'} for ${blockedFor(ask, child, children)} and allow ${what}` : `Allow ${what}`}
         </button>
         {!blocks.length && keep}

@@ -14,7 +14,7 @@ Say in the PR what each update reaches: the **app** (`app/`, `crates/`), the **r
 Run for every open alert, on the first night it is open. Leave an alert alone when an open PR or issue already covers it, unless a fix has since been released:
 
 ```sh
-gh api --paginate 'repos/getbouncehouse/bouncehouse/dependabot/alerts?state=open&per_page=100' \
+gh api --paginate 'repos/playbouncehouse/bouncehouse/dependabot/alerts?state=open&per_page=100' \
   --jq '.[] | [.number, .dependency.package.ecosystem, .dependency.package.name, .dependency.relationship, .security_advisory.severity, .security_vulnerability.vulnerable_version_range, (.security_vulnerability.first_patched_version.identifier // "no fix")] | @tsv'
 ```
 

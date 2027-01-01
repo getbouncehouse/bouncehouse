@@ -391,7 +391,7 @@ sign_updates 1.2.3`));
   assert.deepEqual(
     Object.entries(manifest.platforms).map(([platform, { url, signature }]) => [platform, url, signature]),
     [['darwin-aarch64', ASSETS[0]], ['darwin-x86_64', ASSETS[1]], ['windows-x86_64', ASSETS[2]]]
-      .map(([platform, file]) => [platform, `https://github.com/getbouncehouse/bouncehouse/releases/download/v1.2.3/${file}`, `sig of ${file}`]),
+      .map(([platform, file]) => [platform, `https://github.com/playbouncehouse/bouncehouse/releases/download/v1.2.3/${file}`, `sig of ${file}`]),
   );
   assert.deepEqual(readdirSync(join(root, 'release-signed/release-assets')).sort(), [...ASSETS].sort());
 });

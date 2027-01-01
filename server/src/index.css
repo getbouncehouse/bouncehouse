@@ -136,6 +136,12 @@ button:disabled {
 .secondary:hover:enabled {
   background: var(--hover);
 }
+.actions svg,
+form button svg {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+}
 .address + .secondary {
   margin-top: 1.5rem;
 }

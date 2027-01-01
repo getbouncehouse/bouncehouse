@@ -88,6 +88,8 @@ export type Mode = (typeof MODE)[keyof typeof MODE];
 /** In one family. */
 export const MOST_ACTIVITIES = 200;
 export const MOST_BLOCKS = 500;
+/** In one activity. */
+export const MOST_PLACES = 100;
 
 export interface NewActivity {
   name: string;
@@ -191,7 +193,7 @@ export class RuleBook {
     return id;
   }
 
-  /** Adds places to an activity, for everyone who has it. */
+  /** Adds places to an activity, for everyone who has it. Whoever calls it sees that they fit. */
   addPlaces(id: number, places: string[]): void {
     this.keys.clear();
     const { id: keyId, key } = this.keys.newest();

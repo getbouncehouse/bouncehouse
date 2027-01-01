@@ -22,7 +22,7 @@ on:
 
 jobs:
   select:
-    if: github.repository_owner == 'getbouncehouse' && vars.TEND_ENABLED != 'false' && contains(github.event.issue.labels.*.name, 'tend-outage') == false && contains(github.event.issue.labels.*.name, 'tend-rate-limit') == false
+    if: github.repository_owner == 'playbouncehouse' && vars.TEND_ENABLED != 'false' && contains(github.event.issue.labels.*.name, 'tend-outage') == false && contains(github.event.issue.labels.*.name, 'tend-rate-limit') == false
     runs-on: ubuntu-24.04
     environment:
       name: tend
