@@ -4,7 +4,7 @@ import { Family, type FamilyStorage } from './family.ts';
 /** The family's methods another part of the server may call. */
 const METHODS = [
   'people', 'overview', 'join', 'sync', 'request', 'answer', 'invited', 'mayEmail', 'hasRoom', 'addChild', 'edit',
-  'setCard', 'removeChild', 'removeAdult', 'removeComputer', 'askToOpen', 'checkOpening', 'opening', 'takeVisits', 'readVisits',
+  'setCard', 'removeChild', 'removeAdult', 'removeComputer', 'askToOpen', 'checkOpening', 'opening', 'takeVisits', 'takeBlocked', 'askForPage', 'readVisits',
   'childSites', 'childHours', 'childVisits', 'setTimeZone',
   'rules', 'saveActivity', 'removeActivity', 'saveBlock', 'removeBlock',
 ] as const satisfies (keyof Family)[];
@@ -33,7 +33,7 @@ export class FamilyObject extends DurableObject<{ HISTORY_SECRET?: string }> {
   async call(method: Method, args: unknown[]): Promise<unknown> {
     if (!METHODS.includes(method)) throw new Error('No such method');
     const answer = (this.family[method] as (...args: unknown[]) => unknown).apply(this.family, args);
-    if (method === 'takeVisits') await this.planForgetting();
+    if (method === 'takeVisits' || method === 'takeBlocked') await this.planForgetting();
     return answer;
   }
   /** Deletes old visits though no computer of the family syncs any more. */

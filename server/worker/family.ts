@@ -6,7 +6,8 @@
 // so nothing comes between its reads and its writes.
 import type { Zone } from './family-time.ts';
 import { Keys } from './history-key.ts';
-import { History, HISTORY_SCHEMA, type DayHours, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
+import { Asks, type NewAsk } from './asks.ts';
+import { History, HISTORY_SCHEMA, type DayHours, type SentBlocked, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
 import { MODE, RuleBook, RULES_SCHEMA, type Mode, type NewActivity, type NewBlock, type Rules } from './rules.ts';
 
 export type SqlValue = string | number | null | ArrayBuffer;
@@ -167,6 +168,7 @@ export class Family {
   private exists: boolean;
   private readonly history: History;
   private readonly book: RuleBook;
+  private readonly asks: Asks;
 
   constructor(
     private readonly storage: FamilyStorage,
@@ -178,6 +180,7 @@ export class Family {
     const keys = new Keys(rows, now, secret);
     this.history = new History(rows, now, keys);
     this.book = new RuleBook(rows, keys);
+    this.asks = new Asks(rows, now, keys, this.history);
     this.exists = this.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'person'").length > 0;
   }
 
@@ -273,6 +276,20 @@ export class Family {
       this.history.take(device.id, visits);
       return { state: 'ok' };
     });
+  }
+
+  /** Takes the pages a computer kept children from. Safe to repeat too. */
+  takeBlocked(tokenHash: string, blocked: SentBlocked[]): { state: 'ok' } | { state: 'notKept' } | NotJoined {
+    return this.asDevice(tokenHash, (device) => {
+      if (!this.keepsHistory()) return { state: 'notKept' };
+      this.history.takeBlocked(device.id, blocked);
+      return { state: 'ok' };
+    });
+  }
+
+  /** A child on this computer asks for a page. */
+  askForPage(tokenHash: string, ask: NewAsk): { state: 'ok' | 'full' | 'gone' } | NotJoined {
+    return this.asDevice(tokenHash, () => ({ state: this.isChild(ask.personId) ? this.asks.add(ask) : 'gone' }));
   }
 
   /**

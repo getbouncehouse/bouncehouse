@@ -3,6 +3,10 @@ body { margin: 0; }
 #blocked { min-height: 100vh; box-sizing: border-box; display: grid; align-content: center; justify-items: center; gap: 12px; padding: 24px 16px; text-align: center; }
 h1 { margin: 0; font-size: 26px; line-height: 1.2; overflow-wrap: anywhere; }
 p { margin: 0; max-width: 36ch; }
+blockquote { margin: 0; max-width: 36ch; padding: 10px 16px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; white-space: pre-line; }
+blockquote[hidden] { display: none; }
+.asked { min-height: 1.45em; }
 .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 10px; }
 .actions > * { font: inherit; font-weight: 600; padding: 9px 20px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: inherit; text-decoration: none; cursor: pointer; }
-.actions a { border-color: var(--accent); background: var(--accent); color: #fff; }
+.actions button:disabled { opacity: .6; cursor: default; }
+.actions a, .actions .ask { border-color: var(--accent); background: var(--accent); color: #fff; }

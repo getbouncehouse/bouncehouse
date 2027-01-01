@@ -3,6 +3,7 @@
 //! shell owns. No Tauri and no webview: the app crate stamps who is calling and
 //! carries values to and from pages.
 
+mod blocked;
 mod categories;
 mod family;
 mod history;
@@ -22,6 +23,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub use categories::{Category, Choice};
 pub use family::{FamilyLook, FamilyPerson, Hint, Joined, Membership};
+pub use blocked::{BlockedPage, Reason, UnsentBlocked};
 pub use history::{KeptVisit, UnsentVisit};
 pub use rules::{FamilyActivity, FamilyBlock, FamilyRules};
 pub use scope::{UrlScope, resolve};

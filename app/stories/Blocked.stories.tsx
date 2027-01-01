@@ -1,11 +1,17 @@
-// The page a pane shows in place of a site that kid safe blocked (app/blocked.html).
+// The page a pane shows in place of a site that is blocked (app/blocked.html).
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect } from 'storybook/test';
+import { expect, userEvent } from 'storybook/test';
 import blockedCss from '../src/blocked.css?inline';
-import { blockedHtml } from '../src/blockedview';
+import { useEffect, useRef } from 'react';
+import { showBlocked } from '../src/blockedview';
 
-function Blocked({ why, to }: { why: string; to: string }) {
-  return <main id="blocked" dangerouslySetInnerHTML={{ __html: blockedHtml(`?${new URLSearchParams({ why, to })}`) }} />;
+function Blocked({ why, to, message = null, refused }: { why: string; to: string; message?: string | null; refused?: string }) {
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const ask = () => (refused ? Promise.reject(refused) : Promise.resolve());
+    showBlocked(root.current!, `?${new URLSearchParams({ why, to })}`, { message: () => Promise.resolve(message), ask });
+  }, [why, to, message, refused]);
+  return <main id="blocked" ref={root} />;
 }
 
 const meta = {
@@ -22,6 +28,36 @@ export const ByTheFilter: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole('heading', { name: 'example.com is blocked' })).toBeVisible();
     await expect(canvas.queryByRole('link')).toBeNull();
+    // An adult's yes opens nothing that kid safe blocks.
+    await expect(canvas.queryByRole('button', { name: 'Ask' })).toBeNull();
+  },
+};
+
+/** In Playroom, and no activity has it. */
+export const NotInAnActivity: Story = {
+  args: { why: 'unnamed', to: 'https://www.nationalgeographic.com/animals' },
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Ask' }));
+    await expect(await canvas.findByRole('button', { name: 'Asked' })).toBeDisabled();
+    await expect(canvas.getByRole('status')).toHaveTextContent('answer on their phone');
+  },
+};
+
+export const ByAnAdult: Story = { args: { why: 'block', to: 'https://www.roblox.com/home' } };
+
+export const ByAnAdultWithAMessage: Story = {
+  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights. <b>Ask me</b> on Saturday.' },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('Not on school nights. <b>Ask me</b> on Saturday.')).toBeVisible();
+  },
+};
+
+export const AskedForTooMany: Story = {
+  args: { why: 'unnamed', to: 'https://poki.com/', refused: 'You’ve asked for 10 pages. Wait for an adult to answer.' },
+  play: async ({ canvas }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Ask' }));
+    await expect(await canvas.findByText(/^You’ve asked for 10 pages/)).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Ask' })).toBeEnabled();
   },
 };
 

@@ -55,3 +55,9 @@ Domains were first left readable, so that the server could name sites in an emai
 ## Places
 
 The first draft named a site and a path, which could not tell `kids.youtube.com` from the rest of its site. Patterns with wildcards were considered. An adult does not write one, a slip in one allows too much without anyone seeing it, and which of two is narrower has no clear answer. They would not cover the case that most needs them either: the address of a video does not say whose channel it is on. They can be added later as another kind of place.
+
+## Blocked pages
+
+Seen on Windows 11, WebView2, 2027-01, in the app with pages on made-up hosts: `NavigationStarting` came for a typed address, a link, `location.replace`, each step of a redirect, and going back, and not for a frame inside a page, whether it opened with the page or moved later. `SourceChanged` came for `history.pushState`. `window.open` gave the page nothing, as wry refuses every new window the app has no handler for.
+
+On a Mac wry passes the app's navigation handler every frame's address with nothing to tell them apart, from reading wry 0.58's source, so cancelling there would stop games inside a page. A WKWebView's own `URL` is the pane's alone. That it changes in time for each way to go, a redirect above all, has not been tried on a Mac.

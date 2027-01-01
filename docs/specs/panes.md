@@ -110,7 +110,7 @@ Source of truth: `address_to_url` in `crates/bounce-core/src/lib.rs`; `navigate`
 
 The toolbar and the screens panel are the only trusted webviews. Panes load arbitrary sites and get two things from the app and nothing else: the gamepad snapshots and pointer `docs/specs/gamepad-routing.md` defines, and the storage call `docs/specs/app-storage.md` -> "Bridge" defines.
 
-- **Must grant app commands and events by webview label alone**: `app/src-tauri/capabilities/toolbar.json` lists the `toolbar` webview and no window, because a window grant reaches every pane in that window; `app/src-tauri/capabilities/screens.json` does the same for the panel. `app/src-tauri/capabilities/panes.json` is the panes' only grant, and names them by the labels a pane's webview keeps when it is replaced.
+- **Must grant app commands and events by webview label alone**: `app/src-tauri/capabilities/toolbar.json` lists the `toolbar` webview and no window, because a window grant reaches every pane in that window; `app/src-tauri/capabilities/screens.json` does the same for the panel. `app/src-tauri/capabilities/panes.json` is the only grant a site in a pane has, and `app/src-tauri/capabilities/blocked.json` the app's own pages'. Both name them by the labels a pane's webview keeps when it is replaced.
 - **Must declare every app command in `app/src-tauri/build.rs`**, so each needs a permission and no webview a capability omits can call it.
 - **Must send toolbar state to the `toolbar` webview only**, never as a broadcast a pane could hear.
 - **Must never load the gamepad shim into a trusted webview.**

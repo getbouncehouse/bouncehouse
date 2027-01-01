@@ -49,6 +49,13 @@ impl Page {
     pub fn at(url: &Url) -> Option<Page> {
         Some(Page { site: site_of(url)?, url: cleaned(url, true) })
     }
+
+    /// A page that did not open. Of a sign-in page the host is kept too, so
+    /// that an adult can allow it and not its whole site.
+    pub fn blocked_at(url: &Url) -> Option<Page> {
+        let Page { site, url: kept } = Page::at(url)?;
+        Some(Page { site, url: Some(kept.unwrap_or_else(|| format!("{}/", url.origin().ascii_serialization()))) })
+    }
 }
 
 /// A title as it is kept: on one line, and not too long. `None` if it says nothing.
