@@ -7,7 +7,7 @@ import { MODE, type RuleBook } from './rules.ts';
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
-/** An ask no adult answered ends after this. */
+/** An ask is deleted after this, whatever its answer. */
 export const ASK_MS = 7 * DAY;
 /** Pages one child may have waiting. */
 export const MOST_WAITING = 10;
@@ -186,7 +186,14 @@ export class Asks {
     return found?.id ?? null;
   }
 
-  private end() {
-    this.rows('DELETE FROM ask WHERE is_allowed IS NULL AND asked_ms <= ?', this.now() - ASK_MS);
+  /** Deletes each ask whose time is up, and the page only it named. */
+  end(): void {
+    if (this.rows('DELETE FROM ask WHERE asked_ms <= ? RETURNING id', this.now() - ASK_MS).length) this.history.sweep();
+  }
+
+  /** When `end` next has something to do. Null: no child asked. */
+  endsAt(): number | null {
+    const first = this.rows('SELECT min(asked_ms) AS ms FROM ask')[0]!.ms as number | null;
+    return first === null ? null : first + ASK_MS;
   }
 }

@@ -421,7 +421,7 @@ Source of truth: `instead_of` and `apply` in `app/src-tauri/src/blocked.rs`; `op
 
 `POST /api/computer/asks` sends the page, the activity the child is in and every block that covers the page, which the computer works out. An adult's phone lists what is waiting, and any adult answers with `POST /api/family/asks/:id`: the first answer stands.
 
-- **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing, and names the blocks there are now. An unanswered one ends after 7 days.
+- **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing, and names the blocks there are now. Each ask is deleted after 7 days, and its page if nothing else names it, by the same alarm as a visit.
 - **Must email every adult of the family when a child asks**, at most once an hour for each child, and never name the page or its site.
 - **Must offer, to a child in Playroom, the hosts lately blocked in the same activity** along with the page, to allow together: a site that signs in through another needs both.
 - **Must make a yes open the page**, whatever rules cover it. When blocks do, the phone names them all, and not only the one that won, and offers two answers:

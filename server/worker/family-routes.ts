@@ -106,22 +106,28 @@ function person(value: unknown): NewPerson {
   return { playerKey: bytes(one.playerKey, 16), name: nameOf(one.name), ...look(one) };
 }
 const moment = (value: unknown) => number(value, 0, Number.MAX_SAFE_INTEGER);
+/** As a page gave it, with nothing trimmed. */
+function text(value: unknown, most: number): string {
+  if (typeof value !== 'string' || !value || value.length > most) throw bad();
+  return value;
+}
+const siteOf = (value: unknown) => text(value, 255);
+/** An adult's page links to it. */
+function urlOf(value: unknown): string {
+  const url = text(value, 4096);
+  if (!/^https?:\/\//.test(url)) throw bad();
+  return url;
+}
+const maybe = <T>(value: unknown, read: (value: unknown) => T) => (value === null || value === undefined ? null : read(value));
 /** Null for one that makes no sense: refusing it would hold up every other visit, each time it is sent. */
 function sentVisit(value: unknown): SentVisit | null {
-  const words = (value: unknown, most: number) => {
-    if (typeof value !== 'string' || !value || value.length > most) throw bad();
-    return value;
-  };
-  const maybe = (value: unknown, most: number) => (value === null || value === undefined ? null : words(value, most));
   try {
     const one = object(value);
     const visit = {
       id: moment(one.id), personId: number(one.personId), startedMs: moment(one.startedMs), lastMs: moment(one.lastMs),
       activeMs: moment(one.activeMs), unsharedMs: moment(one.unsharedMs),
-      site: words(one.site, 255), url: maybe(one.url, 4096), title: maybe(one.title, 1024),
+      site: siteOf(one.site), url: maybe(one.url, urlOf), title: maybe(one.title, (title) => text(title, 1024)),
     };
-    // An adult's page links to it.
-    if (visit.url !== null && !/^https?:\/\//.test(visit.url)) return null;
     return visit.unsharedMs <= visit.activeMs && visit.activeMs <= visit.lastMs - visit.startedMs ? visit : null;
   } catch {
     return null;
@@ -135,17 +141,12 @@ function sentBlocked(value: unknown): SentBlocked | null {
     const rule = (id: unknown) => (id === null ? null : number(id));
     if (!reason) return null;
     return {
-      id: moment(one.id), personId: number(one.personId), blockedMs: moment(one.blockedMs), ...pageOf(one),
+      id: moment(one.id), personId: number(one.personId), blockedMs: moment(one.blockedMs), site: siteOf(one.site), url: urlOf(one.url),
       activityId: rule(one.activityId), reason, blockId: rule(one.blockId), times: number(one.times),
     };
   } catch {
     return null;
   }
-}
-/** A page an adult's phone links to. */
-function pageOf({ site, url }: Body) {
-  if (typeof site !== 'string' || !site || site.length > 255 || typeof url !== 'string' || url.length > 4096 || !/^https?:\/\//.test(url)) throw bad();
-  return { site, url };
 }
 /** What an adult writes to a child. */
 const note = (value: unknown) => (value === null ? null : words(value, 200));
@@ -500,7 +501,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
   app.post('/api/computer/asks', async (c) => {
     const { token, input, family, familyId } = await computer(c);
     const answer = joined(await family.askForPage(token, {
-      personId: number(input.personId), ...pageOf(input), activityId: input.activityId === null ? null : number(input.activityId),
+      personId: number(input.personId), site: siteOf(input.site), url: urlOf(input.url), activityId: input.activityId === null ? null : number(input.activityId),
       blockIds: list(input.blockIds, MOST_BLOCKS, (id) => number(id)),
     }));
     if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');

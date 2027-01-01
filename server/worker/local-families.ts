@@ -45,7 +45,7 @@ export function localFamilies(directory: string, secret: string): (id: number) =
     if (!family) {
       const here = new Family(nodeStorage(`${directory}/${id}.sqlite`), Date.now, secret);
       // In production, an alarm's work.
-      here.forgetVisits();
+      here.forget();
       family = new Proxy({} as RemoteFamily, {
         get: (_, method: keyof RemoteFamily) => async (...args: unknown[]) =>
           (here[method] as (...args: unknown[]) => unknown).apply(here, args),
