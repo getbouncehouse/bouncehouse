@@ -331,8 +331,8 @@ Activities and blocks name **places**. A place covers itself and everything unde
 
 | Place | Covers |
 |---|---|
-| `poki.com` | The whole site, when it is a site's own domain ("Sites") |
-| `kids.youtube.com` | That host and its subdomains |
+| `poki.com`, a site's own domain | Every page of that site, as "Sites" draws it: `youtube.com` covers `youtu.be`, and `mit.edu` does not cover `scratch.mit.edu` |
+| `kids.youtube.com`, any other host | That host and its subdomains, of the same site |
 | `scratch.mit.edu/projects` | That path and what is under it, and not `/projects-old` |
 | `youtube.com/watch?v=abc` | Addresses with that path and that parameter, whatever other parameters they have |
 
@@ -346,6 +346,7 @@ Activities and blocks name **places**. A place covers itself and everything unde
 
 - **Must show the child a page that says it is blocked**, with the adult's message, a way back, and in either mode an "Ask" button. Kid safe's own page has no such button.
 - **Must record each blocked page**, kid safe's included: the child, the moment, the page, the activity they were in, and why. The same page again within 10 minutes raises the count of the first. **Never record one because the filter can't be reached.**
+- **Must keep the host of a blocked sign-in page as its URL**, such as `https://accounts.google.com/`, so that an adult can allow that host and not its whole site.
 - **Must keep, seal, send and delete it as a visit is**, without secrets in its URL, and show it in the child's own history as an adult sees it.
 - **Never notify an adult that a page was blocked.** Only asking does.
 - **Must show kid safe's apart from the rest**, and never offer to allow one.
@@ -354,7 +355,8 @@ Activities and blocks name **places**. A place covers itself and everything unde
 
 - **Must email the family's adults when a child asks**, at most once an hour for each child, without naming the page. The phone lists what is waiting, and any adult answers.
 - **Must offer, with the page asked for, what was lately blocked in the same activity**, to allow together: a site that signs in through another needs both.
-- **Must add what is allowed to the activity the child was in, for everyone who has it**, and say so on the button. Asked from outside any activity, it makes a new one, for that child unless the adult picks more.
+- **Must make a yes open the page.** When a block stopped it, the phone names the block and offers to remove it, for whoever it is for; to let only this child past a block for every child, by an activity of their own with the block's place; or to allow this page alone, unless the page is all the block names.
+- **Must otherwise add what is allowed to the activity the child was in, for everyone who has it**, and say so on the button. Asked from outside any activity, it makes a new one, for that child unless the adult picks more.
 - **Must show the child the answer**, with the adult's message when it is no.
 - **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing. An unanswered one ends after 7 days.
 
@@ -414,16 +416,19 @@ CREATE TABLE blocked (
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
   activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,  -- NULL: in none
   reason INTEGER NOT NULL CHECK (reason IN (1, 2, 3)),  -- no rule names it, a block, kid safe
+  block_id INTEGER REFERENCES block (id) ON DELETE SET NULL,  -- the one that won
   times INTEGER NOT NULL CHECK (times > 0),
   PRIMARY KEY (person_id, blocked_ms, device_id, device_blocked_id)
 ) WITHOUT ROWID;
 CREATE INDEX blocked_page ON blocked (page_id);
 CREATE INDEX blocked_activity ON blocked (activity_id);
+CREATE INDEX blocked_block ON blocked (block_id);
 CREATE TABLE ask (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
   activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,
+  block_id INTEGER REFERENCES block (id) ON DELETE SET NULL,
   asked_ms INTEGER NOT NULL,
   is_allowed INTEGER CHECK (is_allowed IN (0, 1)),            -- NULL: waiting
   key_id INTEGER REFERENCES history_key (id), message BLOB,   -- sealed
