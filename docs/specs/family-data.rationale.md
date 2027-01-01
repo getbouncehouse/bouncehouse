@@ -8,7 +8,7 @@ Opening an adult's profile takes no digits, and joining a computer does. A reque
 
 The first draft keyed everything by text: random IDs for families, people and devices, and a domain or a URL's hash for sites and pages. Every row of history repeated several of them, and an empty string stood for "all" in the keys of totals and limits, where no foreign key could check it.
 
-Random IDs earn their size when two computers create rows that later meet. Here only the server creates a family, a person or a device: a computer that has joined never adds a person, and one that has not joined is alone. What computers do create offline is events, so an event carries random bytes, and each copy numbers the sites and pages it finds there for itself. A person on a computer keeps the number they had before joining: renumbering them to the family's meant rewriting every row that names them, around collisions.
+Random IDs earn their size when two computers create rows that later meet. Here only the server creates a family, a person or a device: a computer that has joined never adds a person, and one that has not joined is alone. What computers do create offline is visits, and a computer's own number for one, beside the computer's, already tells those apart. A person on a computer keeps the number they had before joining: renumbering them to the family's meant rewriting every row that names them, around collisions.
 
 People and profiles were both called profiles at first, on the server too, which has never had one: it knows people, and each computer keeps their browsers.
 
@@ -27,3 +27,25 @@ The first draft made every profile on a joining computer an adult's, since an ad
 ## Syncing people
 
 A `profile` row outlives its person so that a profile still on disk, after a crash or while a pane has it open, is not forgotten. Measured on macOS 27.3, 2026-12: WebKit refused to erase a removed child's data right after their pane closed, and did it a minute later.
+
+## History
+
+The first draft recorded events, numbered by the family's Durable Object, and built tables from them with one Rust implementation in the app and, as WebAssembly, in the Worker. An event log merges the changes of several writers, and a visit has one. Dropping it removed event types, snapshots and the shared build. What is lost is a record of who changed a rule, and when.
+
+That draft also kept six tables of totals. Sums over visits are fast enough: measured in SQLite on Windows 11, 2026-12, with made-up visits of four children, 200 a day each for 13 months (317,000 visits, 68 MB), one child's week by site took about 3 ms, a year by site 100 ms, and the latest 100 pages of their busiest site 15 ms. It has not been measured on Cloudflare.
+
+The key was first a child, a start time and a computer. A child in two panes breaks it: when the day ends, or one button wakes both panes, two visits start in the same millisecond.
+
+## Time
+
+A day was first the computer's local date, stored with each visit. Two computers could then disagree about today, and a shared limit would have no one day to count. Anyone may change the time zone of a Windows computer by default, while changing its clock takes an administrator, so a child could have begun a new day from the taskbar.
+
+A day stored by one time zone for the family was next. After a move from California to New York, a visit at 9:30 on Friday evening would show as 12:30 on Saturday morning and still count toward Friday. One current time zone and no stored day agrees with itself, but loses that it was an evening, which is what a family who travels wants to see. A list of time zones can keep it, and lets a change that an adult forgot be put right later. The list is stored from the start, with one row, so that adding the rest changes no table.
+
+Measuring from the server's time means that changing the computer's clock changes nothing. Rust's `Instant` may stop while a computer sleeps, and does on macOS. Moments measured with it on a laptop closed at night and opened with no internet would still be last night's, and would stay so. Microsoft documents that `GetTickCount64` counts sleep and hibernation, and Apple's `mach_time.h` that `mach_continuous_time` advances during sleep. Neither has been measured here.
+
+## Who can read it
+
+The key was first to be in Postgres, apart from the history. A thief would then need one more database, but every upload would read Postgres, which syncing does not, and deleting a family would have two places to clear. The Worker's secret, which is in neither database, is what protects the key in both.
+
+Domains were first left readable, so that the server could name sites in an email after giving up the key. The list of sites is the most revealing part of a child's history, and sealing it costs little: a family has hundreds of sites against tens of thousands of pages, and totals group by number. The price is that after the move an email can count sites but not name them, and that only the family's devices can apply a new exception to old pages.
