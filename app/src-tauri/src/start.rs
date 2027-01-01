@@ -13,7 +13,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, State, Url, Webview};
 
 use crate::problems::{lock, read};
-use crate::{START_PAGE, Shared, blocked, family, history, native, own_pages, parse_pane};
+use crate::{START_PAGE, Shared, blocked, family, history, is_own_page, native, own_pages, parse_pane};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,7 +52,7 @@ struct Answered {
 fn pane_of<R: Runtime>(webview: &Webview<R>) -> Option<Pane> {
     let start = own_pages(webview.app_handle())?.join(START_PAGE).ok()?;
     let at = webview.url().ok()?;
-    (at.origin() == start.origin() && at.scheme() == start.scheme() && at.path() == start.path()).then(|| Pane::from_label(webview.label()))?
+    (is_own_page(&start, &at) && at.path() == start.path()).then(|| Pane::from_label(webview.label()))?
 }
 
 /// What the start page shows, for a child of the family. None for anyone else.

@@ -727,6 +727,13 @@ fn own_pages<R: Runtime>(app: &AppHandle<R>) -> Option<Url> {
     if tauri::is_dev() { app.config().build.dev_url.clone() } else { built.parse().ok() }
 }
 
+/// Whether `url` is one of the app's own pages, which are at `own`. Never by
+/// `Url::origin`: that of `tauri://localhost`, where they are on macOS, equals
+/// no other, itself included.
+fn is_own_page(own: &Url, url: &Url) -> bool {
+    (url.scheme(), url.host(), url.port()) == (own.scheme(), own.host(), own.port())
+}
+
 /// Shows the page that says so in each pane `person` is in that is opening
 /// `host` itself. A part of a page that is blocked is only left out.
 #[cfg(any(windows, target_os = "macos"))]

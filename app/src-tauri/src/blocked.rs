@@ -14,7 +14,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, Url, Webview};
 
 use crate::problems::{lock, log, read};
-use crate::{Shared, own_pages};
+use crate::{Shared, is_own_page, own_pages};
 
 /// The app's page a pane shows in place of one that is blocked.
 const PAGE: &str = "blocked.html";
@@ -48,7 +48,7 @@ pub fn page(own: &Url, site: &Url, why: &str) -> Option<Url> {
 /// not. None for any other page.
 fn parts(own: &Url, page: &Url) -> Option<(Url, String)> {
     let ours = own.join(PAGE).ok()?;
-    if (page.scheme(), page.host(), page.port(), page.path()) != (ours.scheme(), ours.host(), ours.port(), ours.path()) {
+    if !is_own_page(own, page) || page.path() != ours.path() {
         return None;
     }
     let of = |wanted: &str| page.query_pairs().find(|(name, _)| name == wanted).map(|(_, value)| value.into_owned());
@@ -63,7 +63,7 @@ pub fn site<R: Runtime>(app: &AppHandle<R>, page: &Url) -> Option<Url> {
 
 /// Why the family's rules keep the child in a pane from `url`. None: they don't.
 fn refusal(shared: &Shared, own: &Url, pane: Pane, url: &Url) -> Option<Reason> {
-    if url.origin() == own.origin() && url.scheme() == own.scheme() {
+    if is_own_page(own, url) {
         return None;
     }
     let directory = read(&shared.storage.directory);
@@ -167,7 +167,7 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
             show(app, pane, page, false);
         }
         // The start page and the blocked page show what there is now.
-        if url.origin() == own.origin()
+        if is_own_page(&own, &url)
             && let Some(webview) = app.get_webview(pane.label())
             && let Ok(own) = serde_json::to_string(own.as_str())
         {
@@ -233,6 +233,17 @@ pub fn blocked_page<R: Runtime>(webview: Webview<R>, shared: tauri::State<'_, Ar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_apps_pages_are_its_own_on_every_system() {
+        let url = |s: &str| s.parse::<Url>().unwrap();
+        for own in ["tauri://localhost", "http://tauri.localhost", "http://localhost:1420"] {
+            assert!(is_own_page(&url(own), &url(own).join("padtest.html?x=1").unwrap()), "{own}");
+            for other in ["https://a.example/padtest.html", "https://tauri.localhost/", "http://localhost:8790/", "tauri://a.example/"] {
+                assert!(!is_own_page(&url(own), &url(other)), "{own} {other}");
+            }
+        }
+    }
 
     #[test]
     fn only_the_apps_blocked_page_names_a_blocked_site() {
