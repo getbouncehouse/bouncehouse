@@ -112,6 +112,7 @@ Source of truth: `spawn` and `check` in `app/src-tauri/src/family/mod.rs`; `take
 4. **Supervised sessions**, started from an adult's phone.
 5. **A yearly summary** of what each child played, made while its visits last.
 6. **The key to a child's history held by the family**, and not by us.
+7. **Time zones that change over time**, for a family who travels ("Time").
 
 In these tables a category is 1 for candy and 2 for veggies, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
 
@@ -132,10 +133,10 @@ CREATE TABLE time_zone (                         -- where the family was, from e
 );
 ```
 
-- **Must start the list with the time zone of the computer that starts the family.** Only an adult changes it, on their phone, never a computer's own setting (rationale).
-- **Must let an adult add, move or remove a change of time zone in the past.** Reports of days and hours then follow the new list, and nothing recorded is rewritten.
+- **Must show one time zone, as one setting, at first.** The list has one row, from the computer that starts the family. Only an adult changes it, on their phone, never a computer's own setting (rationale). A change replaces its name, so every day and hour shown changes, past ones too.
+- **Must read the time zone from the list everywhere**, as if it had many rows, so that a later step can let an adult say where the family was and when. Nothing recorded is rewritten then either.
 - **Never store a day or an hour with what happened.**
-- **Must count a visit toward the day it started in.** One ends at the family's midnight, so only changing the list later can leave one across two days.
+- **Must count a visit toward the day it started in.** One ends at the family's midnight, so only changing the time zone later can leave one across two days.
 - **Must spread a visit's time evenly from its start to its last moment** in a report by hour.
 - **Must add up every moment with the same date as one day.** A family flying west just after midnight is back in the day before, and what was played in it still counts.
 - **Must send the server's time and the whole list in each sync answer.** A computer keeps both, and how far its own clock is from the server's, for when it has no internet.

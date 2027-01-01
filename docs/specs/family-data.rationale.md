@@ -40,7 +40,7 @@ The key was first a child, a start time and a computer. A child in two panes bre
 
 A day was first the computer's local date, stored with each visit. Two computers could then disagree about today, and a shared limit would have no one day to count. Anyone may change the time zone of a Windows computer by default, while changing its clock takes an administrator, so a child could have begun a new day from the taskbar.
 
-A day stored by one time zone for the family was next. After a move from California to New York, a visit at 9:30 on Friday evening would show as 12:30 on Saturday morning and still count toward Friday. One current time zone and no stored day agrees with itself, but loses that it was an evening, which is what a family who travels wants to see. A list of time zones keeps it, and a change that an adult forgot can be put right later.
+A day stored by one time zone for the family was next. After a move from California to New York, a visit at 9:30 on Friday evening would show as 12:30 on Saturday morning and still count toward Friday. One current time zone and no stored day agrees with itself, but loses that it was an evening, which is what a family who travels wants to see. A list of time zones can keep it, and lets a change that an adult forgot be put right later. The list is stored from the start, with one row, so that adding the rest changes no table.
 
 ## Who can read it
 
