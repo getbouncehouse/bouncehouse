@@ -223,7 +223,7 @@ mod tests {
         assert_eq!((at("https://a.example/x?n=1"), at("https://a.example/z"), at("https://b.example/")), (vec![1, 2, 4], vec![1], vec![]));
     }
 
-    /// What an adult's yes leaves, whatever covered the page: docs/specs/family-data.md -> "Asking".
+    /// What an adult's yes leaves, whatever covered the page: docs/specs/family-data.md -> "Asks".
     #[test]
     fn either_yes_to_a_blocked_page_opens_it() {
         let page = "https://m.a.example/x/y?n=1&z=2";

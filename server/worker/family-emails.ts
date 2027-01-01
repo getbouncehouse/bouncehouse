@@ -40,6 +40,20 @@ export const invitationEmail = (t: { from: string; origin: string; to: string; b
     ignore: 'You can ignore this email. Nothing happens unless you accept.',
   });
 
+/** To every adult, when a child asks for a page. Which one is only on their phone's page. */
+export const askEmail = (t: { from: string; origin: string; to: string; child: string; computer: string }) =>
+  message({
+    from: t.from,
+    to: [t.to],
+    subject: `A child asked to open something on ${APP}`,
+    heading: `${t.child} asked for a page`,
+    how: `They asked on ${t.computer}. See what it is, and say yes or no.`,
+    link: `${t.origin}/`,
+    label: 'Answer',
+    unasked: 'Not now?',
+    ignore: 'It stays blocked until an adult says yes, and the ask ends by itself after 7 days.',
+  });
+
 /** To the family's admins, when someone at one of its computers asks for a profile. */
 export const requestEmail = (t: { from: string; origin: string; to: string; name: string; email: string | null; computer: string }) =>
   message({

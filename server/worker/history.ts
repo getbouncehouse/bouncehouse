@@ -81,6 +81,30 @@ export interface SentBlocked {
   blockId: number | null;
   times: number;
 }
+export interface ReadBlocked extends BlockedKey {
+  site: string;
+  url: string | null;
+  reason: Reason;
+  times: number;
+  /** The activity the child was in, if it is still there. */
+  activity: string | null;
+}
+/** The whole key of one child's blocked page. */
+export interface BlockedKey {
+  blockedMs: number;
+  deviceId: number;
+  blockedId: number;
+}
+export interface BlockedPages {
+  blocked: ReadBlocked[];
+  before: BlockedKey | null;
+}
+/** A page a child starred. */
+export interface Favorite {
+  site: string;
+  url: string;
+  title: string | null;
+}
 /** The whole key of one child's visit. */
 export interface VisitKey {
   startedMs: number;
@@ -191,6 +215,43 @@ export class History {
     }));
     const last = visits.at(-1);
     return { visits, before: found.length > PAGE && last ? { startedMs: last.startedMs, deviceId: last.deviceId, visitId: last.visitId } : null };
+  }
+
+  /** One child's blocked pages, newest first. */
+  blocked(personId: number, before: BlockedKey | null): BlockedPages {
+    this.keys.clear();
+    const found = this.rows(
+      `SELECT b.blocked_ms, b.device_id, b.device_blocked_id, b.reason, b.times, p.key_id AS page_key, p.url, s.key_id AS site_key, s.domain, a.key_id AS activity_key, a.name
+       FROM blocked b JOIN page p ON p.id = b.page_id JOIN site s ON s.id = p.site_id LEFT JOIN activity a ON a.id = b.activity_id
+       WHERE b.person_id = ?1 AND (b.blocked_ms, b.device_id, b.device_blocked_id) < (?2, ?3, ?4)
+       ORDER BY b.blocked_ms DESC, b.device_id DESC, b.device_blocked_id DESC LIMIT ?5`,
+      personId, before?.blockedMs ?? Number.MAX_SAFE_INTEGER, before?.deviceId ?? 0, before?.blockedId ?? 0, PAGE + 1,
+    );
+    const blocked = found.slice(0, PAGE).map((row): ReadBlocked => ({
+      blockedMs: row.blocked_ms as number,
+      deviceId: row.device_id as number,
+      blockedId: row.device_blocked_id as number,
+      site: this.keys.opened('domain', row.site_key, row.domain)!,
+      url: this.keys.opened('url', row.page_key, row.url),
+      reason: row.reason as Reason,
+      times: row.times as number,
+      activity: row.name === null ? null : this.keys.opened('activity', row.activity_key, row.name),
+    }));
+    const last = blocked.at(-1);
+    return { blocked, before: found.length > PAGE && last ? { blockedMs: last.blockedMs, deviceId: last.deviceId, blockedId: last.blockedId } : null };
+  }
+
+  /** The pages one child starred. */
+  favorites(personId: number): Favorite[] {
+    this.keys.clear();
+    return this.rows(
+      `SELECT p.key_id AS page_key, p.url, p.title, s.key_id AS site_key, s.domain FROM favorite f JOIN page p ON p.id = f.page_id JOIN site s ON s.id = p.site_id
+       WHERE f.person_id = ? AND p.url IS NOT NULL ORDER BY p.id`, personId,
+    ).map((row) => ({
+      site: this.keys.opened('domain', row.site_key, row.domain)!,
+      url: this.keys.opened('url', row.page_key, row.url)!,
+      title: this.keys.opened('title', row.page_key, row.title),
+    }));
   }
 
   /** Time on each site over the family's dates, both included, most first. */

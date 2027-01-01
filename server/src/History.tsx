@@ -1,7 +1,7 @@
 // An adult's phone: what a child did, by site, by hour and page by page.
 import { useEffect, useState } from 'react';
 import { addDays, dateAt, duration, recentDay, timeOf, type Zone } from '../worker/family-time.ts';
-import { getHours, getSites, getVisits, ShownError, type DayHours, type Sites, type VisitKey, type Visit } from './api.ts';
+import { getHours, getSites, getVisits, messageOf, type DayHours, type Sites, type VisitKey, type Visit } from './api.ts';
 
 const hourName = (hour: number) => new Date(hour * 3_600_000).toLocaleTimeString(undefined, { timeZone: 'UTC', hour: 'numeric' });
 
@@ -72,8 +72,6 @@ export function ChildHistory({ child, zones, back }: Props) {
     </>
   );
 }
-
-const messageOf = (error: unknown) => (error instanceof ShownError ? error.message : 'That did not work. Try again.');
 
 /** Each day's 24 hours, as bars that are full for a whole hour. */
 function Hours({ hours, today, total }: { hours: DayHours[]; today: string; total: number }) {

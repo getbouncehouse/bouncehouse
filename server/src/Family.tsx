@@ -8,6 +8,7 @@ import {
 } from './api.ts';
 import { endErrand, type Errand } from './errand.ts';
 import { ChildHistory } from './History.tsx';
+import { AskCard, AskPage, BlockedPage, modeName, ModePage, RulesPage, type FormProps } from './Rules.tsx';
 import { zoneAt, type Zone } from '../worker/family-time.ts';
 
 type Act = (label: string, action: () => Promise<unknown>) => Promise<void>;
@@ -123,7 +124,7 @@ function OpenProfile({ code, done, act, busy }: ErrandProps) {
   );
 }
 
-type View = { on: 'child' | 'history' | 'adult' | 'computer'; id: number } | { on: 'invite' | 'add' | 'zone' } | null;
+type View = { on: 'child' | 'history' | 'mode' | 'blocked' | 'ask' | 'adult' | 'computer'; id: number } | { on: 'invite' | 'add' | 'zone' | 'rules' } | null;
 
 function YourFamily(shared: Shared) {
   const { act, busy } = shared;
@@ -155,12 +156,24 @@ function YourFamily(shared: Shared) {
   if (view?.on === 'add') return <NameForm {...forms} title="Add a child" button="Add" save={addChild} />;
   if (view?.on === 'child') {
     const child = family.children.find((one) => one.id === view.id);
-    if (child) return <ChildPage key={child.id} {...forms} child={child} isAdmin={family.isAdmin} onHistory={() => setView({ on: 'history', id: child.id })} />;
+    if (child) return <ChildPage key={child.id} {...forms} child={child} isAdmin={family.isAdmin} onSee={(on) => setView({ on, id: child.id })} />;
   }
   if (view?.on === 'history') {
     const child = family.children.find((one) => one.id === view.id);
     if (child) return <ChildHistory key={child.id} child={child} zones={family.timeZones} back={() => setView({ on: 'child', id: child.id })} />;
   }
+  if (view?.on === 'mode' || view?.on === 'blocked') {
+    const child = family.children.find((one) => one.id === view.id);
+    const toChild = { ...forms, back: () => setView({ on: 'child', id: view.id }) };
+    if (child && view.on === 'mode') return <ModePage key={child.id} {...toChild} child={child} zones={family.timeZones} />;
+    if (child) return <BlockedPage key={child.id} {...toChild} child={child} zones={family.timeZones} children={family.children} />;
+  }
+  if (view?.on === 'ask') {
+    const ask = family.asks.find((one) => one.id === view.id);
+    const child = family.children.find((one) => one.id === ask?.childId);
+    if (ask && child) return <AskPage key={ask.id} {...forms} ask={ask} child={child} children={family.children} />;
+  }
+  if (view?.on === 'rules') return <RulesPage {...forms} children={family.children} />;
   if (view?.on === 'zone') return <ZoneForm {...forms} zones={family.timeZones} />;
   if (view?.on === 'adult') {
     const adult = family.adults.find((one) => one.id === view.id);
@@ -178,6 +191,10 @@ function YourFamily(shared: Shared) {
   return (
     <>
       <h1>Your family</h1>
+      {family.asks.map((ask) => {
+        const child = family.children.find((one) => one.id === ask.childId);
+        return child && <AskCard key={ask.id} ask={ask} child={child} onPress={() => setView({ on: 'ask', id: ask.id })} />;
+      })}
       {family.requests.map(({ id, name, email, computer }) => (
         <section key={id} className="asked" aria-label={`A profile for ${name}?`}>
           <strong>A profile for {name}?</strong>
@@ -206,9 +223,10 @@ function YourFamily(shared: Shared) {
         <h2>Children</h2>
         <ul className="rows">
           {family.children.map((one) => (
-            <Row key={one.id} person={one} says={[one.cardCode ? 'Shows a card' : 'Clicks their name']} onPress={() => setView({ on: 'child', id: one.id })} />
+            <Row key={one.id} person={one} says={[modeName(one), one.cardCode ? 'Shows a card' : 'Clicks their name']} onPress={() => setView({ on: 'child', id: one.id })} />
           ))}
         </ul>
+        <button className="link" onClick={() => setView({ on: 'rules' })}>Activities and blocks</button>
         {family.isAdmin && <button className="link" onClick={() => setView({ on: 'add' })}>Add a child</button>}
       </section>
       <section className="group" aria-label="Computers">
@@ -274,11 +292,6 @@ const Row = ({ person, says, onPress }: { person: Look; says: (string | false)[]
   </li>
 );
 
-interface FormProps {
-  busy: boolean;
-  change: (action: () => Promise<unknown>, after?: () => void) => void;
-  back: () => void;
-}
 const submit = (action: () => void) => (event: FormEvent) => {
   event.preventDefault();
   action();
@@ -351,7 +364,7 @@ function AdultPage({ adult, isAdmin, ...forms }: FormProps & { adult: Family['ad
   );
 }
 
-function ChildPage({ child, isAdmin, onHistory, busy, change, back }: FormProps & { child: Family['children'][number]; isAdmin: boolean; onHistory: () => void }) {
+function ChildPage({ child, isAdmin, onSee, busy, change, back }: FormProps & { child: Family['children'][number]; isAdmin: boolean; onSee: (on: 'history' | 'mode' | 'blocked') => void }) {
   const [removing, setRemoving] = useState(false);
   const [dropping, setDropping] = useState(false);
   const stay = () => {};
@@ -370,7 +383,11 @@ function ChildPage({ child, isAdmin, onHistory, busy, change, back }: FormProps 
   return (
     <>
       <NameForm title={child.name} button="Save name" start={child.name} save={(name) => rename(child.id, name)} busy={busy} change={change} back={back} />
-      <div className="actions"><button className="secondary" onClick={onHistory}>See {child.name}’s history</button></div>
+      <div className="actions">
+        <button className="secondary" onClick={() => onSee('mode')}>{modeName(child)}: what {child.name} may open</button>
+        <button className="secondary" onClick={() => onSee('history')}>See {child.name}’s history</button>
+        <button className="secondary" onClick={() => onSee('blocked')}>See what was blocked</button>
+      </div>
       {child.cardCode ? (
         <>
           <Card child={child} code={child.cardCode} />

@@ -6,8 +6,8 @@
 // so nothing comes between its reads and its writes.
 import type { Zone } from './family-time.ts';
 import { Keys } from './history-key.ts';
-import { Asks, type NewAsk } from './asks.ts';
-import { History, HISTORY_SCHEMA, type DayHours, type SentBlocked, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
+import { Asks, type Answer, type NewAsk, type WaitingAsk } from './asks.ts';
+import { History, HISTORY_SCHEMA, type BlockedKey, type BlockedPages, type DayHours, type Favorite, type SentBlocked, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
 import { MODE, RuleBook, RULES_SCHEMA, type Mode, type NewActivity, type NewBlock, type Rules } from './rules.ts';
 
 export type SqlValue = string | number | null | ArrayBuffer;
@@ -180,7 +180,7 @@ export class Family {
     const keys = new Keys(rows, now, secret);
     this.history = new History(rows, now, keys);
     this.book = new RuleBook(rows, keys);
-    this.asks = new Asks(rows, now, keys, this.history);
+    this.asks = new Asks(rows, now, keys, this.history, this.book);
     this.exists = this.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'person'").length > 0;
   }
 
@@ -195,11 +195,12 @@ export class Family {
     });
   }
 
-  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[] } & Time {
+  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[]; asks: WaitingAsk[] } & Time {
     const people = this.people(adults);
     this.sweep();
     return {
       people,
+      asks: this.write(() => this.asks.waiting()),
       computers: this.rows('SELECT id, name, seen_ms FROM device WHERE removed_ms IS NULL ORDER BY id').map((row) => ({
         id: row.id as number,
         name: row.name as string,
@@ -288,8 +289,13 @@ export class Family {
   }
 
   /** A child on this computer asks for a page. */
-  askForPage(tokenHash: string, ask: NewAsk): { state: 'ok' | 'full' | 'gone' } | NotJoined {
-    return this.asDevice(tokenHash, () => ({ state: this.isChild(ask.personId) ? this.asks.add(ask) : 'gone' }));
+  askForPage(tokenHash: string, ask: NewAsk): { state: 'ok'; notify: { child: string; computer: string } | null } | { state: 'full' } | { state: 'gone' } | NotJoined {
+    return this.asDevice(tokenHash, (device) => {
+      const child = this.everyone().find((person) => person.id === ask.personId && person.isChild);
+      if (!child) return { state: 'gone' };
+      const added = this.asks.add(ask);
+      return added.state === 'ok' ? { state: 'ok', notify: added.notify ? { child: child.name, computer: device.name } : null } : added;
+    });
   }
 
   /**
@@ -315,6 +321,12 @@ export class Family {
   childVisits(personId: number, siteId: number | null, before: VisitKey | null): VisitsPage | null {
     return this.ofChild(personId, () => this.history.visits(personId, siteId, before));
   }
+  childBlocked(personId: number, before: BlockedKey | null): BlockedPages | null {
+    return this.ofChild(personId, () => this.history.blocked(personId, before));
+  }
+  childFavorites(personId: number): Favorite[] | null {
+    return this.ofChild(personId, () => this.history.favorites(personId));
+  }
   private ofChild<T>(personId: number, read: () => T): T | null {
     return this.exists && this.isChild(personId) ? read() : null;
   }
@@ -338,6 +350,20 @@ export class Family {
   }
   removeBlock(id: number): boolean {
     return this.write(() => this.book.removeBlock(id));
+  }
+
+  answerAsk(id: number, answer: Answer): 'ok' | 'gone' | 'full' {
+    return this.write(() => this.asks.answer(id, answer));
+  }
+  /** Moves a child to Playroom, with the activities an adult kept for them: all of it or none. */
+  startPlayroom(childId: number, activities: NewActivity[]): 'ok' | 'gone' | 'full' {
+    return this.write(() => {
+      if (!this.isChild(childId)) return 'gone';
+      if (!this.book.hasRoom(activities.length)) return 'full';
+      for (const activity of activities) this.book.saveActivity(null, { ...activity, children: [childId] });
+      this.rows('UPDATE person SET mode = ? WHERE id = ?', MODE.playroom, childId);
+      return 'ok';
+    });
   }
 
   /** Puts the family in another time zone, for what is past too. */

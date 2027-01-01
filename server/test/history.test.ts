@@ -179,14 +179,20 @@ test('a child has ten pages waiting at most, each once, for a week', () => {
   const blocks = ['a.example', 'a.example/1'].map((place) => one.saveBlock({ personId: null, place, message: null }) as number);
   const ask = (n: number, change: Partial<NewAsk> = {}) =>
     one.askForPage(tokenHash, { personId: mia, site: 'a.example', url: `https://a.example/${n}`, activityId: null, blockIds: blocks, ...change }).state;
+  const notify = (personId: number) => { const answer = one.askForPage(tokenHash, { personId, site: 'a.example', url: 'https://a.example/new', activityId: null, blockIds: [] }); return answer.state === 'ok' && answer.notify; };
+  // One email an hour for each child, and none for a page that waits already.
+  expect(notify(leo)).toEqual({ child: 'Leo', computer: 'PC' });
+  clock.ms += 3_600_001;
+  expect(notify(leo)).toBeNull();
   for (let n = 1; n <= MOST_WAITING; n++) expect(ask(n)).toBe('ok');
   expect(ask(11)).toBe('full');
-  expect([count('ask'), count('page'), count('ask_block')]).toEqual([10, 10, 20]);
+  expect([count('ask'), count('page'), count('ask_block')]).toEqual([11, 11, 20]);
   // Again: nothing new, but the blocks there are now.
   expect(ask(1, { blockIds: [blocks[0]!, 99] })).toBe('ok');
-  expect([count('ask'), count('ask_block')]).toEqual([10, 19]);
+  expect([count('ask'), count('ask_block')]).toEqual([11, 19]);
   expect([ask(11, { personId: leo }), ask(12, { personId: you })]).toEqual(['ok', 'gone']);
   expect(storage.sql.exec('SELECT count(DISTINCT person_id) AS n FROM ask').toArray()).toEqual([{ n: 2 }]);
+  expect(storage.sql.exec('SELECT person_id, count(*) AS n FROM ask WHERE emailed_ms IS NOT NULL GROUP BY person_id ORDER BY person_id').toArray()).toEqual([{ person_id: mia, n: 1 }, { person_id: leo, n: 2 }]);
   clock.ms += ASK_MS;
   expect(ask(11)).toBe('ok');
   expect(count('ask')).toBe(1);

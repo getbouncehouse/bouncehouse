@@ -572,3 +572,59 @@ test('a computer sends what it blocked and what a child asks for, and one that m
   for (let n = 1; n < 10; n++) expect((await ask({ url: `https://roblox.com/${n}` })).status).toBe(200);
   expect((await ask({ url: 'https://roblox.com/10' })).status).toBe(429);
 });
+
+test('every adult hears that a child asks, never for what, and any of them answers', async () => {
+  const server = await start();
+  const { dana, pc, familyId, miaId } = await family(server);
+  await phone(dana, 'POST', '/api/family/invitations', { name: 'Alex', email: 'alex@example.test', makesAdmin: false });
+  const alex = await signedIn(server, 'alex@example.test');
+  const { TextBody } = server.mails.findLast((mail) => mail.TextBody.includes('/invitation#'))!;
+  expect((await phone(alex, 'POST', '/api/invitation/accept', { code: linkIn(TextBody) })).status).toBe(200);
+  await phone(dana, 'PATCH', `/api/family/people/${miaId}`, { mode: 1 });
+
+  const before = server.mails.length;
+  const ask = (url: string) => pc.send('POST', 'asks', { familyId, personId: miaId, site: 'roblox.com', url, activityId: null, blockIds: [] });
+  expect((await ask('https://roblox.com/games/1')).status).toBe(200);
+  expect((await ask('https://roblox.com/games/2')).status).toBe(200);
+  const mails = server.mails.slice(before);
+  expect(mails.map((mail) => mail.To).sort()).toEqual([expect.stringContaining('alex@example.test'), expect.stringContaining('dana@example.test')]);
+  for (const mail of mails) {
+    expect(mail.TextBody).toContain('Mia');
+    expect(JSON.stringify(mail)).not.toMatch(/roblox/i);
+  }
+
+  const { asks } = (await phone(alex, 'GET', '/api/family')).body;
+  expect(asks).toMatchObject([{ childId: miaId, url: 'https://roblox.com/games/1' }, { childId: miaId, url: 'https://roblox.com/games/2' }]);
+  const answer = (browser: Browser, n: number, body: unknown) => phone(browser, 'POST', `/api/family/asks/${asks[n].id}`, body);
+  const yes = { yes: true, alone: false, place: 'roblox.com/games', also: [], everyone: false };
+  expect((await answer(alex, 0, { ...yes, place: 'a word' })).status).toBe(400);
+  const eve = await signedIn(server, 'eve@example.test');
+  expect((await answer(eve, 0, yes)).status).toBeGreaterThanOrEqual(400);
+  expect((await answer(alex, 0, yes)).status).toBe(200);
+  expect((await answer(dana, 0, yes)).status).toBeGreaterThanOrEqual(400);
+  expect((await answer(dana, 1, { yes: false, message: 'After homework.' })).status).toBe(200);
+  expect((await phone(dana, 'GET', '/api/family')).body.asks).toEqual([]);
+  expect((await pc.sync(familyId)).body.rules.activities).toMatchObject([{ places: ['roblox.com/games'], children: [miaId] }]);
+});
+
+test('an adult reads what was blocked, and moves a child to Playroom with what they keep', async () => {
+  const server = await start();
+  const { dana, pc, familyId, danaId, miaId } = await family(server);
+  const one = { id: 1, personId: miaId, blockedMs: Date.now(), site: 'roblox.com', url: 'https://roblox.com/', activityId: null, reason: 3, blockId: null, times: 2 };
+  await pc.send('POST', 'blocked', { familyId, blocked: [one] });
+  const path = `/api/family/children/${miaId}`;
+  const read = await phone(dana, 'GET', `${path}/blocked`);
+  expect(read.body).toMatchObject({ blocked: [{ site: 'roblox.com', url: 'https://roblox.com/', reason: 3, times: 2 }], before: null });
+  const { blockedMs, deviceId, blockedId } = read.body.blocked[0];
+  expect((await phone(dana, 'GET', `${path}/blocked?before=${blockedMs}.${deviceId}.${blockedId}`)).body.blocked).toEqual([]);
+  expect((await phone(dana, 'GET', `${path}/favorites`)).body).toEqual([]);
+  const eve = await signedIn(server, 'eve@example.test');
+  for (const part of ['blocked', 'favorites']) expect((await phone(eve, 'GET', `${path}/${part}`)).status).toBe(404);
+
+  const activities = [{ name: 'Poki', startUrl: 'https://poki.com/', places: ['poki.com'], children: [miaId] }];
+  expect((await phone(dana, 'POST', `/api/family/children/${danaId}/playroom`, { activities })).status).toBe(404);
+  expect((await phone(dana, 'POST', `${path}/playroom`, { activities })).status).toBe(200);
+  const { body } = await pc.sync(familyId);
+  expect((body.people as { id: number; mode: number | null }[]).find(({ id }) => id === miaId)!.mode).toBe(1);
+  expect(body.rules.activities).toMatchObject([{ name: 'Poki', children: [miaId] }]);
+});

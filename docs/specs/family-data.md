@@ -1,6 +1,6 @@
 # Family data
 
-> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied. The screens that set them, and limits, are under `## Future`.
+> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied, and an adult's phone sets them and answers a child who asks. A child's own screens, and limits, are under `## Future`.
 > - Owns what a family's computers and server store about its people, devices, rules, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
@@ -291,7 +291,7 @@ Source of truth: `HistoryKey` in `server/worker/history-key.ts`.
 
 ## Playroom and Adventure
 
-What each child may open. No screen sets it yet ("Screens for Playroom and Adventure"). Each child is in one of two modes, which differ only in what happens to a page no rule names:
+What each child may open, which any adult sets from their phone. Each child is in one of two modes, which differ only in what happens to a page no rule names:
 
 | Mode | `person.mode` | A page no rule names |
 |---|---|---|
@@ -302,10 +302,11 @@ An **activity** is a tile an adult made, such as "Minecraft": a name, the addres
 
 - **Must keep a child's activities, blocks and favorites in both modes**, so that changing the mode changes nothing else, and can be undone.
 - **Must put a new child in Adventure unless the adult picks**, since a Playroom with no activities opens nothing.
+- **Must offer, when an adult moves a child to Playroom, their favorites and their most used sites of the last 30 days**, and make an activity of each one the adult keeps, in the same change as the mode: `POST /api/family/children/:id/playroom`.
 - **Never apply a rule to an adult**, or before a computer joins a family.
 - **Must have one implementation of matching**, on the computer. The server and the phone never decide whether a page opens.
 
-Source of truth: `Rules` in `crates/bounce-rules/src/lib.rs`.
+Source of truth: `Rules` in `crates/bounce-rules/src/lib.rs`; `ModePage` in `server/src/Rules.tsx`; `startPlayroom` in `server/worker/family.ts`.
 
 ### Places
 
@@ -322,7 +323,9 @@ Activities and blocks name **places**. A place covers itself and everything unde
 - **Must ignore `http` or `https`, a leading `www.`, and everything after `#`.** A port other than the usual one is part of the host.
 - **Must let the narrower place win.** A site's own domain is wider than any other host of the site, `youtu.be` included; of two others, the one with more parts is narrower. For the same host the longer path wins, then more parameters. So a page's own address, with its host, path and every parameter, is as narrow as a place gets. Of two rules for the same place, the child's own beats one for every child, and then a block beats an activity.
 
-Source of truth: `Place` in `crates/bounce-rules/src/place.rs`; `placeOf` in `server/worker/place.ts`, which only spells one.
+- **Must let an adult who answers an ask pick a place from buttons**: this page, everything under its path, its host, or the whole site.
+
+Source of truth: `Place` in `crates/bounce-rules/src/place.rs`; `placeOf` and `placesFor` in `server/worker/place.ts`, which only spell them.
 
 ### Rules on the server
 
@@ -373,7 +376,7 @@ CREATE UNIQUE INDEX block_once ON block (digest, ifnull(person_id, 0));
 CREATE INDEX block_person ON block (person_id);
 ```
 
-Source of truth: `RuleBook` in `server/worker/rules.ts`; `take_rules` in `crates/bounce-store/src/rules.rs`.
+Source of truth: `RulesPage` in `server/src/Rules.tsx`; `RuleBook` in `server/worker/rules.ts`; `take_rules` in `crates/bounce-store/src/rules.rs`.
 
 ### Blocked pages
 
@@ -409,14 +412,22 @@ CREATE INDEX blocked_block ON blocked (block_id);
 ```
 
 - **Must keep a page while a visit, a favorite, a blocked page or an ask names it.**
+- **Must show an adult kid safe's apart from the rest**, and never offer to allow one. `GET /api/family/children/:id/blocked?before` gives both, newest first.
+- **Never notify an adult that a page was blocked.** Only asking does.
 
-Source of truth: `instead_of` and `apply` in `app/src-tauri/src/blocked.rs`; `open_pane` in `app/src-tauri/src/lib.rs`; `keep_blocked` in `crates/bounce-store/src/blocked.rs`; `takeBlocked` in `server/worker/history.ts`; `showBlocked` in `app/src/blockedview.ts`.
+Source of truth: `instead_of` and `apply` in `app/src-tauri/src/blocked.rs`; `open_pane` in `app/src-tauri/src/lib.rs`; `keep_blocked` in `crates/bounce-store/src/blocked.rs`; `takeBlocked` in `server/worker/history.ts`; `showBlocked` in `app/src/blockedview.ts`; `BlockedPage` in `server/src/Rules.tsx`.
 
 ### Asks
 
-`POST /api/computer/asks` sends the page, the activity the child is in and every block that covers the page, which the computer works out. No adult sees it yet.
+`POST /api/computer/asks` sends the page, the activity the child is in and every block that covers the page, which the computer works out. An adult's phone lists what is waiting, and any adult answers with `POST /api/family/asks/:id`: the first answer stands.
 
 - **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing, and names the blocks there are now. An unanswered one ends after 7 days.
+- **Must email every adult of the family when a child asks**, at most once an hour for each child, and never name the page or its site.
+- **Must offer, to a child in Playroom, the hosts lately blocked in the same activity** along with the page, to allow together: a site that signs in through another needs both.
+- **Must make a yes open the page**, whatever rules cover it. When blocks do, the phone names them all, and not only the one that won, and offers two answers:
+  - **This page alone**: an activity of the child's own gains it, and a block of the child's own on exactly this page is removed. Nothing is narrower, so it opens. **Never offer it for a blocked sign-in page that a block on a path covers**: only its host was kept, which is wider.
+  - **Remove the blocks**, all of them, for whoever each is for. In Playroom the place the adult picks is added to an activity too, or no rule would name the page.
+- **Must otherwise add what is allowed to the activity the child was in, for everyone who has it**, and say so on the button. Asked from outside any activity, it makes a new one, for that child unless the adult picks every child.
 
 ```sql
 CREATE TABLE ask (
@@ -425,6 +436,7 @@ CREATE TABLE ask (
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
   activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,
   asked_ms INTEGER NOT NULL,
+  emailed_ms INTEGER,                                         -- NULL: this one sent no email
   is_allowed INTEGER CHECK (is_allowed IN (0, 1)),            -- NULL: waiting
   key_id INTEGER REFERENCES history_key (id), message BLOB,   -- sealed
   CHECK ((message IS NULL) = (key_id IS NULL))
@@ -439,13 +451,13 @@ CREATE TABLE ask_block (                         -- every block that covered the
 CREATE INDEX ask_block_block ON ask_block (block_id);
 ```
 
-Source of truth: `ask_for_page` in `app/src-tauri/src/family/mod.rs`; `Asks` in `server/worker/asks.ts`.
+Source of truth: `ask_for_page` in `app/src-tauri/src/family/mod.rs`; `Asks` in `server/worker/asks.ts`; `askEmail` in `server/worker/family-emails.ts`; `AskPage` in `server/src/Rules.tsx`.
 
 ## Future
 
 **Scope: family-data** — in order. These are the direction, and change as each is designed.
 
-1. **Screens for Playroom and Adventure**: an adult's, to set the rules, see what was blocked and answer; and a child's, to start an activity and star a page.
+1. **A child's screens for Playroom and Adventure**, to start an activity, star a page and hear the answer to an ask.
 2. **Titles on any site**, with the retro player as their first user, and saves kept by site.
 3. **Limits**: daily limits, and candy and veggies.
 4. **Supervised sessions**, started from an adult's phone.
@@ -459,37 +471,16 @@ In these tables a category is 1 for candy and 2 for veggies, and a color is `0xR
 
 - **Must let an adult say where the family was and when**, as a later step: the list then has more rows.
 
-### Screens for Playroom and Adventure
+### A child's screens for Playroom and Adventure
 
-The screens that set the rules, answer an ask and start an activity. Ready to build. A child's start page shows their activities, and in Adventure their favorites after them.
-
-- **Must let an adult pick a place from buttons**: this page, everything under this path, or the whole site.
-
-#### Blocked pages
+Ready to build. A child's start page shows their activities, and in Adventure their favorites after them.
 
 - **Must show a blocked page in the child's own history as an adult sees it.**
-- **Never notify an adult that a page was blocked.** Only asking does.
-- **Must show kid safe's apart from the rest**, and never offer to allow one.
-
-#### Asking
-
-- **Must email the family's adults when a child asks**, at most once an hour for each child, without naming the page. The phone lists what is waiting, and any adult answers.
-- **Must offer, with the page asked for, what was lately blocked in the same activity**, to allow together: a site that signs in through another needs both.
-- **Must make a yes open the page**, whatever rules cover it. An ask holds every block that covers its page, and not only the one that won. When there are any, the phone names them and offers two answers:
-  - **This page alone**: an activity of the child's own gains it, and a block of the child's own on exactly this page is removed. Nothing is narrower, so it opens.
-  - **Remove the blocks**, all of them, for whoever each is for. In Playroom the place the adult picks is added to an activity too, or no rule would name the page.
-- **Must otherwise add what is allowed to the activity the child was in, for everyone who has it**, and say so on the button. Asked from outside any activity, it makes a new one, for that child unless the adult picks more.
-- **Must show the child the answer**, with the adult's message when it is no.
-
-#### Favorites and changing modes
-
+- **Must show the child the answer to an ask**, with the adult's message when it is no.
 - **Must let a child in Adventure star the page they are on**, and unstar it. It needs internet.
 - **Never treat a favorite as allowed**: in Playroom it opens only if an activity covers it. A child could otherwise approve their own.
-- **Must offer, when an adult moves a child to Playroom, their favorites and their most used sites of the last 30 days**, and make an activity of each one the adult keeps.
 
-#### Tables
-
-This is made already, on the server and on a computer. Nothing writes to it yet.
+This table is made already, on the server and on a computer. Nothing writes to it yet.
 
 ```sql
 CREATE TABLE favorite (

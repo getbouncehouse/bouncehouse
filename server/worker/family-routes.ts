@@ -2,7 +2,7 @@
 // Postgres knows who is in which family, and the family's own object the rest.
 // No transaction covers both, so Postgres goes first and what follows it can
 // be repeated: by the computer asking again, or by an adult's next page.
-import { MOST_WAITING } from './asks.ts';
+import { MOST_WAITING, type Answer } from './asks.ts';
 import { createHash, randomInt } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -11,11 +11,11 @@ import type { EmailSender } from 'pgstencil/email';
 import { connectDatabase } from 'pgstencil/postgres';
 import { MOST_PEOPLE, randomCode, type Adult, type Dates, type NewPerson, type Sync } from './family.ts';
 import { DAY_MS } from './family-time.ts';
-import { invitationEmail, requestEmail } from './family-emails.ts';
+import { askEmail, invitationEmail, requestEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
 import { REASON, type SentBlocked, type SentVisit, type VisitKey } from './history.ts';
 import { placeOf } from './place.ts';
-import { MODE, MOST_BLOCKS, type Mode, type NewActivity, type NewBlock } from './rules.ts';
+import { MODE, MOST_ACTIVITIES, MOST_BLOCKS, type Mode, type NewActivity, type NewBlock } from './rules.ts';
 
 export interface FamilyServices {
   origin: string;
@@ -147,6 +147,13 @@ function pageOf({ site, url }: Body) {
   if (typeof site !== 'string' || !site || site.length > 255 || typeof url !== 'string' || url.length > 4096 || !/^https?:\/\//.test(url)) throw bad();
   return { site, url };
 }
+/** What an adult writes to a child. */
+const note = (value: unknown) => (value === null ? null : words(value, 200));
+function askAnswer(input: Body): Answer {
+  if (input.yes === false) return { yes: false, message: note(input.message) };
+  if (input.yes !== true || typeof input.alone !== 'boolean' || typeof input.everyone !== 'boolean') throw bad();
+  return { yes: true, alone: input.alone, place: input.place === null ? null : place(input.place), also: list(input.also, 5, place), everyone: input.everyone };
+}
 function visitKey(value: unknown): VisitKey {
   const one = object(value);
   return { startedMs: moment(one.startedMs), deviceId: number(one.deviceId), visitId: moment(one.visitId) };
@@ -179,7 +186,7 @@ function block(value: Body): NewBlock {
   return {
     personId: value.personId === null ? null : number(value.personId),
     place: place(value.place),
-    message: value.message === null ? null : words(value.message, 200),
+    message: note(value.message),
   };
 }
 /** The family's dates. `most`: how many days they may span. */
@@ -491,13 +498,21 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
   });
 
   app.post('/api/computer/asks', async (c) => {
-    const { token, input, family } = await computer(c);
+    const { token, input, family, familyId } = await computer(c);
     const answer = joined(await family.askForPage(token, {
       personId: number(input.personId), ...pageOf(input), activityId: input.activityId === null ? null : number(input.activityId),
       blockIds: list(input.blockIds, MOST_BLOCKS, (id) => number(id)),
     }));
     if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
     if (answer.state === 'full') throw new Refused(429, `You’ve asked for ${MOST_WAITING} pages. Wait for an adult to answer.`);
+    // The ask stands without its email: an adult sees it on their page.
+    if (answer.notify) {
+      const { services } = c.var;
+      const { child, computer } = answer.notify;
+      await Promise.allSettled(
+        (await adultsOf(c.var.db, familyId)).map((to) => services.email.send(askEmail({ from: services.emailFrom, origin: services.origin, to: to.email, child, computer }))),
+      );
+    }
     return c.json({ ok: true });
   });
 
@@ -583,7 +598,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const you = await memberOf(c.var.db, user.id);
     if (!you) return c.json(null);
     const adults = await adultsOf(c.var.db, you.familyId);
-    const { people, computers, requests, timeZones } = await c.var.services.family(you.familyId).overview(plain(adults));
+    const { people, computers, requests, asks, timeZones } = await c.var.services.family(you.familyId).overview(plain(adults));
     const invitations = you.isAdmin
       ? (await sql<{ name: string; email: string }>`
           SELECT name, email FROM invitation WHERE family_id = ${you.familyId} AND expires_at > now() ORDER BY id`.execute(c.var.db)).rows
@@ -600,6 +615,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       computers,
       timeZones,
       requests: you.isAdmin ? requests : [],
+      asks,
       invitations,
     });
   });
@@ -671,6 +687,20 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
   app.put('/api/family/blocks', async (c) => saved(c, await familyOf(c, await member(c)).saveBlock(block(await body(c)))));
   app.delete('/api/family/blocks/:id', async (c) => done(c, await familyOf(c, await member(c)).removeBlock(id(c))));
 
+  app.post('/api/family/asks/:id', async (c) => {
+    const family = familyOf(c, await member(c));
+    const answer = await family.answerAsk(id(c), askAnswer(await body(c)));
+    if (answer === 'gone') throw new Refused(409, 'That has been answered, or it ended.', 'gone');
+    if (answer === 'full') throw new Refused(409, 'That’s as many activities as a family can have. Remove one first.', 'full');
+    return c.json({ ok: true });
+  });
+  app.post('/api/family/children/:id/playroom', async (c) => {
+    const family = familyOf(c, await member(c));
+    const answer = await family.startPlayroom(id(c), list((await body(c)).activities, MOST_ACTIVITIES, (one) => activity({ ...object(one), children: null })));
+    if (answer === 'full') throw new Refused(409, 'That’s more activities than a family can have. Keep fewer.', 'full');
+    return done(c, answer === 'ok');
+  });
+
   // --- An adult's phone: a child's history ---
 
   const found = <T>(c: Ctx, value: T | null) => {
@@ -684,6 +714,12 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
   app.get('/api/family/children/:id/hours', async (c) => {
     const family = familyOf(c, await member(c));
     return found(c, await family.childHours(id(c), dates(c.req.query('from'), c.req.query('to'), MOST_DAYS_BY_HOUR)));
+  });
+  app.get('/api/family/children/:id/favorites', async (c) => found(c, await familyOf(c, await member(c)).childFavorites(id(c))));
+  app.get('/api/family/children/:id/blocked', async (c) => {
+    const family = familyOf(c, await member(c));
+    const before = c.req.query('before')?.split('.').map(Number);
+    return found(c, await family.childBlocked(id(c), before ? { blockedMs: moment(before[0]), deviceId: number(before[1]), blockedId: moment(before[2]) } : null));
   });
   /** `before`: the three numbers of the last answer's, with a dot between. */
   app.get('/api/family/children/:id/visits', async (c) => {
