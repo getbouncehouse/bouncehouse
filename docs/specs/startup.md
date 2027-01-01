@@ -35,7 +35,7 @@ Source of truth: `setup` and `open_window` in `app/src-tauri/src/lib.rs`; `Code`
 Kids use the app, and a parent fixes it.
 
 - **Never show a problem inside a pane.** The title bar shows a small notice asking for a grown-up; opened, every problem shows under it, moving the panes down. With no toolbar, a native message box shows it.
-- **Must say, for each problem, what isn't working, what still works, and what to do**: search `github.com/getbouncehouse/bouncehouse/issues` for its code, as a link to that search, where there may already be a fix; if not, open an issue and paste the details.
+- **Must say, for each problem, what isn't working, what still works, and what to do**: search `github.com/playbouncehouse/bouncehouse/issues` for its code, as a link to that search, where there may already be a fix; if not, open an issue and paste the details.
 - **Never reuse or rename a code**: issues name it. A new failure gets a new code.
 - **Must give the details as plain text to copy, with a button that copies them**: the code, the pane, the error, the app's version, the OS and its version, the webview engine and its version, and the log's path. **Must write the home directory as `~`** wherever it appears in them.
 - **Must copy through the system clipboard from Rust** (rationale), selecting the text for the keyboard where that fails.

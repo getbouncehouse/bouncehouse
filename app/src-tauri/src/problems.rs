@@ -13,7 +13,7 @@ use bounce_core::Pane;
 use serde::{Deserialize, Serialize};
 
 /// Where a parent searches for a code, and files an issue.
-pub const ISSUES: &str = "github.com/getbouncehouse/bouncehouse/issues";
+pub const ISSUES: &str = "github.com/playbouncehouse/bouncehouse/issues";
 /// The variable that forces failures: a comma-separated list of `FORCEABLE`.
 pub const FORCE_VAR: &str = "BOUNCEHOUSE_FAIL";
 /// What `FORCE_VAR` may name.
@@ -361,7 +361,7 @@ mod tests {
             assert!(details.contains(line), "{details}");
         }
         assert!(!details.contains(&home().unwrap()));
-        assert_eq!(problem.search, "https://github.com/getbouncehouse/bouncehouse/issues?q=is%3Aissue%20%22BH-STORE-OPEN%22");
+        assert_eq!(problem.search, "https://github.com/playbouncehouse/bouncehouse/issues?q=is%3Aissue%20%22BH-STORE-OPEN%22");
         assert!(problem.text().contains("search for BH-STORE-OPEN. There may already be a fix."));
         let pane = Problem::new(Code::ProfileOpen, Some(Pane::Right), "no");
         assert_eq!((pane.pane.as_deref(), pane.title.as_str()), (Some("right"), "The right pane is on a temporary player."));
