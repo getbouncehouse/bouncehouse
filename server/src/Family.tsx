@@ -201,7 +201,7 @@ function YourFamily(shared: Shared) {
           <p>{email ? `An adult, ${email}` : 'A child'}. Asked on {computer}.</p>
           <div className="actions">
             <button className="primary" disabled={busy} onClick={() => change(() => answerRequest(id, true))}>{email ? 'Send invitation' : `Add ${name}`}</button>
-            <button className="secondary" disabled={busy} onClick={() => change(() => answerRequest(id, false))}>No</button>
+            <button className="secondary" disabled={busy} onClick={() => change(() => answerRequest(id, false))}>{email ? `Don’t invite ${name}` : `Don’t add ${name}`}</button>
           </div>
         </section>
       ))}
