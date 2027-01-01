@@ -386,7 +386,7 @@ function ChildPage({ child, isAdmin, onSee, busy, change, back }: FormProps & { 
       <div className="actions">
         <button className="secondary" onClick={() => onSee('mode')}>{modeName(child)}: what {child.name} may open</button>
         <button className="secondary" onClick={() => onSee('history')}>See {child.name}’s history</button>
-        <button className="secondary" onClick={() => onSee('blocked')}>See what was blocked</button>
+        <button className="secondary" onClick={() => onSee('blocked')}>See what {child.name} couldn’t open</button>
       </div>
       {child.cardCode ? (
         <>

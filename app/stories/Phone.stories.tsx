@@ -357,7 +357,7 @@ export const MoveToPlayroom: Story = {
 export const WhatWasBlocked: Story = {
   play: async (context) => {
     const { canvas } = context;
-    await press(context, /^Sam/, 'See what was blocked');
+    await press(context, /^Sam/, 'See what Sam couldn’t open');
     await expect(await canvas.findByRole('region', { name: 'By Kid safe' })).toHaveTextContent('casino.example');
     // Only for what no rule names.
     await expect(canvas.getAllByRole('button', { name: 'Make it an activity' })).toHaveLength(2);
@@ -367,7 +367,7 @@ export const WhatWasBlocked: Story = {
 export const NothingWasBlocked: Story = {
   parameters: { history: 'none' },
   play: async (context) => {
-    await press(context, /^Sam/, 'See what was blocked');
-    await expect(await context.canvas.findByText('Nothing was blocked.')).toBeVisible();
+    await press(context, /^Sam/, 'See what Sam couldn’t open');
+    await expect(await context.canvas.findByText(/^Nothing here\. When your rules or Kid safe stop Sam/)).toBeVisible();
   },
 };
