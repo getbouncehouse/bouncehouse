@@ -140,7 +140,7 @@ CREATE TABLE time_zone (                         -- where the family was, from e
 - **Must spread a visit's time evenly from its start to its last moment** in a report by hour.
 - **Must add up every moment with the same date as one day.** A family flying west just after midnight is back in the day before, and what was played in it still counts.
 - **Must send the server's time and the whole list in each sync answer.** A computer keeps both, and how far its own clock is from the server's, for when it has no internet.
-- **Must measure from the last server time by the timer while the app runs**, so that changing the computer's clock changes nothing. After a restart with no internet, its clock is trusted until the next sync.
+- **Must measure a moment from the last server time by a timer that counts sleep** while the app runs (rationale), so that neither changing the computer's clock nor closing its lid puts it wrong. A length never includes sleep. After a restart with no internet, its clock is trusted until the next sync.
 - **Never correct a moment already stored.**
 
 Titles and looks use the computer's own clock and date until this is built.
@@ -238,7 +238,7 @@ CREATE TABLE visit (
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
   last_ms INTEGER NOT NULL,                      -- when it last counted
   active_ms INTEGER NOT NULL,                    -- the time that counted
-  unshared_ms INTEGER NOT NULL,                       -- the part no other pane was already counting
+  unshared_ms INTEGER NOT NULL,                  -- the part no other pane was already counting
   PRIMARY KEY (person_id, started_ms, device_id, device_visit_id),
   CHECK (unshared_ms BETWEEN 0 AND active_ms),
   CHECK (active_ms <= last_ms - started_ms)

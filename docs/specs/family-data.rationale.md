@@ -42,6 +42,8 @@ A day was first the computer's local date, stored with each visit. Two computers
 
 A day stored by one time zone for the family was next. After a move from California to New York, a visit at 9:30 on Friday evening would show as 12:30 on Saturday morning and still count toward Friday. One current time zone and no stored day agrees with itself, but loses that it was an evening, which is what a family who travels wants to see. A list of time zones can keep it, and lets a change that an adult forgot be put right later. The list is stored from the start, with one row, so that adding the rest changes no table.
 
+Rust's `Instant` may stop while a computer sleeps, and does on macOS. Moments measured with it on a laptop closed at night and opened with no internet would still be last night's, and would stay so. Microsoft documents that `GetTickCount64` counts sleep and hibernation, and Apple's `mach_time.h` that `mach_continuous_time` advances during sleep. Neither has been measured here.
+
 ## Who can read it
 
 The key was first to be in Postgres, apart from the history. A thief would then need one more database, but every upload would read Postgres, which syncing does not, and deleting a family would have two places to clear. The Worker's secret, which is in neither database, is what protects the key in both.
