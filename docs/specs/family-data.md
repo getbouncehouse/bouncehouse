@@ -193,7 +193,8 @@ Ready to build, the recorder first. Only a child of a family has history. A **vi
 - **Must take the address and title from the webview**, never from a script in the page, and only of an `http` or `https` page.
 - **Must remove secrets from a URL before storing it**: everything after `#`, sign-in parameters and tracking tags. Searches and video IDs stay. Of a sign-in page, only the site is kept.
 - **Must count time while a page is on screen, and pause after 1 minute with no input and no sound.** While another window has focus, only sound counts. A stick resting off center is not input.
-- **Must end a visit** when no pane shows its page to that child any more, the day ends, the computer sleeps, or nothing has counted for 10 minutes. One under a second is not kept.
+- **Must end a visit** when no pane shows its page to that child any more, the day ends, the computer sleeps, or nothing has counted for 10 minutes. It ends at the moment it last counted, even if the app learns of the sleep only on waking. One under a second is not kept.
+- **Must begin a new visit when time next counts on a page whose visit has ended**, not when the computer wakes: a lid opened and left alone is no visit.
 - **Must count a child in two panes once.** A child may take both, one for a friend, each with a controller. An hour of that is an hour:
 
 | The two panes show | What is recorded |
