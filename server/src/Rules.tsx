@@ -151,7 +151,8 @@ export function AskPage({ ask, child, children, busy, change, back }: FormProps 
           </label>
         )}
         <button className="primary" disabled={busy}>
-          {!adds ? 'Yes' : joins ? `Add to ${joins.name}${joins.isOwn ? '' : ', for everyone who has it'}` : `Yes, as a new activity${!alone && everyone ? '' : ` for ${child.name}`}`}
+          {/* Alone, it may join an activity of theirs this page is not told of. */}
+          {!adds ? 'Yes' : joins ? `Add to ${joins.name}${joins.isOwn ? '' : ', for everyone who has it'}` : alone ? `Yes, only for ${child.name}` : `Yes, as a new activity${everyone ? '' : ` for ${child.name}`}`}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => setRefusing(true)}>No</button>
         <button type="button" className="secondary" disabled={busy} onClick={back}>Back</button>

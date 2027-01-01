@@ -207,7 +207,7 @@ export const AnswerPastBlocks: Story = {
     sent.mockClear();
     await press(context, 'Answer');
     await expect(await canvas.findByRole('radio', { name: /^Open this page alone/ })).toBeChecked();
-    await expect(canvas.getByRole('button', { name: 'Yes, as a new activity for Mia' })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Yes, only for Mia' })).toBeVisible();
     await userEvent.click(canvas.getByRole('radio', { name: /^Remove these blocks/ }));
     await press(context, 'Yes');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/2', { yes: true, alone: false, place: null, also: [], everyone: false });
