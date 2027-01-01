@@ -526,11 +526,12 @@ What counts is what history counts ("History"), on the family's days ("Time"). A
 
 #### More time
 
-An adult gives 15, 30 or 60 minutes, asked or not. It is by the clock, from when they give it, and the phone says until when.
+An adult gives 15, 30 or 60 minutes, asked or not.
 
+- **Must measure extra time by the clock**, from when it is given, and say on the phone until when (rationale).
 - **Must let nothing but a later bedtime stop the child until then**: not the day's limit, candy's or an activity's, nor a bedtime that had begun when it was given.
 - **Must go on counting meanwhile**, so that when it ends, a limit that was used up still is.
-- **Must add to extra time that has not ended**, from its end.
+- **Must add to extra time that has not ended**, from its end, and take the later moment as when all of it was given: 30 minutes at 7:45 stop for a bedtime at 8:00, and 30 more at 8:05 last until 8:45.
 - **Must email the family's adults when a child asks for more**, each time, up to 3 times a day for each child. One ask waits at a time, and ends with the day.
 - **Must ask the server every 10 seconds while a child waits for an answer**, and show it, with the adult's message when it is no.
 
@@ -571,7 +572,7 @@ CREATE TABLE week (
 );
 CREATE TABLE extra_time (
   person_id INTEGER PRIMARY KEY REFERENCES person (id) ON DELETE CASCADE,
-  given_ms INTEGER NOT NULL, until_ms INTEGER NOT NULL,       -- moments
+  given_ms INTEGER NOT NULL, until_ms INTEGER NOT NULL,       -- moments; given is the last time any was
   CHECK (given_ms < until_ms)
 );
 CREATE TABLE time_ask (
