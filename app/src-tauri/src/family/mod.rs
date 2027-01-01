@@ -706,7 +706,7 @@ pub async fn show_card<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shar
     result
 }
 
-/// Whether a profile may be opened with a press: none that is locked.
+/// Whether a person's profile is locked: one that does not open with a press.
 pub fn locked(shared: &Shared, person: i64) -> bool {
     shared.storage.people().iter().any(|p| p.id == person && p.opens != storage::Opens::Click)
 }
