@@ -180,7 +180,7 @@ export const ChildrenAsk: Story = {
     await expect(sam.getByRole('button', { name: 'Allow all of youtube.com' })).toBeVisible();
     // Two blocks cover this one: it says which before they go.
     const mia = within(canvas.getByRole('region', { name: 'Mia asks for a page' }));
-    await expect(mia.queryByRole('button', { name: /^Stop blocking/ })).toBeNull();
+    await expect(mia.queryByRole('button', { name: /^Allow all of/ })).toBeNull();
     await userEvent.click(mia.getByRole('button', { name: 'Allow this page' }));
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/2', { ...yes, alone: true });
     await userEvent.click(sam.getByRole('button', { name: 'Allow this page' }));
@@ -193,9 +193,9 @@ export const AsksPastOneBlock: Story = {
   parameters: { asks: [{ ...pastBlocks, blocks: pastBlocks.blocks.slice(0, 1) }] },
   play: async (context) => {
     sent.mockClear();
-    await press(context, 'Stop blocking roblox.com for every child');
+    await press(context, 'Allow all of roblox.com for every child');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/2', yes);
-    await press(context, 'Deny');
+    await press(context, 'Keep it blocked');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/2', { yes: false, message: null });
   },
 };
@@ -210,7 +210,7 @@ export const AnswerInPlayroom: Story = {
     await userEvent.click(await canvas.findByRole('radio', { name: /^This page/ }));
     await userEvent.click(canvas.getByRole('checkbox', { name: 'Allow all of accounts.google.com too' }));
     await expect(canvas.getByRole('radio', { name: /^An activity of its own/ })).toBeChecked();
-    await press(context, 'Allow');
+    await press(context, 'Allow this page');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/1', { ...yes, place: 'youtube.com/watch?v=aqz-KE-bpKQ', also: ['accounts.google.com'] });
   },
 };
@@ -222,7 +222,7 @@ export const AnswerForEveryone: Story = {
     sent.mockClear();
     await press(context, 'More choices');
     await context.userEvent.click(await context.canvas.findByRole('radio', { name: /^Scratch, where Sam was.*For everyone who has it/ }));
-    await press(context, 'Allow');
+    await press(context, 'Allow all of youtube.com');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/1', { ...yes, place: 'youtube.com', join: true });
   },
 };
@@ -234,7 +234,7 @@ export const AnswerPastBlocks: Story = {
     sent.mockClear();
     await press(context, 'More choices', 'Allow only this page, only for Mia');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/2', { ...yes, alone: true });
-    await press(context, 'Remove the blocks and allow all of these pages for every child');
+    await press(context, 'Allow all of these pages for every child');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/2', yes);
   },
 };
@@ -248,7 +248,7 @@ export const AnswerPastABlockInPlayroom: Story = {
     await context.userEvent.click(await context.canvas.findByRole('checkbox', { name: 'Allow all of accounts.google.com too' }));
     await press(context, 'Allow only this page, only for Sam');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/1', { ...yes, alone: true, also: ['accounts.google.com'] });
-    await press(context, 'Remove the block for every child and choose what to allow', 'Remove the block and allow');
+    await press(context, 'Choose what to allow', 'Remove the block for every child and allow all of youtube.com');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/1', { ...yes, place: 'youtube.com', also: ['accounts.google.com'] });
     await press(context, 'Back');
   },
@@ -258,21 +258,33 @@ export const AnswerPastABlockInPlayroom: Story = {
 export const AnswerForASignInPage: Story = {
   parameters: { asks: [{ ...pastBlocks, site: 'google.com', url: 'https://accounts.google.com/', blocks: [{ place: 'accounts.google.com/signin', personId: null }] }] },
   play: async (context) => {
-    await expect(await context.canvas.findByRole('button', { name: 'Stop blocking accounts.google.com/signin for every child' })).toBeVisible();
+    await expect(await context.canvas.findByRole('button', { name: 'Allow all of accounts.google.com/signin for every child' })).toBeVisible();
     await expect(context.canvas.queryByRole('button', { name: 'Allow this page' })).toBeNull();
     await press(context, 'More choices');
-    await expect(await context.canvas.findByRole('button', { name: /^Remove the block and allow all of/ })).toBeVisible();
+    await expect(await context.canvas.findByRole('button', { name: 'Allow all of accounts.google.com/signin for every child' })).toBeVisible();
     await expect(context.canvas.queryByRole('button', { name: /only this page/ })).toBeNull();
   },
 };
 
-export const Deny: Story = {
+/** The block went after Mia asked: the page opens, so nothing here says it stays blocked. */
+export const AskNothingBlocksNow: Story = {
+  parameters: { asks: [{ ...pastBlocks, blocks: [] }] },
+  play: async (context) => {
+    sent.mockClear();
+    await expect(await context.canvas.findByText('What blocked it when Mia asked is gone.')).toBeVisible();
+    await expect(context.canvas.queryByRole('button', { name: /^Keep/ })).toBeNull();
+    await press(context, 'Allow');
+    await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/2', yes);
+  },
+};
+
+export const KeepItBlocked: Story = {
   parameters: { asks: [fromPlayroom] },
   play: async (context) => {
     sent.mockClear();
-    await press(context, 'More choices', 'Deny');
+    await press(context, 'More choices', 'Keep it blocked and say why');
     await context.userEvent.type(await context.canvas.findByLabelText(/Tell Sam why/), 'After homework.');
-    await press(context, 'Deny');
+    await press(context, 'Keep it blocked');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/1', { yes: false, message: 'After homework.' });
   },
 };
@@ -333,6 +345,8 @@ export const ChildsMode: Story = {
   play: async (context) => {
     await press(context, /^Mia/, 'Adventure: what Mia may open');
     await expect(await context.canvas.findByRole('radio', { name: /^Adventure/ })).toBeChecked();
+    // Nothing to change until the other is picked.
+    await expect(context.canvas.queryByRole('button', { name: /^(Choose|Switch)/ })).toBeNull();
   },
 };
 
@@ -343,7 +357,7 @@ export const MoveToPlayroom: Story = {
     sent.mockClear();
     await press(context, /^Mia/, 'Adventure: what Mia may open');
     await userEvent.click(await canvas.findByRole('radio', { name: /^Playroom/ }));
-    await press(context, 'Next');
+    await press(context, 'Choose Mia’s activities');
     await userEvent.click(await canvas.findByRole('checkbox', { name: /How volcanoes work/ }));
     // Every child has it already.
     await expect(canvas.queryByRole('checkbox', { name: /scratch/ })).toBeNull();
