@@ -207,9 +207,9 @@ export const sendDigits = (digits: string) => invoke<void>('send_digits', { digi
 export const finishJoining = (chosen: Chosen) => invoke<void>('finish_joining', { chosen });
 /** Asks for the family's news now, without waiting for it. */
 export const checkFamily = () => invoke<void>('check_family');
-/** Asks the family's admins to add someone: an adult has an address. */
 /** The history of the child in a pane. */
 export const readHistory = (pane: PaneName, before: unknown = null) => invoke<HistoryPage>('read_history', { pane, before });
+/** Asks the family's admins to add someone: an adult has an address. */
 export const requestPerson = (name: string, email: string | null) => invoke<void>('request_person', { name, email });
 /** Asks for an adult's profile in a pane, which their phone opens. */
 export const askToOpen = (pane: PaneName, person: number) => invoke<void>('ask_to_open', { pane, person });
