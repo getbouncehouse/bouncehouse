@@ -113,7 +113,26 @@ Source of truth: `spawn` and `check` in `app/src-tauri/src/family/mod.rs`; `take
 5. **A yearly summary** of what each child played, made while its visits last.
 6. **The key to a child's history held by the family**, and not by us.
 
-In these tables a category is 1 for candy and 2 for veggies, a `day` is days since 1970-01-01 by the computer's local date, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
+In these tables a category is 1 for candy and 2 for veggies, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
+
+### Time
+
+Built with history, and used by everything after it. Three kinds of time are stored, and each comes from one place:
+
+| Kind | Stored as | Comes from |
+|---|---|---|
+| **A moment**, such as `started_ms` | Milliseconds since 1970-01-01 UTC | The server's clock, as the computer last learned it |
+| **A length**, such as `active_ms` | Milliseconds | A timer that only runs forward, never two moments subtracted |
+| **A `day`** | Days since 1970-01-01 | The date in the family's time zone at that moment |
+
+- **Must give a family one time zone**, a name such as `America/Los_Angeles`, from the computer that starts it, kept in its Durable Object. An adult changes it on their phone, never a computer's own setting (rationale).
+- **Must start a day at midnight in the family's time zone**, on every computer, wherever it is.
+- **Must send the server's time and the family's time zone in each sync answer.** A computer keeps both, and how far its own clock is from the server's, for when it has no internet.
+- **Must measure from the last server time by the timer while the app runs**, so that changing the computer's clock changes nothing. After a restart with no internet, its clock is trusted until the next sync.
+- **Never correct a moment or a `day` already stored.** A new time zone counts from then on.
+- **Must show moments in the family's time zone**, on a phone somewhere else too.
+
+Titles and looks use the computer's own clock and date until this is built.
 
 ### Sites and activities
 
@@ -163,8 +182,15 @@ Ready to build, the recorder first. Only a child of a family has history. A **vi
 - **Must take the address and title from the webview**, never from a script in the page, and only of an `http` or `https` page.
 - **Must remove secrets from a URL before storing it**: everything after `#`, sign-in parameters and tracking tags. Searches and video IDs stay. Of a sign-in page, only the site is kept.
 - **Must count time while a page is on screen, and pause after 1 minute with no input and no sound.** While another window has focus, only sound counts. A stick resting off center is not input.
-- **Must end a visit** when the address changes, the pane closes or its person leaves, the day ends, or nothing has counted for 10 minutes. One under a second is not kept.
-- **Must count a child in two panes once.** On two sites each visit counts its own time, and `day_ms` leaves out what another was already counting. On one site only the pane used last counts.
+- **Must end a visit** when no pane shows its page to that child any more, the day ends, the computer sleeps, or nothing has counted for 10 minutes. One under a second is not kept.
+- **Must count a child in two panes once.** A child may take both, one for a friend, each with a controller. An hour of that is an hour:
+
+| The two panes show | What is recorded |
+|---|---|
+| The same page | One visit, which counts while either pane does |
+| Two pages of one site | Two visits; only the pane used last counts |
+| Two sites | Two visits, each counting its own time; `day_ms` leaves out what the other was already counting |
+
 - **Must delete a visit after 13 months**, then a page and a site that nothing names. The server does so on a timer, for a family that has stopped syncing too.
 - **Must show a child their own history**, the same pages and times an adult sees, and tell them there, from the first visit, that an adult can see it. They cannot delete it, and looking at it uses none of their time.
 - **Must warn an adult who picks clicking a name** that a sibling can then see that child's history.
@@ -197,12 +223,13 @@ CREATE TABLE visit (
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   started_ms INTEGER NOT NULL,
   device_id INTEGER NOT NULL REFERENCES device (id),
+  device_visit_id INTEGER NOT NULL,              -- that computer's own number for it
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
   day INTEGER NOT NULL,
   last_ms INTEGER NOT NULL,                      -- when it last counted
   active_ms INTEGER NOT NULL,                    -- the time that counted
   day_ms INTEGER NOT NULL,                       -- the part no other pane was already counting
-  PRIMARY KEY (person_id, started_ms, device_id),
+  PRIMARY KEY (person_id, started_ms, device_id, device_visit_id),
   CHECK (day_ms BETWEEN 0 AND active_ms),
   CHECK (active_ms <= last_ms - started_ms)
 ) WITHOUT ROWID;
@@ -224,19 +251,22 @@ CREATE TABLE page (
 );
 CREATE UNIQUE INDEX page_once ON page (site_id, person_id, ifnull(url, ''));
 CREATE TABLE visit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,          -- never used twice
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   started_ms INTEGER NOT NULL,
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
   day INTEGER NOT NULL,
   last_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL, day_ms INTEGER NOT NULL,
   sent_ms INTEGER NOT NULL DEFAULT 0,            -- the active_ms the server has
-  PRIMARY KEY (person_id, started_ms),
   CHECK (day_ms BETWEEN 0 AND active_ms),
   CHECK (active_ms <= last_ms - started_ms)
-) WITHOUT ROWID;
+);
+CREATE INDEX visit_time ON visit (person_id, started_ms);
 CREATE INDEX visit_page ON visit (page_id);
-CREATE INDEX visit_unsent ON visit (person_id, started_ms) WHERE active_ms > sent_ms;
+CREATE INDEX visit_unsent ON visit (id) WHERE active_ms > sent_ms;
 ```
+
+Two visits of one child may start in the same millisecond, as in two panes at midnight, so the computer's number tells them apart. `last_ms` is `started_ms` and the length since.
 
 Every total is a sum over visits: `active_ms` for a site, `day_ms` for a day. Two children playing together are visits that overlap.
 
@@ -244,7 +274,7 @@ Every total is a sum over visits: `active_ms` for a site, `day_ms` for a day. Tw
 
 | Call | From | What it does |
 |---|---|---|
-| `POST /api/computer/history` | A computer, each minute | Sends up to 500 visits whose time has grown, each with its person, site, URL and title |
+| `POST /api/computer/history` | A computer, each minute | Sends up to 500 visits whose time has grown, each with its number, person, site, URL and title |
 | `POST /api/computer/history/read` | A computer | The history of the child signed in to a pane, from every computer |
 | `GET /api/family/children/:id/sites?from&to` | An adult's phone | Time and visits for each site |
 | `GET /api/family/children/:id/visits?site&before` | An adult's phone | Pages, newest first, of one site or all |
@@ -253,6 +283,7 @@ Every total is a sum over visits: `active_ms` for a site, `day_ms` for a day. Tw
 - **Must make sending safe to repeat.** A computer marks as sent only the time it sent, and the server never lowers one.
 - **Must accept and drop a visit the server won't keep**, of someone removed or an adult, or past 13 months, so that it never blocks the rest.
 - **Must name a person by the family's number, a site by its domain and a page by its URL.** Each copy numbers sites and pages for itself.
+- **Must page through visits by their whole key**, never by start time alone, which would skip one of two that started together.
 - **Never keep on a computer what another one recorded.** With no internet a child sees what happened on this one.
 
 ### Who can read it
@@ -314,7 +345,6 @@ CREATE TABLE pass (
 - **Must share one daily limit across a child's devices**, and apply the strictest of the day's, the category's, the site's and the activity's. What is playing right now is sent live for this, and never stored.
 - **Must keep applying the last synced rules offline**, and add the time when the device reconnects.
 - **Must count a site nobody has labeled as the family's default category**, candy at first.
-- **Must give a family a time zone and take the day from it, and the time from the server when online**, so that changing a computer's clock starts no new day.
 
 ### Undecided
 

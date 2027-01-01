@@ -8,7 +8,7 @@ Opening an adult's profile takes no digits, and joining a computer does. A reque
 
 The first draft keyed everything by text: random IDs for families, people and devices, and a domain or a URL's hash for sites and pages. Every row of history repeated several of them, and an empty string stood for "all" in the keys of totals and limits, where no foreign key could check it.
 
-Random IDs earn their size when two computers create rows that later meet. Here only the server creates a family, a person or a device: a computer that has joined never adds a person, and one that has not joined is alone. What computers do create offline is visits, and a child, a start time and a computer already tell those apart. A person on a computer keeps the number they had before joining: renumbering them to the family's meant rewriting every row that names them, around collisions.
+Random IDs earn their size when two computers create rows that later meet. Here only the server creates a family, a person or a device: a computer that has joined never adds a person, and one that has not joined is alone. What computers do create offline is visits, and a computer's own number for one, beside the computer's, already tells those apart. A person on a computer keeps the number they had before joining: renumbering them to the family's meant rewriting every row that names them, around collisions.
 
 People and profiles were both called profiles at first, on the server too, which has never had one: it knows people, and each computer keeps their browsers.
 
@@ -32,7 +32,13 @@ A `profile` row outlives its person so that a profile still on disk, after a cra
 
 The first draft recorded events, numbered by the family's Durable Object, and built tables from them with one Rust implementation in the app and, as WebAssembly, in the Worker. An event log merges the changes of several writers, and a visit has one. Dropping it removed event types, snapshots and the shared build. What is lost is a record of who changed a rule, and when.
 
-That draft also kept six tables of totals. Sums over visits are fast enough: measured in SQLite on Windows 11, 2026-12, with made-up visits of four children, 200 a day each for 13 months (317,000 visits, 67 MB), one child's week by site took 3 ms, a year by site 99 ms, and the latest 100 pages of their busiest site 13 ms. It has not been measured on Cloudflare.
+That draft also kept six tables of totals. Sums over visits are fast enough: measured in SQLite on Windows 11, 2026-12, with made-up visits of four children, 200 a day each for 13 months (317,000 visits, 69 MB), one child's week by site took 3 ms, a year by site 102 ms, and the latest 100 pages of their busiest site 15 ms. It has not been measured on Cloudflare.
+
+The key was first a child, a start time and a computer. A child in two panes breaks it: when the day ends, or one button wakes both panes, two visits start in the same millisecond.
+
+## Time
+
+A day was first the computer's local date. Two computers could then disagree about today, and a shared limit would have no one day to count. Anyone may change the time zone of a Windows computer by default, while changing its clock takes an administrator, so a child could have begun a new day from the taskbar. The price is that a family who travels keeps the day of home until an adult changes it.
 
 ## Who can read it
 
