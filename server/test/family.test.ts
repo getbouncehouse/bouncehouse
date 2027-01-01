@@ -548,7 +548,8 @@ test('any adult says what the children may open, and the computer hears it once'
   expect((body.people as { id: number; mode: number | null }[]).find((one) => one.id === miaId)!.mode).toBe(1);
   expect(body.rules).toMatchObject({ version: 2, activities: [{ id: made.body.id, places: ['games.example', 'poki.com'], children: [miaId] }], blocks: [{ place: 'roblox.com', personId: null }] });
   expect((await pc.sync(familyId, [], 2)).body.rules).toBeNull();
-  expect((await phone(dana, 'GET', '/api/family/rules')).body).toEqual(body.rules);
+  // A computer's copy also has the children's favorites and asks.
+  expect(body.rules).toEqual({ ...(await phone(dana, 'GET', '/api/family/rules')).body, favorites: [], asks: [] });
 
   for (const bad of [{ places: [] }, { places: ['a word'] }, { startUrl: 'javascript:alert(1)' }, { name: '' }, { children: 'all' }])
     expect((await phone(dana, 'PUT', `/api/family/activities/${made.body.id}`, { ...activity, ...bad })).status).toBe(400);
