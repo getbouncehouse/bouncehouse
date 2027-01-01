@@ -13,7 +13,7 @@ const buttons = (pressed: number[]) => Array.from({ length: 17 }, (_, i) => ({ p
 const meta = {
   title: 'Controller check',
   component: ControllerCheck,
-  parameters: { pageCss: padCss, layout: 'padded' },
+  parameters: { pageCss: padCss, layout: 'fullscreen' },
   args: { pads: [], log: [] },
 } satisfies Meta<typeof ControllerCheck>;
 
@@ -21,6 +21,14 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const NoController: Story = {};
+
+export const LiveXbox360: Story = {
+  args: { pads: [{ index: 0, id: 'Xbox 360', axes: [0.9, -0.7, 0, 0], buttons: buttons([0, 5, 7, 12]) }] },
+};
+
+export const DiagonalPress: Story = {
+  args: { pads: [{ index: 0, id: 'Xbox Series', axes: [0, 0, 0, 0], buttons: buttons([12, 14]) }] },
+};
 
 export const TwoControllers: Story = {
   args: {

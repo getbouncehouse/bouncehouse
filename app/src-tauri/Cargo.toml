@@ -45,6 +45,8 @@ bounce-kidsafe.workspace = true
 # The versions Tauri itself builds against: PlatformWebview hands out their types.
 webview2-com = "0.39"
 windows-core = "0.62"
+windows = { version = "0.62", features = ["Gaming_Input", "Win32_System_LibraryLoader"] }
+sha2 = "0.11"
 tauri-plugin-single-instance = "2.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]

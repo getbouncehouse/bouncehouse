@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { ControllerDrag } from './ControllerDrag';
+import { Appearance, Avatar, CheckAppearance, ControllerActivity, useController } from './Controller';
 import { displayAddress } from './address';
 import { chipTitle, nicknameEdit, panePerson, panesOn, sharesPerson } from './people';
 import { ISSUES, TEMPORARY_TITLE, copyText, noticeTitle, padsHint, problemTitle } from './report';
@@ -27,7 +29,6 @@ import {
   removeApp,
   setPointer,
   setPerson,
-  setRoute,
   showReport,
   switchPerson,
   leavePerson,
@@ -39,19 +40,9 @@ import {
   type PaneState,
   type Problem,
   type PersonSummary,
-  type Route,
   type SplitName,
   type ToolbarState,
 } from './api';
-
-/** The routes a pad may be given, and which of them its own shows as. With one pane, any but off reaches it. */
-function routes(split: SplitName): { route: Route; label: string; title: string; is: Route[] }[] {
-  const off = { route: 'off' as const, label: 'Off', title: 'No pane', is: ['off' as const] };
-  if (split === 'one') return [{ route: 'left', label: 'On', title: 'Plays here', is: ['left', 'all'] }, off];
-  const to = openPanes(split).map((pane) => ({ route: pane, label: paneLetter(split, pane), title: paneTitle(split, pane), is: [pane] as Route[] }));
-  if (numbered(split)) return [...to, { route: 'all', label: 'All', title: 'Every screen', is: ['all'] }, off];
-  return [to[0], { route: 'all', label: 'Both', title: 'Both panes', is: ['all'] }, to[1], off];
-}
 
 /** Calls `onClose` when Escape is pressed. */
 function useEscape(onClose: () => void) {
@@ -570,19 +561,28 @@ const PadIcon = () => (
   </svg>
 );
 
-/** Every controller and the pane it plays in. */
-function ControllersPanel({ state, onClose }: { state: ToolbarState; onClose: () => void }) {
-  useEscape(onClose);
+function ControllersPanel({ pane, state }: { pane: PaneName; state: ToolbarState }) {
+  const here = state.pads.filter((pad) => pad.route === pane || pad.route === 'all');
+  const off = pane === 'left' ? state.pads.filter((pad) => pad.route === 'off') : [];
+  const chip = (pad: PadSummary) => <PadChip key={pad.id} pad={pad} />;
   return (
-    <section className="panel" role="dialog" aria-label="Controllers">
-      {state.pads.length === 0 && <span className="hint">{padsHint(state)}</span>}
-      {state.pads.map((pad) => (
-        <PadChip key={pad.id} pad={pad} split={state.split} />
-      ))}
-      <button type="button" autoFocus onClick={onClose}>
-        Done
-      </button>
+    <section className="panel controllers" aria-label={paneTitle(state.split, pane) + ' controllers'}>
+      <header className="assignment">{paneTitle(state.split, pane)}{state.pads.length > 0 && <small>Drag to move. Press a button to identify</small>}</header>
+      {here.length === 0 && <span className="hint">{state.pads.length ? 'No controllers here' : padsHint(state)}</span>}
+      {here.map(chip)}
+      {off.length > 0 && <strong className="unassigned">Unassigned</strong>}
+      {off.map(chip)}
     </section>
+  );
+}
+
+function PadMark({ pad }: { pad: PadSummary }) {
+  const { family, auto, fill, active } = useController(pad);
+  return (
+    <span className={active ? 'pad-mark lit' : 'pad-mark'} title={pad.name}>
+      {pad.pointer ? <PointerIcon /> : <Avatar family={family ?? auto} fill={fill} />}
+      <b style={{ background: fill }}>{pad.id + 1}</b>
+    </span>
   );
 }
 
@@ -599,12 +599,12 @@ function PadsButton({ pane, state, open, onOpen }: { pane: PaneName; state: Tool
       aria-expanded={open}
       onClick={onOpen}
     >
-      {pads.length > 3 ? (
+      {pads.length > 4 ? (
         <>
           <PadIcon /> {pads.length}
         </>
       ) : (
-        pads.map((pad) => <span key={pad.id}>{pad.pointer ? <PointerIcon /> : <PadIcon />}</span>)
+        pads.map((pad) => <PadMark key={pad.id} pad={pad} />)
       )}
       {pads.length === 0 && <PadIcon />}
       {state.pads.length === 0 && <span className="wide">{padsHint(state)}</span>}
@@ -612,27 +612,12 @@ function PadsButton({ pane, state, open, onOpen }: { pane: PaneName; state: Tool
   );
 }
 
-function PadChip({ pad, split }: { pad: PadSummary; split: SplitName }) {
+function PadChip({ pad }: { pad: PadSummary }) {
+  const { active, fill } = useController(pad);
   return (
-    <div className="pad" role="group" aria-label={pad.name}>
-      <span className="pad-name" title={pad.name}>
-        {pad.name}
-      </span>
-      <span className="segments">
-        {routes(split).map(({ route, label, title, is }) => (
-          <button
-            key={route}
-            type="button"
-            title={title}
-            aria-pressed={is.includes(pad.route)}
-            className={is.includes(pad.route) ? 'on' : undefined}
-            // Pressing the one it shows as keeps the route it has.
-            onClick={() => is.includes(pad.route) || setRoute(pad.id, route)}
-          >
-            {label}
-          </button>
-        ))}
-      </span>
+    <div data-pad={pad.id} className={active ? 'pad lit' : 'pad'} role="group" aria-label={pad.name}>
+      <strong className="pad-number" style={{ background: fill }}>{pad.id + 1}</strong>
+      <Appearance pad={pad} />
       <button
         type="button"
         className={`mouse${pad.pointer ? ' on' : ''}`}
@@ -685,7 +670,7 @@ function PaneBar({ pane, state, opened, onOpen }: { pane: PaneName; state: Toolb
     observer.observe(bar.current!);
     return () => {
       observer.disconnect();
-      void growBar(null, 0);
+      void growBar(pane, 0);
     };
   }, [pane, isOpen]);
   const close = useCallback(() => onOpen(null), [onOpen]);
@@ -710,7 +695,7 @@ function PaneBar({ pane, state, opened, onOpen }: { pane: PaneName; state: Toolb
         <PadsButton pane={pane} state={state} open={opened === 'pads'} onOpen={() => toggle('pads')} />
       </div>
       {opened === 'player' && <PlayerPanel pane={pane} state={state} onClose={close} />}
-      {opened === 'pads' && <ControllersPanel state={state} onClose={close} />}
+      {opened === 'pads' && <ControllersPanel state={state} pane={pane} />}
       {opened !== null && typeof opened === 'object' && <Question prompt={opened} state={state} onClose={close} />}
     </div>
   );
@@ -728,10 +713,11 @@ export function Toolbar({ platform = thisPlatform() }: { platform?: Platform }) 
       unlisten.then((f) => f());
     };
   }, []);
-  /** One bar at a time has something open. */
-  const [open, setOpen] = useState<{ pane: PaneName; what: Opened } | null>(null);
+  const [open, setOpen] = useState<'pads' | { pane: PaneName; what: Opened } | null>(null);
+  const controllers = open === 'pads';
+  useEscape(() => { if (controllers) setOpen(null); });
   // A pane the split closes closes what its bar had open, so it isn't open again when the pane returns.
-  const closed = open !== null && state !== null && !openPanes(state.split).includes(open.pane);
+  const closed = open !== null && open !== 'pads' && state !== null && !openPanes(state.split).includes(open.pane);
   useEffect(() => {
     if (closed) setOpen(null);
   }, [closed]);
@@ -751,6 +737,11 @@ export function Toolbar({ platform = thisPlatform() }: { platform?: Platform }) 
             ⚠ Show a grown-up
           </button>
         )}
+        {state && state.family.step === 'none' && (
+          <button type="button" className="screens-button" aria-expanded={controllers} onClick={() => setOpen(controllers ? null : 'pads')}>
+            <PadIcon /> {controllers ? 'Done' : 'Controllers'}
+          </button>
+        )}
       </Titlebar>
       {state && reporting && problems.length > 0 && <ReportBar problems={problems} split={state.split} onClose={doneReporting} />}
       {state && state.family.step !== 'none' && (
@@ -758,16 +749,19 @@ export function Toolbar({ platform = thisPlatform() }: { platform?: Platform }) 
           <Joining family={state.family} />
         </div>
       )}
-      <div className="parts" hidden={state !== null && state.family.step !== 'none'}>
+      {state?.pads.map((pad) => <CheckAppearance key={pad.id} pad={pad} />)}
+      <ControllerDrag state={state} enabled={controllers}>
+        <ControllerActivity>
         {state &&
           splitOf(state.split).panes.map((box, i) => {
             const pane = openPanes(state.split)[i];
             const [x, y, w, h] = box.map((fraction) => `${fraction * 100}%`);
             return (
-              <Part key={pane} pane={pane} state={state} opened={open?.pane === pane ? open.what : null} setOpen={setOpen} atBottom={barAtBottom(box)} style={{ left: x, top: y, width: w, height: h }} />
+              <Part key={pane} pane={pane} state={state} opened={open === 'pads' ? 'pads' : open?.pane === pane ? open.what : null} setOpen={setOpen} atBottom={barAtBottom(box)} style={{ left: x, top: y, width: w, height: h }} />
             );
           })}
-      </div>
+        </ControllerActivity>
+      </ControllerDrag>
     </div>
   );
 }
@@ -776,20 +770,20 @@ interface PartProps {
   pane: PaneName;
   state: ToolbarState;
   opened: Opened | null;
-  setOpen: (open: { pane: PaneName; what: Opened } | null) => void;
+  setOpen: (open: 'pads' | { pane: PaneName; what: Opened } | null) => void;
   atBottom: boolean;
   style: CSSProperties;
 }
 
 /** A pane's part of the window: its bar, and the room its webview covers. */
 function Part({ pane, state, opened, setOpen, atBottom, style }: PartProps) {
-  const onOpen = useCallback((what: Opened | null) => setOpen(what && { pane, what }), [pane, setOpen]);
+  const onOpen = useCallback((what: Opened | null) => setOpen(what === 'pads' ? 'pads' : what && { pane, what }), [pane, setOpen]);
   const nobody = state[pane].person === null;
   useEffect(() => {
     if (nobody && opened === 'player') onOpen(null);
   }, [nobody, opened, onOpen]);
   return (
-    <section className={`part${atBottom ? ' at-bottom' : ''}`} aria-label={paneTitle(state.split, pane)} style={style}>
+    <section data-pane={pane} className={`part${atBottom ? ' at-bottom' : ''}`} aria-label={paneTitle(state.split, pane)} style={style}>
       <PaneBar pane={pane} state={state} opened={opened} onOpen={onOpen} />
       {nobody ? (
         <div className="home">

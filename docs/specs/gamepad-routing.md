@@ -3,7 +3,7 @@
 > - Owns which pane each physical gamepad reaches, what a page in a pane sees through the Gamepad API, and the mouse pointer a gamepad moves in a pane. The panes themselves, and the toolbar that sets routes, are `docs/specs/panes.md`.
 > - Read "What a page sees" before touching `app/src-tauri/shim/gamepad.js`.
 
-The app reads every gamepad itself and hands each pane only the pads routed to it. A **pad** is one physical gamepad for this run of the app. A **route** sends a pad to one pane by name, to `all`, or to `off`.
+A **pad** is a gamepad for this run. Its **route** is a pane, `all` or `off`.
 
 ## Routes
 
@@ -16,15 +16,18 @@ The app reads every gamepad itself and hands each pane only the pads routed to i
 - **Must release everything a pad held in a pane when the pad leaves that pane**, by its disconnecting there. A pane it joins sees its current state, held buttons included.
 - **Never change a route when a pane changes profile**: the pane's new webview (`docs/specs/panes.md` -> "Profiles") gets its snapshots.
 
-The toolbar lists connected pads in connection order and sets their routes.
+The toolbar lists pads in connection order (`docs/specs/panes.md` -> "Window").
 
-Source of truth: `Router` in `crates/bounce-input/src/lib.rs`.
+- **Must highlight presses even on off or pointing pads.**
+- **Never expose appearance keys to pages.** Prefer slots unless a nonzero model uniquely matches across XInput and RawGameController, including USB aliases (rationale).
+
+Source of truth: `Router` in `crates/bounce-input/src/lib.rs`; `identify` in `app/src-tauri/src/controller_identity.rs`.
 
 ## Indices
 
-Each pane numbers its own pads from 0, as the Gamepad API `index`.
+**Must number pads from zero per pane.** Only Controller Check receives toolbar numbers, families and colors by index.
 
-- **A pad keeps its index in a pane while it stays routed there**; another pad's arriving or leaving never renumbers it.
+- **Must keep a pad's index while it stays routed there.**
 - **A pad joining a pane takes the lowest free index** in that pane.
 
 ## Device reader

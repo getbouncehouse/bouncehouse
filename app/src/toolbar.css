@@ -100,11 +100,39 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pads.none { color: var(--muted); }
 .hint { color: var(--muted); white-space: nowrap; }
 .pad { display: flex; align-items: center; gap: 6px; padding: 3px 3px 3px 10px; border: 1px solid var(--line); border-radius: 10px; white-space: nowrap; }
-.pad-name { max-width: 11ch; overflow: hidden; text-overflow: ellipsis; }
-.segments { display: flex; border-radius: 7px; overflow: hidden; border: 1px solid var(--line); }
-.segments button { border: 0; padding: 4px 7px; background: transparent; }
-.segments button + button { border-left: 1px solid var(--line); }
-.segments button.on { background: var(--accent); color: var(--accent-fg); }
+.assignment { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-weight: 650; width: 100%; text-transform: capitalize; }
+.controllers .pad-number, .controllers .avatar-pad { touch-action: none; }
+.controllers .pad:active { cursor: grabbing; }
+.controllers select { cursor: pointer; }
+.pad-preview, .drop-label { position: fixed; pointer-events: none; z-index: 5; display: flex; align-items: center; gap: 6px; border-radius: 12px; padding: 6px 10px; background: var(--field); box-shadow: 0 4px 18px #0003; }
+.drop-zones { position: absolute; top: 2px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; gap: 6px; padding: 3px; border-radius: 10px; background: var(--field); box-shadow: 0 2px 10px #0003; }
+.drop-zones span { padding: 8px 18px; border: 2px dashed var(--muted); border-radius: 8px; font-weight: 650; white-space: nowrap; }
+.drop-zones .target { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.pad-preview { transform: translate(-50%, -105%) rotate(-5deg); }
+.drop-label { top: 3px; left: 50%; transform: translateX(-50%); background: var(--accent); color: var(--accent-fg); font-weight: 650; }
+.parts[data-over="left"] [data-pane="left"] .controllers,
+.parts[data-over="right"] [data-pane="right"] .controllers,
+.parts[data-over="third"] [data-pane="third"] .controllers,
+.parts[data-over="fourth"] [data-pane="fourth"] .controllers {
+  box-shadow: inset 0 0 0 3px var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+}
+.assignment small { font-weight: 400; text-transform: none; color: var(--muted); }
+.controllers .pad { cursor: grab; max-width: 100%; flex-wrap: wrap; padding: 7px; background: var(--field); }
+.controllers .pad.lit { background: color-mix(in srgb, var(--accent) 18%, var(--field)); }
+@container (max-width: 520px) { .pad-mark .avatar-pad { display: none; } }
+@container (max-width: 330px) { .appearance .avatar-pad { width: 40px; } .controllers .pad { padding: 4px; } }
+.pad-number { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); }
+.unassigned { width: 100%; color: var(--muted); }
+.appearance { display: flex; gap: 6px; align-items: center; }
+.avatar-pad { width: 64px; display: block; }
+.appearance > div { display: grid; gap: 2px; }
+.appearance select { font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 5px; padding: 2px; }
+.appearance small { color: var(--muted); }
+.pads .pad-mark { display: flex; gap: 2px; align-items: center; border-radius: 5px; }
+.pad-mark .avatar-pad { width: 24px; }
+.pad-mark b { font-size: 11px; border-radius: 50%; color: white; width: 16px; line-height: 16px; }
+.lit { outline: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--field)); }
 .mouse { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: transparent; }
 .mouse.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .notice { flex: none; height: 24px; margin-right: 6px; padding: 0 10px; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn); color: var(--warn-fg); font-weight: 600; white-space: nowrap; }
