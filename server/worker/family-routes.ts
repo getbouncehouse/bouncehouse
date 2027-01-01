@@ -44,7 +44,6 @@ const MOST_LISTED = MOST_PEOPLE + 20;
 const MOST_DAYS = 400;
 /** Days a report by hour may span. */
 const MOST_DAYS_BY_HOUR = 31;
-/** Places one activity covers. */
 /** Visits a computer may send at once. */
 const MOST_VISITS = 500;
 
