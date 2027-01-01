@@ -592,12 +592,14 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
     match server.sync(&token, membership.family, &looks, rules_version).await {
         Ok(server::Synced { name, people, keeps_history, rules, zones, heard }) => {
             shared.families.keeps_history.store(keeps_history, Ordering::SeqCst);
-            if let Err(e) = crate::take_people(app, shared, &name, &people, &looks) {
+            let taken = crate::take_people(app, shared, &name, &people, &looks);
+            if let Err(e) = &taken {
                 log(&format!("family: a sync was not taken: {e}"));
             }
             let mut store = lock(&shared.storage.store);
-            // After the people, whom they name.
-            if let Some(rules) = rules
+            // Only after the people, whom they name: a rule for a child who is
+            // not here yet would be dropped, and its version not sent again.
+            if let Some(rules) = rules.filter(|_| taken.is_ok())
                 && let Err(e) = store.take_rules(&rules)
             {
                 log(&format!("family: the rules were not taken: {e}"));
