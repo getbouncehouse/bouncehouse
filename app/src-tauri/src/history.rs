@@ -93,7 +93,8 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
     let (thread_app, thread_shared) = (app.clone(), shared.clone());
     let spawned = std::thread::Builder::new().name("history".into()).spawn(move || {
         let (app, shared) = (&thread_app, &thread_shared);
-        let mut since = Since::default();
+        // Input from before the app opened is not use of it.
+        let mut since = Since { ticked: time::awake_ms(), ..Since::default() };
         let stopped = loop {
             std::thread::sleep(TICK);
             let ticked = forced("history").and_then(|()| {
