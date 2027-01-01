@@ -14,11 +14,11 @@ pub struct Place {
     port: Option<u16>,
     /// Each part decoded, and none of them empty.
     path: Vec<Vec<u8>>,
-    /// Decoded.
+    /// Decoded, and none of them twice.
     params: Vec<(String, String)>,
 }
 
-/// How narrow a place is: a longer host, then a longer path, then more parameters.
+/// How narrow a place is: its host, then a longer path, then more parameters.
 pub(crate) type Narrowness = (usize, usize, usize);
 
 impl Place {
@@ -40,22 +40,21 @@ impl Place {
         if host.is_empty() {
             return None;
         }
-        let mut place = Place {
+        let mut params: Vec<(String, String)> = vec![];
+        for (name, value) in url.query_pairs() {
+            let param = (name.into(), value.into());
+            // Once each, or naming one twice would make a place narrower than the page.
+            if !params.contains(&param) {
+                params.push(param);
+            }
+        }
+        Some(Place {
             host: host.into(),
             // Whichever scheme it is for, since a place has none.
             port: url.port().filter(|port| !matches!(port, 80 | 443)),
             path: url.path_segments()?.filter(|part| !part.is_empty()).map(|part| percent_decode_str(part).collect()).collect(),
-            params: url.query_pairs().map(|(name, value)| (name.into(), value.into())).collect(),
-        };
-        // A link someone shared: it only ever leads to this video's own page.
-        if place.host == "youtu.be" {
-            place.host = "youtube.com".into();
-            if let [video] = place.path.as_slice() {
-                place.params.push(("v".into(), String::from_utf8_lossy(video).into()));
-                place.path = vec![b"watch".to_vec()];
-            }
-        }
-        Some(place)
+            params,
+        })
     }
 
     /// Whether the page at `address` is at this place or under it.
@@ -65,13 +64,16 @@ impl Place {
 
     fn covers_host(&self, address: &Place) -> bool {
         // Some hosts are sites of their own under another site's domain.
+        let site = site_of_host(&self.host);
         self.port == address.port
-            && site_of_host(&self.host) == site_of_host(&address.host)
-            && address.host.strip_suffix(&self.host).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+            && site == site_of_host(&address.host)
+            && (self.host == site || address.host.strip_suffix(&self.host).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))
     }
 
     pub(crate) fn narrowness(&self) -> Narrowness {
-        (self.host.len(), self.path.len(), self.params.len())
+        // A site's own domain is the widest of its hosts, whatever their names.
+        let host = if self.host == site_of_host(&self.host) { 0 } else { self.host.split('.').count() };
+        (host, self.path.len(), self.params.len())
     }
 }
 
@@ -115,6 +117,7 @@ mod tests {
     #[test]
     fn a_host_covers_itself_and_its_subdomains() {
         check("kids.youtube.com", &["https://kids.youtube.com/watch?v=1", "https://a.kids.youtube.com/"], &["https://youtube.com/", "https://notkids.youtube.com/", "https://youtu.be/1"]);
+        check("youtu.be", &["https://youtu.be/abc", "https://www.youtu.be/abc"], &["https://youtube.com/", "https://m.youtube.com/"]);
         check("192.168.1.20", &["http://192.168.1.20/x"], &["http://1.192.168.1.20.example/", "http://192.168.1.2/", "http://192.168.1.20:8080/"]);
         check("[::1]", &["http://[::1]/x"], &["http://[::2]/"]);
         check("localhost", &["http://localhost/"], &["http://localhost:3000/"]);
@@ -134,14 +137,12 @@ mod tests {
     fn a_parameter_must_be_there_whatever_others_are() {
         check(
             "youtube.com/watch?v=abc",
-            &["https://www.youtube.com/watch?v=abc", "https://m.youtube.com/watch?t=30s&v=abc&list=x#c", "https://youtu.be/abc", "https://youtu.be/abc?t=30", "https://youtube.com/watch/?v=abc", "https://youtube.com/watch/more?v=abc"],
-            &["https://youtube.com/watch", "https://youtube.com/watch?v=abcd", "https://youtube.com/watch?v=ABC", "https://youtube.com/watch?w=abc", "https://youtube.com/?v=abc", "https://youtu.be/abcd"],
+            &["https://www.youtube.com/watch?v=abc", "https://m.youtube.com/watch?t=30s&v=abc&list=x#c", "https://youtu.be/watch?v=abc", "https://youtube.com/watch/?v=abc", "https://youtube.com/watch/more?v=abc"],
+            &["https://youtube.com/watch", "https://youtube.com/watch?v=abcd", "https://youtube.com/watch?v=ABC", "https://youtube.com/watch?w=abc", "https://youtube.com/?v=abc", "https://youtu.be/abc"],
         );
         check("a.example/p?x=1&y=2", &["https://a.example/p?y=2&z=3&x=1"], &["https://a.example/p?x=1", "https://a.example/p?x=2&y=1"]);
         check("a.example/p?flag", &["https://a.example/p?flag", "https://a.example/p?flag="], &["https://a.example/p?flag=1"]);
         check("a.example/p?q=red+pandas", &["https://a.example/p?q=red%20pandas"], &["https://a.example/p?q=red%2Bpandas"]);
-        // As a link to a video is, whichever is the place.
-        check("https://youtu.be/abc?si=x", &["https://youtube.com/watch?v=abc&si=x"], &["https://youtube.com/watch?v=b&si=x"]);
     }
 
     #[test]
@@ -150,6 +151,25 @@ mod tests {
         check("a.example", &["http://a.example:80/", "https://a.example:443/", "https://a.example:80/"], &["https://a.example:8443/"]);
         check("a.example:443", &["http://a.example/"], &["http://a.example:444/"]);
         check("a.example:8080", &["http://b.a.example:8080/"], &["http://b.a.example/"]);
+    }
+
+    #[test]
+    fn a_pages_own_address_is_narrower_than_any_other_place_that_covers_it() {
+        let places = [
+            "youtube.com", "youtube.com/abc", "youtube.com/abc?t=30", "youtube.com/abc?t=30&t=30&t=30", "youtu.be", "youtu.be/abc", "youtu.be/abc?t=30", "m.youtube.com", "m.youtube.com/abc", "a.m.youtube.com",
+            "a.m.youtube.com/abc?t=30&x=1", "192.168.1.20", "192.168.1.20/abc", "localhost:3000", "scratch.mit.edu", "cdn.scratch.mit.edu/abc",
+        ];
+        let pages = [
+            "https://youtu.be/", "https://youtu.be/abc", "https://youtu.be/abc?t=30", "https://www.youtube.com/abc?t=30", "https://m.youtube.com/abc?t=30&t=30", "https://a.m.youtube.com/abc?t=30&x=1&y=2",
+            "http://192.168.1.20/abc/d", "http://localhost:3000/a", "https://cdn.scratch.mit.edu/abc/d",
+        ];
+        for page in pages {
+            let own = Place::parse(page).unwrap();
+            assert_eq!(Some(&own), Place::at(&Url::parse(page).unwrap()).as_ref());
+            for place in places.into_iter().chain(pages).map(|text| Place::parse(text).unwrap()).filter(|place| place.covers(&own) && *place != own) {
+                assert!(own.narrowness() > place.narrowness(), "{page} is narrower than {place:?}");
+            }
+        }
     }
 
     #[test]

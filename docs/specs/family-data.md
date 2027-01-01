@@ -320,8 +320,7 @@ Activities and blocks name **places**. A place covers itself and everything unde
 
 - **Never add wildcards or patterns** (rationale).
 - **Must ignore `http` or `https`, a leading `www.`, and everything after `#`.** A port other than the usual one is part of the host.
-- **Must read `youtu.be/abc` as `youtube.com/watch?v=abc`**, in a rule and in an address: it is the same video.
-- **Must let the narrower place win**: the longer host, then the longer path, then more parameters. Of two rules for the same place, the child's own beats one for every child, and then a block beats an activity.
+- **Must let the narrower place win.** A site's own domain is wider than any other host of the site, `youtu.be` included; of two others, the one with more parts is narrower. For the same host the longer path wins, then more parameters. So a page's own address, with its host, path and every parameter, is as narrow as a place gets. Of two rules for the same place, the child's own beats one for every child, and then a block beats an activity.
 
 Source of truth: `Place` in `crates/bounce-rules/src/place.rs`; `placeOf` in `server/worker/place.ts`, which only spells one.
 

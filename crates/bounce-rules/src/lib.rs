@@ -171,7 +171,7 @@ mod tests {
             blocks: vec![block(1, "m.youtube.com", false), block(2, "a.example/games", true), block(3, "youtube.com/watch", true), block(4, "youtube.com/watch?v=ok&list=bad", false)],
         };
         for (at, wanted) in [
-            // A longer host.
+            // A host that is not the site's own domain.
             ("https://youtube.com/", To::Open),
             ("https://m.youtube.com/", To::Block(1)),
             // Before a longer path, or a child's own rule.
@@ -186,6 +186,16 @@ mod tests {
         ] {
             decided(&rules, at, wanted);
         }
+    }
+
+    #[test]
+    fn a_sites_own_domain_is_the_widest_however_short_another_host_is() {
+        let rules = Rules { activities: vec![activity(1, true, &["youtube.com/abc"])], blocks: vec![block(1, "youtu.be", false)] };
+        decided(&rules, "https://youtu.be/abc", To::Block(1));
+        decided(&rules, "https://m.youtube.com/abc", To::Open);
+        let rules = Rules { activities: vec![activity(1, true, &["youtu.be/abc"])], blocks: vec![block(1, "youtube.com", true), block(2, "youtu.be", true)] };
+        decided(&rules, "https://youtu.be/abc", To::Open);
+        decided(&rules, "https://youtu.be/b", To::Block(2));
     }
 
     #[test]
