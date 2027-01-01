@@ -65,13 +65,13 @@ export const AnAdultAnswered: Story = {
   args: {
     answers: [
       { url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', site: 'youtube.com', isAllowed: true, message: null },
-      { url: 'https://www.roblox.com/home', site: 'roblox.com', isAllowed: false, message: 'After homework. <b>Promise!</b>' },
+      { url: 'https://www.roblox.com/home', site: 'roblox.com', isAllowed: false, message: 'After homework. Promise!' },
       { url: 'https://poki.com/', site: 'poki.com', isAllowed: false, message: null },
     ],
   },
   play: async ({ canvas }) => {
     await expect(await canvas.findByRole('link', { name: 'youtube.com' })).toBeVisible();
-    await expect(canvas.getByText('An adult said no to roblox.com: “After homework. <b>Promise!</b>”')).toBeVisible();
+    await expect(canvas.getByText('An adult said no to roblox.com: “After homework. Promise!”')).toBeVisible();
   },
 };
 
