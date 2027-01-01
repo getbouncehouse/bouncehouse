@@ -352,7 +352,7 @@ export class Family {
     return this.write(() => this.book.removeBlock(id));
   }
 
-  answerAsk(id: number, answer: Answer): 'ok' | 'gone' | 'full' {
+  answerAsk(id: number, answer: Answer): 'ok' | 'gone' | 'full' | 'crowded' {
     return this.write(() => this.asks.answer(id, answer));
   }
   /** Moves a child to Playroom, with the activities an adult kept for them: all of it or none. */

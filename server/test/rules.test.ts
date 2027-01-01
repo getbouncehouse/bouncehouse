@@ -4,7 +4,7 @@ import { Family, randomCode } from '../worker/family.ts';
 import { nodeStorage } from '../worker/local-families.ts';
 import { REASON } from '../worker/history.ts';
 import { placeOf, placesFor } from '../worker/place.ts';
-import { MODE, MOST_ACTIVITIES, type NewActivity } from '../worker/rules.ts';
+import { MODE, MOST_ACTIVITIES, MOST_PLACES, type NewActivity } from '../worker/rules.ts';
 
 function family() {
   const storage = nodeStorage();
@@ -182,6 +182,25 @@ test('a yes to this page alone gives the child an activity with it, and only the
     one.answerAsk(2, { ...yes, alone: true });
     expect(rules().activities[1]).toEqual({ ...own, places: ['a.example/x/y?a=1&b=2', 'a.example/z'] });
   }
+});
+
+test('a yes never fills an activity past what its form can save', () => {
+  const places = Array.from({ length: MOST_PLACES - 1 }, (_, n) => `a.example/${n + 10}`);
+  const { one, asks, ask, rules, mia } = asked(MODE.playroom, 'activity', []);
+  const site = { name: 'a.example', startUrl: 'https://a.example/', places, children: [mia] };
+  one.saveActivity(null, site);
+  one.answerAsk(1, yes);
+  // The last that fits, then another tile.
+  expect(rules().activities.map((one) => one.places.length)).toEqual([1, MOST_PLACES]);
+  ask('https://a.example/z');
+  one.answerAsk(2, yes);
+  expect(rules().activities.map((one) => one.places.length)).toEqual([1, MOST_PLACES, 1]);
+  // Where the child was is the adult's own pick, so it says so, and the ask waits.
+  one.saveActivity(1, { ...poki, places: [...places, 'poki.com'] });
+  ask('https://a.example/w');
+  expect(one.answerAsk(3, { ...yes, join: true })).toBe('crowded');
+  expect(asks()).toHaveLength(1);
+  expect(one.answerAsk(3, yes)).toBe('ok');
 });
 
 test('a yes to this page names it past a block the ask never heard of', () => {

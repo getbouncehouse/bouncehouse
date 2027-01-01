@@ -3,7 +3,7 @@ import type { SqlValue } from './family.ts';
 import type { Keys } from './history-key.ts';
 import { REASON, type History } from './history.ts';
 import { placeOf } from './place.ts';
-import { MODE, type RuleBook } from './rules.ts';
+import { MODE, MOST_PLACES, type RuleBook } from './rules.ts';
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -54,6 +54,9 @@ export type Answer =
       /** Put the place in the activity the child was in, for everyone who has that. Otherwise, and for this page alone, in one of its own, named after the site. */
       join: boolean;
     };
+
+/** An activity past the most could no longer be saved. */
+const fits = (has: string[], more: string[]) => new Set([...has, ...more]).size <= MOST_PLACES;
 
 type Rows = (query: string, ...values: SqlValue[]) => Record<string, unknown>[];
 
@@ -130,8 +133,8 @@ export class Asks {
     return [...new Set(hosts)].slice(0, 5);
   }
 
-  /** The first adult's answer stands. */
-  answer(id: number, answer: Answer): 'ok' | 'gone' | 'full' {
+  /** The first adult's answer stands. `crowded`: the activity to join has no room for more places. */
+  answer(id: number, answer: Answer): 'ok' | 'gone' | 'full' | 'crowded' {
     this.keys.clear();
     this.end();
     const [ask] = this.rows(
@@ -150,14 +153,18 @@ export class Asks {
     const page = placeOf(url)!;
     const made = { name: site, startUrl: url };
     if (answer.alone) {
-      const added = this.gain(this.named(site, child), { ...made, places: [page, ...answer.also], children: [child] });
+      const places = [page, ...answer.also];
+      const added = this.gain(this.named(site, child, places), { ...made, places, children: [child] });
       if (added !== 'ok') return added;
       this.book.removeOwnBlock(child, page);
     } else {
       // Elsewhere no rule needs to name it.
       if (ask.mode === MODE.playroom) {
-        const into = answer.join && activity !== null ? activity : this.named(site, answer.everyone ? null : child);
-        const added = this.gain(into, { ...made, places: [answer.place ?? page, ...answer.also], children: answer.everyone ? null : [child] });
+        const places = [answer.place ?? page, ...answer.also];
+        const joins = answer.join && activity !== null;
+        if (joins && !this.book.all().activities.some((one) => one.id === activity && fits(one.places, places))) return 'crowded';
+        const into = joins ? activity : this.named(site, answer.everyone ? null : child, places);
+        const added = this.gain(into, { ...made, places, children: answer.everyone ? null : [child] });
         if (added !== 'ok') return added;
       }
       for (const { block_id } of this.rows('SELECT block_id FROM ask_block WHERE ask_id = ?', id)) this.book.removeBlock(block_id as number);
@@ -182,10 +189,14 @@ export class Asks {
     return whose.length === 1 && whose[0]!.person_id === child;
   }
 
-  /** The activity of a name that is only this child's, or with null every child's, so that two pages of a site share a tile. */
-  private named(name: string, child: number | null): number | null {
+  /**
+   * The activity of a name that is only this child's, or with null every
+   * child's, so that two pages of a site share a tile. None when these places
+   * don't fit in it: they start another.
+   */
+  private named(name: string, child: number | null, places: string[]): number | null {
     const isTheirs = (children: number[] | null) => (child === null ? children === null : children?.length === 1 && children[0] === child);
-    const found = this.book.all().activities.find((one) => one.name === name && isTheirs(one.children));
+    const found = this.book.all().activities.find((one) => one.name === name && isTheirs(one.children) && fits(one.places, places));
     return found?.id ?? null;
   }
 
