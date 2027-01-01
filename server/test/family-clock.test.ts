@@ -5,13 +5,14 @@ import { nodeStorage } from '../worker/local-families.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+const timeZone = 'America/Los_Angeles';
 
 function family() {
   const clock = { ms: 100 * DAY };
   const one = new Family(nodeStorage(), () => clock.ms);
   const tokenHash = randomCode(32);
   const joined = one.join({
-    tokenHash, name: 'PC', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], changed: [], known: [],
+    tokenHash, name: 'PC', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], changed: [], known: [], timeZone,
   });
   if (joined.state !== 'joined') throw new Error(joined.state);
   return { one, clock, tokenHash, you: joined.you };
@@ -60,7 +61,7 @@ test('a removed adult stays removed, though a page that listed them loads late',
   expect(one.overview(both).people).toHaveLength(1);
   // Nor does a computer they were joining get in.
   const late = one.join({
-    tokenHash: randomCode(32), name: 'Laptop', os: 'os', version: '1', adult: both[1]!, you: null, children: [], changed: [], known: [you],
+    tokenHash: randomCode(32), name: 'Laptop', os: 'os', version: '1', adult: both[1]!, you: null, children: [], changed: [], known: [you], timeZone,
   });
   expect(late).toEqual({ state: 'changed' });
   expect(one.overview([]).computers).toHaveLength(1);
@@ -86,7 +87,7 @@ test('a sync with no news writes nothing, and asking about no family stores noth
   const clock = { ms: 100 * DAY };
   const one = new Family(storage, () => clock.ms);
   const tokenHash = randomCode(32);
-  const joined = one.join({ tokenHash, name: 'PC', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], changed: [], known: [] });
+  const joined = one.join({ tokenHash, name: 'PC', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], changed: [], known: [], timeZone });
   if (joined.state !== 'joined') throw new Error(joined.state);
   const before = changes();
   clock.ms += 60_000;
@@ -109,7 +110,7 @@ test('a full family takes nobody more, until there is room', () => {
   const join = (children: number) => one.join({
     tokenHash: randomCode(32), name: 'Laptop', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, changed: [],
     children: Array.from({ length: children }, () => ({ playerKey: randomCode(), name: 'Mia', avatar: '🦄', color: 1 })),
-    known: one.people([]).map((person) => person.id),
+    known: one.people([]).map((person) => person.id), timeZone,
   });
   while (one.people([]).length < MOST_PEOPLE - 1) one.addChild('Sam');
   expect(join(2)).toEqual({ state: 'full' });
@@ -128,4 +129,16 @@ test('a full family takes nobody more, until there is room', () => {
   expect(one.answer(adult.id, false)).toEqual({ state: 'done' });
   one.removeChild(one.people([]).at(-1)!.id);
   expect(one.answer(request!.id, true)).toEqual({ state: 'done' });
+});
+
+test('a family keeps the time zone of the computer that started it, and each answer says the time', () => {
+  const { one, clock, tokenHash, you } = family();
+  const timeZones = [{ fromMs: 0, name: timeZone }];
+  const second = one.join({
+    tokenHash: randomCode(32), name: 'Laptop', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], changed: [], known: [you],
+    timeZone: 'Europe/Paris',
+  });
+  expect(second).toMatchObject({ state: 'joined', nowMs: clock.ms, timeZones });
+  clock.ms += 5;
+  expect(one.sync(tokenHash, { os: 'os', version: '1', changed: [] })).toMatchObject({ nowMs: clock.ms, timeZones });
 });

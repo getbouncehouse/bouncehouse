@@ -1,0 +1,205 @@
+//! A child's visits on this computer, and the family's time.
+//! Contract: docs/specs/family-data.md -> "Time" and "History".
+
+use bounce_history::Visit;
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::{Error, Result, Store};
+
+/// Writes the family's time zones over those here. The first must be from the
+/// beginning, and each later than the one before.
+pub(crate) fn set_zones(conn: &Connection, zones: &[(i64, String)]) -> Result<()> {
+    if zones.first().is_none_or(|(from, _)| *from != 0) || !zones.is_sorted_by(|a, b| a.0 < b.0) {
+        return Err(Error::BadAnswer);
+    }
+    conn.execute("DELETE FROM time_zone", [])?;
+    for (from, name) in zones {
+        conn.execute("INSERT INTO time_zone (from_ms, name) VALUES (?1, ?2)", params![from, name])?;
+    }
+    Ok(())
+}
+
+/// Forgets each page nobody visited, and each site with no page.
+pub(crate) fn sweep(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "DELETE FROM page WHERE NOT EXISTS (SELECT 1 FROM visit WHERE page_id = page.id);
+         DELETE FROM site WHERE NOT EXISTS (SELECT 1 FROM page WHERE site_id = site.id);",
+    )?;
+    Ok(())
+}
+
+impl Store {
+    /// Where the family was, from each moment. Empty before this computer joins one.
+    pub fn time_zones(&self) -> Result<Vec<(i64, String)>> {
+        let mut query = self.conn.prepare("SELECT from_ms, name FROM time_zone ORDER BY from_ms")?;
+        let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Takes the server's list. Writes only news.
+    pub fn take_time_zones(&mut self, zones: &[(i64, String)]) -> Result<()> {
+        if self.time_zones()? == zones {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        set_zones(&tx, zones)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// How far the server's clock was past this computer's, when it last said.
+    pub fn clock_ahead_ms(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT clock_ahead_ms FROM this_device", [], |r| r.get(0))?)
+    }
+
+    pub fn set_clock_ahead_ms(&mut self, ms: i64) -> Result<()> {
+        self.conn.execute("UPDATE this_device SET clock_ahead_ms = ?1", [ms])?;
+        Ok(())
+    }
+
+    /// Keeps a visit as far as it has counted: a new one, or more of the one
+    /// kept under `number`. Its number, or `None` if the child is gone.
+    pub fn keep_visit(&mut self, visit: &Visit, number: Option<i64>) -> Result<Option<i64>> {
+        let tx = self.conn.transaction()?;
+        let is_child = "SELECT EXISTS (SELECT 1 FROM person WHERE id = ?1 AND is_child = 1 AND family_person_id IS NOT NULL)";
+        if !tx.query_row(is_child, [visit.person], |r| r.get(0))? {
+            return Ok(None);
+        }
+        tx.execute("INSERT INTO site (domain) VALUES (?1) ON CONFLICT DO NOTHING", [&visit.page.site])?;
+        let site: i64 = tx.query_row("SELECT id FROM site WHERE domain = ?1", [&visit.page.site], |r| r.get(0))?;
+        let find = "SELECT id FROM page WHERE site_id = ?1 AND person_id = ?2 AND ifnull(url, '') = ifnull(?3, '')";
+        let page: i64 = match tx.query_row(find, params![site, visit.person, visit.page.url], |r| r.get(0)).optional()? {
+            Some(page) => {
+                tx.execute("UPDATE page SET title = ?2 WHERE id = ?1 AND ?2 IS NOT NULL AND title IS NOT ?2", params![page, visit.title])?;
+                page
+            }
+            None => tx.query_row(
+                "INSERT INTO page (person_id, site_id, url, title) VALUES (?1, ?2, ?3, ?4) RETURNING id",
+                params![visit.person, site, visit.page.url, visit.title],
+                |r| r.get(0),
+            )?,
+        };
+        let number = match number {
+            Some(number) => tx
+                .query_row(
+                    "UPDATE visit SET last_ms = ?2, active_ms = ?3, unshared_ms = ?4 WHERE id = ?1 RETURNING id",
+                    params![number, visit.last_ms, visit.active_ms, visit.unshared_ms],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            None => Some(tx.query_row(
+                "INSERT INTO visit (person_id, started_ms, page_id, last_ms, active_ms, unshared_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id",
+                params![visit.person, visit.started_ms, page, visit.last_ms, visit.active_ms, visit.unshared_ms],
+                |r| r.get(0),
+            )?),
+        };
+        tx.commit()?;
+        Ok(number)
+    }
+
+    /// Forgets every visit that began before a moment, and what only it named.
+    pub fn forget_visits(&mut self, before_ms: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if tx.execute("DELETE FROM visit WHERE started_ms < ?1", [before_ms])? > 0 {
+            sweep(&tx)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bounce_history::Page;
+
+    use super::*;
+    use crate::{FamilyPerson, Joined, Membership};
+
+    const ZONE: &str = "America/Los_Angeles";
+
+    fn person(id: i64, is_child: bool) -> FamilyPerson {
+        FamilyPerson { id, player_key: [id as u8; 16], is_child, kid_safe: true, name: format!("P{id}"), card_code: None, avatar: "🦉".into(), color: 1, last_changed_ms: 5 }
+    }
+
+    /// A family of an adult and two children, by this computer's numbers.
+    fn family() -> (Store, [i64; 3]) {
+        let mut store = Store::open_in_memory().unwrap();
+        let people = vec![person(1, false), person(2, true), person(3, true)];
+        store.join(&Joined { membership: Membership { family: 1, device: 1 }, people, keep: vec![], zones: vec![(0, ZONE.into())] }).unwrap();
+        let ids = store.people().unwrap().iter().map(|p| p.id).collect::<Vec<_>>().try_into().unwrap();
+        (store, ids)
+    }
+
+    fn visit(person: i64, url: Option<&str>, started_ms: i64) -> Visit {
+        let page = Page { site: "poki.com".into(), url: url.map(Into::into) };
+        Visit { person, page, title: url.map(|_| "Tetris".into()), started_ms, last_ms: started_ms + 5_000, active_ms: 4_000, unshared_ms: 3_000 }
+    }
+
+    fn count(store: &Store, table: &str) -> i64 {
+        store.conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_visit_grows_and_its_page_and_site_are_kept_once() {
+        let (mut store, [_, mia, sam]) = family();
+        let mut first = visit(mia, Some("https://poki.com/t"), 1_000);
+        let number = store.keep_visit(&first, None).unwrap();
+        (first.last_ms, first.active_ms, first.title) = (9_000, 8_000, Some("Tetris 2".into()));
+        assert_eq!(store.keep_visit(&first, number).unwrap(), number);
+        let again = store.keep_visit(&visit(mia, Some("https://poki.com/t"), 1_000), None).unwrap();
+        assert_ne!(again, number);
+        // One row for a child's sign-in pages, and another child's page is another.
+        store.keep_visit(&visit(mia, None, 20_000), None).unwrap();
+        store.keep_visit(&visit(mia, None, 30_000), None).unwrap();
+        store.keep_visit(&visit(sam, Some("https://poki.com/t"), 1_000), None).unwrap();
+        assert_eq!(["site", "page", "visit"].map(|table| count(&store, table)), [1, 3, 5]);
+        let kept: (i64, i64, i64) = store.conn.query_row("SELECT last_ms, active_ms, sent_ms FROM visit WHERE id = ?1", [number], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(kept, (9_000, 8_000, 0));
+    }
+
+    #[test]
+    fn nobody_but_a_child_of_the_family_has_history() {
+        let (mut store, [dana, mia, _]) = family();
+        assert_eq!(store.keep_visit(&visit(dana, Some("https://poki.com/t"), 1), None).unwrap(), None);
+        store.keep_visit(&visit(mia, Some("https://poki.com/t"), 1), None).unwrap();
+        // With a child go their visits, pages, and the sites only they were on.
+        store.take_people("PC", &[person(1, false), person(3, true)], &[]).unwrap();
+        assert_eq!(store.keep_visit(&visit(mia, Some("https://poki.com/t"), 1), Some(1)).unwrap(), None);
+        assert_eq!(["site", "page", "visit"].map(|table| count(&store, table)), [0, 0, 0]);
+        let mut alone = Store::open_in_memory().unwrap();
+        let id = alone.people().unwrap()[0].id;
+        assert_eq!(alone.keep_visit(&visit(id, None, 1), None).unwrap(), None);
+    }
+
+    #[test]
+    fn old_visits_go_with_the_pages_and_sites_only_they_named() {
+        let (mut store, [_, mia, _]) = family();
+        store.keep_visit(&visit(mia, Some("https://poki.com/old"), 1_000), None).unwrap();
+        store.keep_visit(&visit(mia, Some("https://poki.com/both"), 2_000), None).unwrap();
+        store.keep_visit(&visit(mia, Some("https://poki.com/both"), 50_000), None).unwrap();
+        store.forget_visits(50_000).unwrap();
+        assert_eq!(["site", "page", "visit"].map(|table| count(&store, table)), [1, 1, 1]);
+        store.forget_visits(50_001).unwrap();
+        assert_eq!(["site", "page", "visit"].map(|table| count(&store, table)), [0, 0, 0]);
+    }
+
+    #[test]
+    fn the_familys_time_is_the_servers_and_goes_with_the_family() {
+        let (mut store, [_, mia, _]) = family();
+        assert_eq!(store.time_zones().unwrap(), [(0, ZONE.to_string())]);
+        let writes = store.conn.total_changes();
+        store.take_time_zones(&[(0, ZONE.into())]).unwrap();
+        assert_eq!(store.conn.total_changes(), writes);
+        let two = [(0, ZONE.to_string()), (5, "Europe/Paris".to_string())];
+        store.take_time_zones(&two).unwrap();
+        for bad in [vec![], vec![(1, ZONE.to_string())], vec![two[0].clone(), two[0].clone()]] {
+            assert!(matches!(store.take_time_zones(&bad), Err(Error::BadAnswer)));
+        }
+        assert_eq!(store.time_zones().unwrap(), two);
+        store.set_clock_ahead_ms(-40).unwrap();
+        assert_eq!(store.clock_ahead_ms().unwrap(), -40);
+        store.keep_visit(&visit(mia, None, 1), None).unwrap();
+        store.leave().unwrap();
+        assert_eq!((store.time_zones().unwrap().len(), store.clock_ahead_ms().unwrap(), count(&store, "site"), count(&store, "visit")), (0, 0, 0, 0));
+    }
+}

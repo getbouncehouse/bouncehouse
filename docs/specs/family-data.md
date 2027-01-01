@@ -1,6 +1,6 @@
 # Family data
 
-> - Families, joining and syncing people are built, on the server and on computers. History and limits are under `## Future`.
+> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history; sending and reading it, and limits, are under `## Future`.
 > - Owns what a family's computers and server store about its people, devices, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
@@ -102,23 +102,9 @@ Source of truth: `spawn` and `check` in `app/src-tauri/src/family/mod.rs`; `take
 - **Must limit a family's waiting requests, and its emails in a day**, so that a child asking again and again cannot fill an inbox.
 - **Must let the adult choose whether a child clicks their name or shows a card.** A card is a QR code, printed or shown on the adult's phone. It is not a secret: it works only on a computer of the family. A new one stops the old on each computer at its next sync.
 
-## Future
+## Time
 
-**Scope: family-data** — in order. These are the direction, and change as each is designed.
-
-1. **History**: recording visits, sending them, a child's view of their own, and an adult's on their phone.
-2. **Activities**, with the retro player as their first user, and saves kept by site.
-3. **Limits**: allowed sites, daily limits, candy and veggies, and asking to visit.
-4. **Supervised sessions**, started from an adult's phone.
-5. **A yearly summary** of what each child played, made while its visits last.
-6. **The key to a child's history held by the family**, and not by us.
-7. **Time zones that change over time**, for a family who travels ("Time").
-
-In these tables a category is 1 for candy and 2 for veggies, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
-
-### Time
-
-Built with history, and used by everything after it. Only moments and lengths are stored with what happened. Days and hours are worked out when they are asked for, from the family's time zones.
+Only moments and lengths are stored with what happened. Days and hours are worked out when they are asked for, from the family's time zones.
 
 | Kind | What it is | Comes from |
 |---|---|---|
@@ -133,25 +119,109 @@ CREATE TABLE time_zone (                         -- where the family was, from e
 );
 ```
 
-- **Must show one time zone, as one setting, at first.** The list has one row, from the computer that starts the family. Only an adult changes it, on their phone, never a computer's own setting (rationale). A change replaces its name, so every day and hour shown changes, past ones too.
-- **Must read the time zone from the list everywhere**, as if it had many rows, so that a later step can let an adult say where the family was and when. Nothing recorded is rewritten then either.
+- **Must take the family's time zone from the computer that starts it**, and never from one that joins later, or from a computer's own setting after that (rationale). A name the server doesn't know is UTC.
+- Reserved: **must read the time zone from the list everywhere**, as if it had many rows, for the **family-data** scope under `## Future`: it has one. Nothing recorded is rewritten when it has more.
 - **Never store a day or an hour with what happened.**
 - **Must count a visit toward the day it started in.** One ends at the family's midnight, so only changing the time zone later can leave one across two days.
-- **Must spread a visit's time evenly from its start to its last moment** in a report by hour.
 - **Must add up every moment with the same date as one day.** A family flying west just after midnight is back in the day before, and what was played in it still counts.
-- **Must send the server's time and the whole list in each sync answer.** A computer keeps both, and how far its own clock is from the server's, for when it has no internet.
+- **Must send the server's time and the whole list in each sync answer**, and in the one that finishes joining. A computer keeps both, and how far its own clock is from the server's, for when it has no internet.
 - **Must measure a moment from the last server time by a timer that counts sleep**, while the app runs. A length never includes sleep. After a restart with no internet, the computer's clock is trusted until the next sync (rationale).
 - **Never correct a moment already stored.**
+- **Must use the computer's own clock and date outside a family**, for titles and looks. In one, they use the family's.
 
-Titles and looks use the computer's own clock and date until this is built.
+Source of truth: `Clock` and `Zones` in `crates/bounce-history/src/time.rs`; `Time` in `app/src-tauri/src/time.rs`; `time` in `server/worker/family.ts`.
 
-### Sites and activities
+## Sites
 
 A **site** is what an adult allows, limits and sees time on. It is named by its root domain: `games.poki.com` is on `poki.com`.
 
 - **Must group subdomains under one site by the [Public Suffix List](https://publicsuffix.org/)**, private section included: on `github.io`, each person's subdomain is its own site. A host with no root domain, such as an IP address, is its own.
 - **Must keep a short list of exceptions in the app**: `scratch.mit.edu` and `classroom.google.com` are sites of their own, and `youtu.be` is `youtube.com`.
 - **Must let the computer pick the site**, and send it with each page: the server will not always be able to read the URL.
+
+Source of truth: `site_of` in `crates/bounce-history/src/site.rs`.
+
+## History
+
+Only a child of a family has history. A **visit** is a child on one page, from when its address shows until it changes. The computer it happened on is the only one that writes it, so nothing merges (rationale). Nothing is sent anywhere yet ("Keeping history on the server").
+
+- **Never record an adult**, on their computer either. Before a computer joins a family it records nobody, since nobody has said who is a child.
+- **Must keep the full URL and title**, so that an adult can see patterns inside a site and give a child room to explore.
+- **Must take the address and title from the webview**, never from a script in the page, and only of an `http` or `https` page.
+- **Must remove secrets from a URL before storing it**: everything after `#`, sign-in parameters and tracking tags. Searches and video IDs stay. Of a sign-in page, only the site is kept, and no title.
+- **Must count time while a page is on screen, and pause after 1 minute with no input and no sound.** While another window has focus, only sound counts. A stick resting off center is not input. An address that changes by itself is not either, but someone new in a pane, and the toolbar's address and arrows, are.
+- **Must end a visit** when no pane shows its page to that child any more, the day ends, the computer sleeps, or nothing has counted for 10 minutes. It ends at the moment it last counted, even if the app learns of the sleep only on waking. One under a second is not kept.
+- **Must begin a new visit when time next counts on a page whose visit has ended**, not when the computer wakes: a lid opened and left alone is no visit.
+- **Must count a child in two panes once.** A child may take both, one for a friend, each with a controller. An hour of that is an hour:
+
+| The two panes show | What is recorded |
+|---|---|
+| The same page | One visit, which counts while either pane does |
+| Two pages of one site | Two visits; of the panes that would count, only the one used last does |
+| Two sites | Two visits, each counting its own time; `unshared_ms` goes to the one that has counted longest without a break |
+
+- **Must delete a visit after 13 months**, then a page and a site that nothing names.
+- **Must credit the mouse and the keyboard to the pane with the keyboard**: the system says only how long ago they were used. A controller counts for the panes it is routed to.
+- **Never log a URL or a title.**
+
+On each computer:
+
+```sql
+CREATE TABLE site (
+  id INTEGER PRIMARY KEY,
+  domain TEXT NOT NULL UNIQUE
+);
+CREATE TABLE page (
+  id INTEGER PRIMARY KEY,
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  site_id INTEGER NOT NULL REFERENCES site (id),
+  url TEXT, title TEXT
+);
+CREATE UNIQUE INDEX page_once ON page (site_id, person_id, ifnull(url, ''));
+CREATE TABLE visit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,          -- never used twice
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  started_ms INTEGER NOT NULL,
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  last_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL, unshared_ms INTEGER NOT NULL,
+  sent_ms INTEGER NOT NULL DEFAULT 0,            -- the active_ms the server has
+  CHECK (unshared_ms BETWEEN 0 AND active_ms),
+  CHECK (active_ms <= last_ms - started_ms)
+);
+CREATE INDEX visit_time ON visit (person_id, started_ms);
+CREATE INDEX visit_page ON visit (page_id);
+CREATE INDEX visit_unsent ON visit (id) WHERE active_ms > sent_ms;
+```
+
+Two visits of one child may start in the same millisecond, as in two panes at midnight, so the computer's number tells them apart. `last_ms` is `started_ms` and the length since.
+
+Every total is a sum over visits: `active_ms` for a site, `unshared_ms` for a day. Two children playing together are visits that overlap.
+
+Reserved: `sent_ms` and its index, by which the **family-data** scope under `## Future` sends.
+
+Source of truth: `Recorder` in `crates/bounce-history/src/recorder.rs`, and its tests, which run each rule on a test clock; `Page` in `crates/bounce-history/src/page.rs`; `tick` in `app/src-tauri/src/history.rs`; `keep_visit` in `crates/bounce-store/src/history.rs`.
+
+## Future
+
+**Scope: family-data** — in order. These are the direction, and change as each is designed.
+
+1. **History**: sending visits, a child's view of their own, an adult's on their phone, and the time zone setting.
+2. **Activities**, with the retro player as their first user, and saves kept by site.
+3. **Limits**: allowed sites, daily limits, candy and veggies, and asking to visit.
+4. **Supervised sessions**, started from an adult's phone.
+5. **A yearly summary** of what each child played, made while its visits last.
+6. **The key to a child's history held by the family**, and not by us.
+7. **Time zones that change over time**, for a family who travels ("Changing the time zone").
+
+In these tables a category is 1 for candy and 2 for veggies, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
+
+### Changing the time zone
+
+- **Must let only an adult change it**, on their phone, as one setting at first. A change replaces the name of the list's one row, so every day and hour shown changes, past ones too.
+- **Must let an adult say where the family was and when**, as a later step: the list then has more rows.
+
+### Activities
+
 - **May allow one path of a site**, for hosts that put everyone under one address. Its time still counts toward the site.
 - **Must keep saves apart by origin and path inside a site.** Grouping never lets one subdomain read another's.
 
@@ -184,30 +254,13 @@ CREATE TABLE activity (
 
 - **Never delete time or saves because a site is no longer allowed.** The time was spent, and the saves return if it is allowed again.
 
-### History
+### Keeping history on the server
 
-Ready to build, the recorder first. Only a child of a family has history. A **visit** is a child on one page, from when its address shows until it changes. The computer it happened on is the only one that writes it, so nothing merges: that computer keeps raising the visit's time, and the server keeps the larger (rationale).
+Ready to build. The computer keeps raising a visit's time, and the server keeps the larger.
 
-- **Never record an adult**, on their computer either. Before a computer joins a family it records nobody, since nobody has said who is a child.
-- **Must keep the full URL and title**, so that an adult can see patterns inside a site and give a child room to explore.
-- **Must take the address and title from the webview**, never from a script in the page, and only of an `http` or `https` page.
-- **Must remove secrets from a URL before storing it**: everything after `#`, sign-in parameters and tracking tags. Searches and video IDs stay. Of a sign-in page, only the site is kept.
-- **Must count time while a page is on screen, and pause after 1 minute with no input and no sound.** While another window has focus, only sound counts. A stick resting off center is not input.
-- **Must end a visit** when no pane shows its page to that child any more, the day ends, the computer sleeps, or nothing has counted for 10 minutes. It ends at the moment it last counted, even if the app learns of the sleep only on waking. One under a second is not kept.
-- **Must begin a new visit when time next counts on a page whose visit has ended**, not when the computer wakes: a lid opened and left alone is no visit.
-- **Must count a child in two panes once.** A child may take both, one for a friend, each with a controller. An hour of that is an hour:
-
-| The two panes show | What is recorded |
-|---|---|
-| The same page | One visit, which counts while either pane does |
-| Two pages of one site | Two visits; only the pane used last counts |
-| Two sites | Two visits, each counting its own time; `unshared_ms` leaves out what the other was already counting |
-
-- **Must delete a visit after 13 months**, then a page and a site that nothing names. The server does so on a timer, for a family that has stopped syncing too.
+- **Must delete a visit after 13 months there too**, then a page and a site that nothing names, on a timer, for a family that has stopped syncing.
 - **Must show a child their own history**, the same pages and times an adult sees, and tell them there, from the first visit, that an adult can see it. They cannot delete it, and looking at it uses none of their time.
 - **Must warn an adult who picks clicking a name** that a sibling can then see that child's history.
-
-On the server:
 
 ```sql
 CREATE TABLE history_key (
@@ -247,39 +300,6 @@ CREATE TABLE visit (
 CREATE INDEX visit_page ON visit (page_id);
 ```
 
-On each computer, where nothing is sealed:
-
-```sql
-CREATE TABLE site (
-  id INTEGER PRIMARY KEY,
-  domain TEXT NOT NULL UNIQUE
-);
-CREATE TABLE page (
-  id INTEGER PRIMARY KEY,
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  site_id INTEGER NOT NULL REFERENCES site (id),
-  url TEXT, title TEXT
-);
-CREATE UNIQUE INDEX page_once ON page (site_id, person_id, ifnull(url, ''));
-CREATE TABLE visit (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,          -- never used twice
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  started_ms INTEGER NOT NULL,
-  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
-  last_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL, unshared_ms INTEGER NOT NULL,
-  sent_ms INTEGER NOT NULL DEFAULT 0,            -- the active_ms the server has
-  CHECK (unshared_ms BETWEEN 0 AND active_ms),
-  CHECK (active_ms <= last_ms - started_ms)
-);
-CREATE INDEX visit_time ON visit (person_id, started_ms);
-CREATE INDEX visit_page ON visit (page_id);
-CREATE INDEX visit_unsent ON visit (id) WHERE active_ms > sent_ms;
-```
-
-Two visits of one child may start in the same millisecond, as in two panes at midnight, so the computer's number tells them apart. `last_ms` is `started_ms` and the length since.
-
-Every total is a sum over visits: `active_ms` for a site, `unshared_ms` for a day. Two children playing together are visits that overlap.
-
 ### Sending and reading history
 
 | Call | From | What it does |
@@ -295,6 +315,7 @@ Every total is a sum over visits: `active_ms` for a site, `unshared_ms` for a da
 - **Must accept and drop a visit the server won't keep**, of someone removed or an adult, or past 13 months, so that it never blocks the rest.
 - **Must name a person by the family's number, a site by its domain and a page by its URL.** Each copy numbers sites and pages for itself.
 - **Must take `from` and `to` as the family's dates**, both included.
+- **Must spread a visit's time evenly from its start to its last moment** in a report by hour.
 - **Must page through visits by their whole key**, never by start time alone, which would skip one of two that started together.
 - **Never keep on a computer what another one recorded.** With no internet a child sees what happened on this one.
 
@@ -366,4 +387,4 @@ CREATE TABLE pass (
 - **A computer with no camera**, for a child with a card. Proposed: the adult's phone scans the computer's screen, and the adult taps who is playing.
 - **How adult settings open offline**, when no adult is signed in on a child's computer.
 - **A video watched with its sound off**, which has no input and no sound. Proposed: a playing video counts as sound.
-- **Whether macOS reports the sound a game makes itself**, with Web Audio, and not through a media element. To be measured before the recorder is built.
+- **Whether macOS reports the sound a game makes itself**, with Web Audio, and not through a media element. `scripts/sound-check.swift` measures it. Until then the recorder takes what WebKit says.

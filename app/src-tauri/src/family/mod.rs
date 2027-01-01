@@ -466,7 +466,7 @@ fn joined(setup: &Setup, finished: server::Finished) -> Result<Joined, String> {
         Whose::New(at) => by_key(&setup.choices.children.get(at)?.player_key),
     };
     let keep = setup.keep.iter().map(|(here, whose)| Some((*here, person(*whose)?))).collect::<Option<_>>();
-    Ok(Joined { membership: finished.membership, keep: keep.ok_or("the server's answer leaves someone out")?, people: finished.people })
+    Ok(Joined { membership: finished.membership, keep: keep.ok_or("the server's answer leaves someone out")?, people: finished.people, zones: finished.zones })
 }
 
 /// Asks until the server answers, however long that takes: it may have made
@@ -486,9 +486,9 @@ async fn finish<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>, setup: Setup
         };
         let taken = match answer {
             Ok(mut finished) => {
-                let names = std::mem::take(&mut finished.not_invited);
+                let (names, heard) = (std::mem::take(&mut finished.not_invited), finished.heard.clone());
                 let _alone = shared.families.syncing.lock().await;
-                joined(&setup, finished).and_then(|joined| crate::join_family(&app, &shared, &joined)).map(|()| names).map_err(Failure::Local)
+                joined(&setup, finished).and_then(|joined| crate::join_family(&app, &shared, &joined, &heard)).map(|()| names).map_err(Failure::Local)
             }
             Err(e) => Err(e),
         };
@@ -572,9 +572,13 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
         (Err(e), _) | (_, Err(e)) => return log(&format!("family: no sync: {e}")),
     };
     match server.sync(&token, membership.family, &looks).await {
-        Ok((name, people)) => {
+        Ok(server::Synced { name, people, zones, heard }) => {
             if let Err(e) = crate::take_people(app, shared, &name, &people, &looks) {
                 log(&format!("family: a sync was not taken: {e}"));
+            }
+            let mut store = lock(&shared.storage.store);
+            if let Err(e) = store.take_time_zones(&zones).and_then(|()| shared.storage.time.heard(&mut store, &heard)) {
+                log(&format!("family: the time was not taken: {e}"));
             }
         }
         // The one answer that erases the family here.
@@ -775,7 +779,7 @@ mod tests {
         let again: Setup = serde_json::from_str(&serde_json::to_string(&setup).unwrap()).unwrap();
         // Two children of one name are told apart by their keys, whatever the order.
         let keys = [&again.choices.children[1].player_key, &again.choices.children[0].player_key];
-        let finished = |people| server::Finished { membership: bounce_store::Membership { family: 3, device: 4 }, you: 1, people, not_invited: vec![] };
+        let finished = |people| server::Finished { membership: bounce_store::Membership { family: 3, device: 4 }, you: 1, people, not_invited: vec![], zones: vec![], heard: crate::time::Heard { server_ms: 0, asked_ms: 0, answered_ms: 0 } };
         let answer = finished(vec![person(8, keys[0]), person(9, keys[1])]);
         assert_eq!(joined(&again, answer).unwrap().keep, [(5, 8), (6, 2), (7, 1)]);
         assert!(joined(&again, finished(vec![])).is_err());

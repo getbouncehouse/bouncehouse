@@ -91,6 +91,14 @@ function person(value: unknown): NewPerson {
   const one = object(value);
   return { playerKey: bytes(one.playerKey, 16), name: nameOf(one.name), ...look(one) };
 }
+/** A time zone as this server knows it. UTC for one it doesn't, so that a computer still joins: an adult can change it. */
+function timeZone(value: unknown): string {
+  try {
+    return new Intl.DateTimeFormat('en', { timeZone: words(value, 64) }).resolvedOptions().timeZone;
+  } catch {
+    return 'UTC';
+  }
+}
 const systemOf = (value: Body) => ({ os: words(value.os, 80), version: words(value.version, 40) });
 const id = (c: Ctx) => number(Number(c.req.param('id')));
 
@@ -321,6 +329,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       children,
       changed,
       known,
+      timeZone: timeZone(input.timeZone),
     });
     if (answer.state === 'changed' || answer.state === 'full') {
       // Not joined after all, so the adult can match again.

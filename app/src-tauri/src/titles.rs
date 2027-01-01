@@ -47,7 +47,7 @@ struct Session {
     /// When play time was last counted, and last written.
     counted: Instant,
     flushed: Instant,
-    /// The local day the unwritten time belongs to.
+    /// The day the unwritten time belongs to.
     day: i64,
     /// The whole minutes left when the toolbar was last told.
     shown_minutes: Option<i64>,
@@ -63,11 +63,6 @@ pub struct Titles {
     /// Set for the rest of the run once the play-time counter stopped: no
     /// limit applies and no time is counted.
     stopped: AtomicBool,
-}
-
-/// The local date play time is counted under, as days since 1970-01-01.
-fn today() -> i64 {
-    chrono::Local::now().date_naive().signed_duration_since(chrono::NaiveDate::default()).num_days()
 }
 
 fn minutes(ms: Option<u32>) -> Option<i64> {
@@ -186,7 +181,7 @@ impl Titles {
     /// Play time a person has had with a title today: written, plus counted
     /// in any pane and not yet written.
     fn title_played(&self, storage: &Storage, app: i64, id: &str, person: i64) -> Result<i64, Error> {
-        let day = today();
+        let day = storage.time.today();
         let written = lock(&storage.store).played_ms(app, id, person, day)?;
         let sessions = self.counted();
         let live: i64 = sessions.iter().flatten().filter(|s| s.app == app && s.id == id && s.person == person && s.day == day).map(|s| s.title_ms).sum();
@@ -194,7 +189,7 @@ impl Titles {
     }
 
     fn category_played(&self, storage: &Storage, person: i64, category: Category) -> Result<i64, Error> {
-        let day = today();
+        let day = storage.time.today();
         let written = lock(&storage.store).category_played_ms(person, day, category)?;
         let sessions = self.counted();
         let live: i64 = sessions.iter().flatten().filter(|s| s.person == person && s.category == category && s.day == day).map(|s| s.category_ms).sum();
@@ -274,7 +269,7 @@ impl Titles {
             category_ms: 0,
             counted: now,
             flushed: now,
-            day: today(),
+            day: storage.time.today(),
             shown_minutes: remaining.map(|ms| ms / 60_000),
         });
         Ok(status(id, Some(&title), remaining))
@@ -535,7 +530,7 @@ fn reload_stopped<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
 fn tick<R: Runtime>(handle: &AppHandle<R>, shared: &Shared) {
     let storage = &shared.storage;
     let titles = &shared.titles;
-    let day = today();
+    let day = storage.time.today();
     {
         let mut sessions = titles.counted();
         for session in sessions.iter_mut().flatten() {
@@ -640,7 +635,7 @@ mod tests {
         titles.end(&storage, Pane::Left);
         assert!(titles.pane_summary(&storage, Pane::Left, Some(app)).playing.is_none());
 
-        lock(&storage.store).add_play_time(app, "rom", person, today(), 60_000).unwrap();
+        lock(&storage.store).add_play_time(app, "rom", person, storage.time.today(), 60_000).unwrap();
         let (reply, ask) = titles.request(&storage, Pane::Left, app, person, "rom", "Game").unwrap();
         assert_eq!((reply["remainingMs"].as_i64(), ask), (Some(0), false));
         assert!(titles.play(&storage, Pane::Left, app, person, Some("rom")).is_err());
@@ -657,7 +652,7 @@ mod tests {
     fn the_lesser_of_a_titles_limit_and_its_categorys_is_what_is_left() {
         let (storage, dir, app, person) = storage();
         let titles = Titles::default();
-        let day = today();
+        let day = storage.time.today();
         {
             let mut store = lock(&storage.store);
             store.allow_title(app, "rom", "Game", None, Some(30 * 60_000)).unwrap();
@@ -689,9 +684,9 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         titles.page_left(&storage, Pane::Left);
         let store = lock(&storage.store);
-        let written = store.played_ms(app, "rom", person, today()).unwrap();
+        let written = store.played_ms(app, "rom", person, storage.time.today()).unwrap();
         assert!(written >= 30, "{written}");
-        assert_eq!(store.category_played_ms(person, today(), Category::Candy).unwrap(), written);
+        assert_eq!(store.category_played_ms(person, storage.time.today(), Category::Candy).unwrap(), written);
         drop(store);
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
@@ -706,20 +701,20 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         titles.stop_counting(&storage);
         // What was counted before the stop is kept.
-        let before = lock(&storage.store).played_ms(app, "rom", person, today()).unwrap();
+        let before = lock(&storage.store).played_ms(app, "rom", person, storage.time.today()).unwrap();
         assert!(before >= 30, "{before}");
         assert_eq!(titles.get(&storage, app, person, "rom").unwrap()["remainingMs"], json!(null));
 
         // A title with no time left today plays, with no limit, and its time is not written.
-        lock(&storage.store).add_play_time(app, "rom", person, today(), 60_000).unwrap();
+        lock(&storage.store).add_play_time(app, "rom", person, storage.time.today(), 60_000).unwrap();
         assert_eq!(titles.request(&storage, Pane::Left, app, person, "rom", "Game").unwrap().0["remainingMs"], json!(null));
         assert_eq!(titles.play(&storage, Pane::Left, app, person, Some("rom")).unwrap()["remainingMs"], json!(null));
         assert_eq!(titles.pane_summary(&storage, Pane::Left, Some(app)).playing.unwrap().remaining_ms, None);
         std::thread::sleep(Duration::from_millis(30));
         titles.page_left(&storage, Pane::Left);
         let store = lock(&storage.store);
-        assert_eq!(store.played_ms(app, "rom", person, today()).unwrap(), before + 60_000);
-        assert_eq!(store.category_played_ms(person, today(), Category::Candy).unwrap(), before);
+        assert_eq!(store.played_ms(app, "rom", person, storage.time.today()).unwrap(), before + 60_000);
+        assert_eq!(store.category_played_ms(person, storage.time.today(), Category::Candy).unwrap(), before);
         drop(store);
         // A title no parent allowed is still refused.
         assert!(titles.play(&storage, Pane::Left, app, person, Some("other")).is_err());
@@ -759,8 +754,8 @@ mod tests {
         titles.end(&storage, Pane::Left);
         titles.end(&storage, Pane::Right);
         let store = lock(&storage.store);
-        let (a, b) = (store.played_ms(app, "a", person, today()).unwrap(), store.played_ms(app, "b", person, today()).unwrap());
-        let candy = store.category_played_ms(person, today(), Category::Candy).unwrap();
+        let (a, b) = (store.played_ms(app, "a", person, storage.time.today()).unwrap(), store.played_ms(app, "b", person, storage.time.today()).unwrap());
+        let candy = store.category_played_ms(person, storage.time.today(), Category::Candy).unwrap();
         // Each title counts its own time, but candy counts the overlap once.
         assert!(a >= 50 && b >= 50, "{a} {b}");
         assert!(candy < a + b && candy >= a, "{candy} {a} {b}");

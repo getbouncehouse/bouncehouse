@@ -5,6 +5,7 @@
 
 mod categories;
 mod family;
+mod history;
 mod json;
 mod scope;
 mod titles;
@@ -287,6 +288,7 @@ CREATE TABLE this_device (
   name TEXT NOT NULL, split TEXT,
   default_category INTEGER NOT NULL DEFAULT 1 CHECK (default_category IN (1, 2)),
   joining TEXT,                           -- what an adult chose, until the server has answered
+  clock_ahead_ms INTEGER NOT NULL DEFAULT 0,  -- the server's clock past this computer's, when last heard
   CHECK ((family_id IS NULL) = (device_id IS NULL))
 );
 CREATE TABLE person (                     -- the same person on every computer of a family
@@ -370,10 +372,39 @@ CREATE TABLE category_limit (
   category INTEGER PRIMARY KEY CHECK (category IN (1, 2)),
   daily_limit_ms INTEGER NOT NULL
 );
+CREATE TABLE time_zone (                  -- where the family was, from each moment until the next
+  from_ms INTEGER PRIMARY KEY,            -- the first is 0
+  name TEXT NOT NULL
+);
+CREATE TABLE site (
+  id INTEGER PRIMARY KEY,
+  domain TEXT NOT NULL UNIQUE
+);
+CREATE TABLE page (
+  id INTEGER PRIMARY KEY,
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  site_id INTEGER NOT NULL REFERENCES site (id),
+  url TEXT, title TEXT                    -- a NULL url is the site's sign-in pages
+);
+CREATE UNIQUE INDEX page_once ON page (site_id, person_id, ifnull(url, ''));
+CREATE INDEX page_person ON page (person_id);  -- for removing a person
+CREATE TABLE visit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,   -- never used twice: the server knows a visit by it
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  started_ms INTEGER NOT NULL,
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  last_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL, unshared_ms INTEGER NOT NULL,
+  sent_ms INTEGER NOT NULL DEFAULT 0,     -- the active_ms the server has
+  CHECK (unshared_ms BETWEEN 0 AND active_ms),
+  CHECK (active_ms <= last_ms - started_ms)
+);
+CREATE INDEX visit_time ON visit (person_id, started_ms);
+CREATE INDEX visit_page ON visit (page_id);
+CREATE INDEX visit_unsent ON visit (id) WHERE active_ms > sent_ms;
 ";
 /// What `user_version` says of a store with these tables. Until 1.0 a store
 /// of any other version is not opened, and none is migrated.
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 /// How many panes there are, numbered from 1 in the store.
 const PANES: i64 = 4;
 
@@ -480,8 +511,9 @@ impl Store {
     }
 
     /// Changes a person's nickname, color or avatar, or changes nothing. In a
-    /// family an adult's phone changes the nickname.
-    pub fn edit_person(&mut self, id: i64, edit: PersonEdit<'_>) -> Result<()> {
+    /// family an adult's phone changes the nickname. It is `now_ms`, by the
+    /// family's clock.
+    pub fn edit_person(&mut self, id: i64, edit: PersonEdit<'_>, now_ms: i64) -> Result<()> {
         let nickname = edit.nickname.map(normalize_nickname).transpose()?;
         let color = edit.color.map(color_number).transpose()?;
         if let Some(avatar) = edit.avatar {
@@ -495,7 +527,7 @@ impl Store {
         let changed = self.conn.execute(
             "UPDATE person SET nickname = COALESCE(?2, nickname), color = COALESCE(?3, color), avatar = COALESCE(?4, avatar),
                last_changed_ms = iif(?5, max(?6, last_changed_ms + 1), last_changed_ms) WHERE id = ?1",
-            params![id, nickname, color, edit.avatar, look, now_ms()],
+            params![id, nickname, color, edit.avatar, look, now_ms],
         )?;
         if changed == 0 { Err(Error::NoSuchPerson) } else { Ok(()) }
     }
@@ -743,7 +775,7 @@ mod tests {
         assert_ne!(a.player_key, b.player_key);
         assert_eq!((b.nickname.as_str(), b.color.as_str(), b.avatar.as_str()), ("Player 2", COLORS[1], AVATARS[1]));
         // A look someone already chose is skipped, and so is a name.
-        store.edit_person(a.id, PersonEdit { nickname: Some("Player 3"), color: Some(COLORS[2]), avatar: Some(AVATARS[3]) }).unwrap();
+        store.edit_person(a.id, PersonEdit { nickname: Some("Player 3"), color: Some(COLORS[2]), avatar: Some(AVATARS[3]) }, now_ms()).unwrap();
         let c = store.add_person().unwrap();
         assert_eq!((c.nickname.as_str(), c.color.as_str(), c.avatar.as_str()), ("Player 4", COLORS[0], AVATARS[0]));
         assert_eq!(store.people().unwrap().iter().map(|p| p.id).collect::<Vec<_>>(), [a.id, b.id, c.id]);
@@ -796,14 +828,14 @@ mod tests {
     #[test]
     fn a_person_changes_nickname_color_and_avatar() {
         let (mut store, _, a, b) = store();
-        store.edit_person(a.id, PersonEdit { color: Some("#00FF7f"), ..Default::default() }).unwrap();
-        store.edit_person(a.id, PersonEdit { avatar: Some("👩🏽‍🚀"), ..Default::default() }).unwrap();
-        store.edit_person(a.id, PersonEdit { nickname: Some("  Sam  "), ..Default::default() }).unwrap();
+        store.edit_person(a.id, PersonEdit { color: Some("#00FF7f"), ..Default::default() }, now_ms()).unwrap();
+        store.edit_person(a.id, PersonEdit { avatar: Some("👩🏽‍🚀"), ..Default::default() }, now_ms()).unwrap();
+        store.edit_person(a.id, PersonEdit { nickname: Some("  Sam  "), ..Default::default() }, now_ms()).unwrap();
         let now = &store.people().unwrap()[0];
         assert_eq!((now.nickname.as_str(), now.color.as_str(), now.avatar.as_str()), ("Sam", "#00ff7f", "👩🏽‍🚀"));
         assert_eq!(now.webview_id, a.webview_id);
         assert_eq!(store.people().unwrap()[1], b);
-        let edit = |store: &mut Store, edit| store.edit_person(a.id, edit);
+        let edit = |store: &mut Store, edit| store.edit_person(a.id, edit, now_ms());
         assert!(matches!(edit(&mut store, PersonEdit { color: Some("red"), ..Default::default() }), Err(Error::BadColor)));
         assert!(matches!(edit(&mut store, PersonEdit { avatar: Some("ab"), ..Default::default() }), Err(Error::BadAvatar)));
         assert!(matches!(edit(&mut store, PersonEdit { nickname: Some("  "), ..Default::default() }), Err(Error::BadNickname)));
@@ -811,7 +843,7 @@ mod tests {
         // A bad part changes nothing, the good parts beside it included.
         assert!(matches!(edit(&mut store, PersonEdit { nickname: Some(&long), avatar: Some("a"), ..Default::default() }), Err(Error::BadNickname)));
         assert_eq!(store.people().unwrap()[0].avatar, "👩🏽‍🚀");
-        assert!(matches!(store.edit_person(99, PersonEdit { avatar: Some("a"), ..Default::default() }), Err(Error::NoSuchPerson)));
+        assert!(matches!(store.edit_person(99, PersonEdit { avatar: Some("a"), ..Default::default() }, 1), Err(Error::NoSuchPerson)));
     }
 
     #[test]

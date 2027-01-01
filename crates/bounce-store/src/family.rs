@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, Transaction, params};
 
+use crate::history::{set_zones, sweep};
 use crate::{Error, Result, Store, check_avatar, insert_person, normalize_nickname, now_ms, random_key};
 
 /// The family this computer is in, and its number there.
@@ -39,6 +40,8 @@ pub struct Joined {
     /// Whose each profile kept was: this computer's number for its person, and
     /// the family's. Every other profile here is deleted.
     pub keep: Vec<(i64, i64)>,
+    /// The family's time zones, each from a moment.
+    pub zones: Vec<(i64, String)>,
 }
 
 /// What tells an adult whose a profile was.
@@ -97,6 +100,7 @@ impl Store {
         take(&tx, &joined.people, &HashMap::new())?;
         tx.execute("UPDATE pane SET person_id = NULL", [])?;
         tx.execute("DELETE FROM site_tally", [])?;
+        set_zones(&tx, &joined.zones)?;
         tx.execute(
             "UPDATE this_device SET family_id = ?1, device_id = ?2, joining = NULL",
             [joined.membership.family, joined.membership.device],
@@ -163,10 +167,10 @@ impl Store {
     /// disk.
     pub fn leave(&mut self) -> Result<()> {
         let tx = self.conn.transaction()?;
-        // With each person go their entries, their play time and their tally.
+        // With each person go their entries, their play time, their tally and their visits.
         tx.execute_batch(
-            "DELETE FROM person; DELETE FROM app; DELETE FROM category_limit;
-             UPDATE this_device SET family_id = NULL, device_id = NULL, joining = NULL, default_category = 1;",
+            "DELETE FROM person; DELETE FROM app; DELETE FROM category_limit; DELETE FROM site; DELETE FROM time_zone;
+             UPDATE this_device SET family_id = NULL, device_id = NULL, joining = NULL, default_category = 1, clock_ahead_ms = 0;",
         )?;
         tx.execute("UPDATE this_device SET name = ?1", [&self.system_name])?;
         let pilot = insert_person(&tx, random_key())?;
@@ -247,6 +251,7 @@ fn take(tx: &Transaction<'_>, people: &[FamilyPerson], sent: &HashMap<i64, i64>)
     };
     for (id, _) in here.iter().filter(|(_, family)| family.is_none_or(|family| !listed.contains(&family))) {
         tx.execute("DELETE FROM person WHERE id = ?1", [id])?;
+        sweep(tx)?;
     }
     // A card moves with its code, which two rows may not share even for a moment.
     tx.execute("UPDATE person SET card_code = NULL", [])?;
@@ -328,7 +333,7 @@ mod tests {
         save(&mut store, &app, Owner::Shared, "\"all\"");
         store.set_joining(Some("choices")).unwrap();
         let membership = Membership { family: 7, device: 1 };
-        store.join(&Joined { membership, people: family(), keep: vec![(ids[0], 1), (ids[1], 2)] }).unwrap();
+        store.join(&Joined { membership, people: family(), keep: vec![(ids[0], 1), (ids[1], 2)], zones: vec![(0, "UTC".into())] }).unwrap();
         (store, app, ids)
     }
 
@@ -377,7 +382,7 @@ mod tests {
             (family(), vec![(id, 9)]),
             (family(), vec![(id, 1), (id, 2)]),
         ] {
-            assert!(matches!(store.join(&Joined { membership, people, keep }), Err(Error::BadAnswer)));
+            assert!(matches!(store.join(&Joined { membership, people, keep, zones: vec![(0, "UTC".into())] }), Err(Error::BadAnswer)));
         }
         assert_eq!(store.people().unwrap(), before);
         assert_eq!(store.membership().unwrap(), None);
@@ -420,7 +425,7 @@ mod tests {
     #[test]
     fn a_look_changed_while_a_sync_was_out_is_kept_for_the_next() {
         let (mut store, _, ids) = joined();
-        let frog = |store: &mut Store| store.edit_person(ids[0], PersonEdit { avatar: Some("🐸"), ..Default::default() }).unwrap();
+        let frog = |store: &mut Store| store.edit_person(ids[0], PersonEdit { avatar: Some("🐸"), ..Default::default() }, now_ms()).unwrap();
         let sent = store.looks().unwrap();
         frog(&mut store);
         store.take_people("PC", &family(), &sent).unwrap();
@@ -437,7 +442,7 @@ mod tests {
         let (mut store, _, ids) = joined();
         assert!(matches!(store.add_person(), Err(Error::OnThePhone)));
         assert!(matches!(store.set_kid_safe(ids[0], false), Err(Error::OnThePhone)));
-        assert!(matches!(store.edit_person(ids[0], PersonEdit { nickname: Some("X"), ..Default::default() }), Err(Error::OnThePhone)));
+        assert!(matches!(store.edit_person(ids[0], PersonEdit { nickname: Some("X"), ..Default::default() }, now_ms()), Err(Error::OnThePhone)));
         // Nor is anyone's browsing tallied any more.
         store.tally(ids[0], "poki.com", 1_000).unwrap();
         assert_eq!(store.hint(ids[0]).unwrap().sites, []);

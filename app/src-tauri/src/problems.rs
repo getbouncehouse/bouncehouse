@@ -17,9 +17,9 @@ pub const ISSUES: &str = "github.com/getbouncehouse/bouncehouse/issues";
 /// The variable that forces failures: a comma-separated list of `FORCEABLE`.
 pub const FORCE_VAR: &str = "BOUNCEHOUSE_FAIL";
 /// What `FORCE_VAR` may name.
-pub const FORCEABLE: [&str; 18] = [
+pub const FORCEABLE: [&str; 19] = [
     "store", "profile-left", "profile-right", "profile-third", "profile-fourth", "pane-left", "pane-right", "pane-third", "pane-fourth", "pads",
-    "pads-panic", "play-time", "kid-safe", "update", "toolbar", "webview", "window", "crash",
+    "pads-panic", "play-time", "history", "kid-safe", "update", "toolbar", "webview", "window", "crash",
 ];
 const LOG_FILE: &str = "bouncehouse.log";
 /// A log over this many bytes is moved aside to `bouncehouse.old.log` before the next line.
@@ -38,6 +38,8 @@ pub enum Code {
     Pads,
     #[serde(rename = "BH-PLAY-TIME")]
     PlayTime,
+    #[serde(rename = "BH-HISTORY")]
+    History,
     #[serde(rename = "BH-KID-SAFE")]
     KidSafe,
     #[serde(rename = "BH-UPDATE")]
@@ -56,8 +58,8 @@ pub enum Code {
 
 impl Code {
     #[cfg(test)]
-    pub const ALL: [Code; 12] =
-        [Code::StoreOpen, Code::ProfileOpen, Code::PaneOpen, Code::Pads, Code::PlayTime, Code::KidSafe, Code::Update, Code::Toolbar, Code::Webview, Code::Window, Code::Start, Code::Crash];
+    pub const ALL: [Code; 13] =
+        [Code::StoreOpen, Code::ProfileOpen, Code::PaneOpen, Code::Pads, Code::PlayTime, Code::History, Code::KidSafe, Code::Update, Code::Toolbar, Code::Webview, Code::Window, Code::Start, Code::Crash];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -66,6 +68,7 @@ impl Code {
             Code::PaneOpen => "BH-PANE-OPEN",
             Code::Pads => "BH-PADS",
             Code::PlayTime => "BH-PLAY-TIME",
+            Code::History => "BH-HISTORY",
             Code::KidSafe => "BH-KID-SAFE",
             Code::Update => "BH-UPDATE",
             Code::Toolbar => "BH-TOOLBAR",
@@ -97,6 +100,10 @@ impl Code {
             Code::PlayTime => (
                 "Daily play-time limits are off.".into(),
                 "Bounce House stopped counting play time, so games aren't stopped when their time is up until it is opened again. Games still play, and progress still saves.",
+            ),
+            Code::History => (
+                "Children's history isn't being kept.".into(),
+                "Bounce House stopped keeping the sites children visit, until it is opened again. What was kept before is still there, and everything else still works.",
             ),
             Code::KidSafe => (
                 "Web pages can't open.".into(),

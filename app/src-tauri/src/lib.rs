@@ -8,11 +8,13 @@ mod alert;
 mod controller_identity;
 mod family;
 mod gamepad;
+mod history;
 #[cfg(any(windows, target_os = "macos"))]
 mod kidsafe;
 mod native;
 mod problems;
 mod storage;
+mod time;
 mod titles;
 mod updates;
 
@@ -70,6 +72,7 @@ pub struct Shared {
     screens: Mutex<(bool, Option<Instant>)>,
     storage: storage::Storage,
     titles: titles::Titles,
+    history: history::History,
     updates: updates::Updates,
     families: family::Families,
     /// What isn't working this run: one per code and pane.
@@ -104,6 +107,7 @@ impl Shared {
             screens: Mutex::new((false, None)),
             storage,
             titles: titles::Titles::default(),
+            history: history::History::default(),
             updates: updates::Updates::default(),
             families: family::Families::default(),
             problems: Mutex::new(Vec::new()),
@@ -124,22 +128,26 @@ impl Shared {
         problems.push(problem);
     }
 
-    /// A pane's webview closed: its page counts no more play time, and the
+    /// A pane's webview closed: its page counts no more time, and the
     /// toolbar shows no address for it until another page loads there.
     fn page_gone(&self, pane: Pane) {
         self.titles.page_left(&self.storage, pane);
         lock(&self.urls)[pane.index()].clear();
+        history::look(self, pane);
     }
 
     /// A pane's webview says its address is `url`, with or without a new
     /// document. True if that is news.
     fn page_at(&self, pane: Pane, url: &Url) -> bool {
-        let shown = &mut lock(&self.urls)[pane.index()];
-        let news = shown != url.as_str();
-        if news {
+        {
+            let shown = &mut lock(&self.urls)[pane.index()];
+            if shown == url.as_str() {
+                return false;
+            }
             *shown = url.to_string();
         }
-        news
+        history::look(self, pane);
+        true
     }
 
     /// A pane opened, on its own profile or a temporary one: what was wrong
@@ -532,18 +540,20 @@ fn set_pointer<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pa
 }
 
 #[tauri::command]
-fn navigate<R: Runtime>(app: AppHandle<R>, pane: String, address: String) -> Result<(), String> {
+fn navigate<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, address: String) -> Result<(), String> {
     let pane = parse_pane(&pane)?;
     let url = bounce_core::address_to_url(&address).map_err(|e| e.to_string())?;
     let url = Url::parse(&url).map_err(|e| e.to_string())?;
     let webview = app.get_webview(pane.label()).ok_or("pane is not open")?;
+    history::used(&shared, pane);
     webview.navigate(url).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn pane_history<R: Runtime>(app: AppHandle<R>, pane: String, action: String) -> Result<(), String> {
+fn pane_history<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, action: String) -> Result<(), String> {
     let pane = parse_pane(&pane)?;
     let webview = app.get_webview(pane.label()).ok_or("pane is not open")?;
+    history::used(&shared, pane);
     let script = match action.as_str() {
         "back" => "history.back()",
         "forward" => "history.forward()",
@@ -836,9 +846,12 @@ fn sites_on_screen<R: Runtime>(app: &AppHandle<R>, shared: &Shared) -> std::coll
 
 /// Takes the family the server put this computer in. Every pane then asks who
 /// is playing, and no page of someone who was deleted stays open.
-fn join_family<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, joined: &bounce_store::Joined) -> Result<(), String> {
+fn join_family<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, joined: &bounce_store::Joined, heard: &time::Heard) -> Result<(), String> {
     let _one_at_a_time = lock(&shared.storage.switching);
-    lock(&shared.storage.store).join(joined).map_err(|e| e.to_string())?;
+    let mut store = lock(&shared.storage.store);
+    store.join(joined).map_err(|e| e.to_string())?;
+    shared.storage.time.heard(&mut store, heard).map_err(|e| e.to_string())?;
+    drop(store);
     replace_panes(app, shared, |_| true);
     Ok(())
 }
@@ -865,6 +878,7 @@ fn take_people<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, name: &str,
 fn leave_family<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) -> Result<(), String> {
     let _one_at_a_time = lock(&shared.storage.switching);
     lock(&shared.storage.store).leave().map_err(|e| e.to_string())?;
+    shared.storage.time.forget();
     *lock(&shared.was_at) = Default::default();
     replace_panes(app, shared, |_| true);
     Ok(())
@@ -1164,6 +1178,7 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
             shared
         }
     });
+    shared.history.set_own_pages(own_pages(app.handle()));
     app.manage(shared.clone());
     if forced("crash").is_err() {
         panic!("forced by {}=crash", problems::FORCE_VAR);
@@ -1173,6 +1188,7 @@ fn setup<R: Runtime>(app: &tauri::App<R>) {
     }
     gamepad::spawn(app.handle().clone(), shared.clone());
     titles::spawn(app.handle().clone(), shared.clone());
+    history::spawn(app.handle().clone(), shared.clone());
     family::spawn(app.handle().clone(), shared.clone());
     updates::spawn(app.handle().clone(), shared);
 }
@@ -1254,6 +1270,7 @@ pub fn run() {
     match built {
         Ok(app) => app.run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                history::stop_at_exit(app);
                 updates::install_at_exit(app);
             }
         }),

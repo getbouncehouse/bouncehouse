@@ -16,6 +16,7 @@ tauri-build = { version = "~2.8", features = [] }
 
 [dependencies]
 bounce-core.workspace = true
+bounce-history.workspace = true
 bounce-input.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -35,8 +36,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio = { version = "1", features = ["macros", "sync", "time"] }
 # This computer's token, in the system's keychain.
 keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native"] }
-# The local date play time is counted under: docs/specs/titles.md.
+# The local date play time is counted under outside a family: docs/specs/titles.md.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# The time zone a new family starts with.
+iana-time-zone = "0.1"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 bounce-kidsafe.workspace = true
@@ -45,7 +48,7 @@ bounce-kidsafe.workspace = true
 # The versions Tauri itself builds against: PlatformWebview hands out their types.
 webview2-com = "0.39"
 windows-core = "0.62"
-windows = { version = "0.62", features = ["Gaming_Input", "Win32_System_LibraryLoader"] }
+windows = { version = "0.62", features = ["Gaming_Input", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_WindowsProgramming", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 sha2 = "0.11"
 tauri-plugin-single-instance = "2.5"
 
@@ -55,8 +58,9 @@ dispatch2 = "0.3"
 # A proxy for each pane: docs/specs/kid-safe.md.
 tauri = { version = "~2.13", features = ["macos-proxy"] }
 objc2 = "0.6"
+block2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSCell", "NSControl", "NSCursor", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageCell", "NSImageView", "NSResponder", "NSScreen", "NSView", "NSWindow", "objc2-core-graphics"] }
 objc2-core-foundation = "0.3"
-objc2-core-graphics = { version = "0.3", features = ["CGEvent", "CGEventTypes"] }
+objc2-core-graphics = { version = "0.3", features = ["CGEvent", "CGEventSource", "CGEventTypes"] }
 objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSBundle", "NSDictionary"] }
-objc2-web-kit = { version = "0.3", features = ["objc2-app-kit", "WKWebView", "WKUserContentController", "WKUserScript"] }
+objc2-web-kit = { version = "0.3", features = ["block2", "objc2-app-kit", "WKWebView", "WKUserContentController", "WKUserScript"] }
