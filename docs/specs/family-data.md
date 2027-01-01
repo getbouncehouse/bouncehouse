@@ -427,6 +427,7 @@ Source of truth: `instead_of` and `apply` in `app/src-tauri/src/blocked.rs`; `op
 - **Must make a yes open the page**, whatever rules cover it. When blocks do, the phone names them all, not only the winner, and offers two answers:
   - **This page alone**: an activity of the child's own, named after the site, gains it, and their own block on exactly this page is removed. Nothing is narrower, so it opens. **Never offer it for a blocked sign-in page that a block on a path covers**: only its host was kept, which is wider.
   - **Remove the blocks**, all of them, for whoever each is for. In Playroom the place the adult picks is added to an activity too, or no rule would name the page.
+- **Must answer yes for this page alone when no block an ask met is left**, in Adventure: an ask does not hear of a block made after it, which may cover the page.
 - **Must otherwise put what is allowed in an activity of its own**, named after the site, for that child unless the adult picks every child. Another page of the site, for the same children, joins it. **May add a place to the activity the child was in** only when the adult picks so (rationale).
 
 ```sql

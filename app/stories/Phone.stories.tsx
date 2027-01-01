@@ -266,15 +266,20 @@ export const AnswerForASignInPage: Story = {
   },
 };
 
-/** The block went after Mia asked: the page opens, so nothing here says it stays blocked. */
+/** The block went after Mia asked. Another may cover the page since, so a yes names the page, and a no doesn't say it is blocked. */
 export const AskNothingBlocksNow: Story = {
   parameters: { asks: [{ ...pastBlocks, blocks: [] }] },
   play: async (context) => {
     sent.mockClear();
-    await expect(await context.canvas.findByText('What blocked it when Mia asked is gone.')).toBeVisible();
+    await expect(await context.canvas.findByText(/^What blocked it when Mia asked is gone/)).toBeVisible();
     await expect(context.canvas.queryByRole('button', { name: /^Keep/ })).toBeNull();
-    await press(context, 'Allow');
-    await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/2', yes);
+    await press(context, 'Allow this page');
+    await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/2', { ...yes, alone: true });
+    await press(context, 'Tell Mia no');
+    await expect(sent).toHaveBeenCalledWith('POST', '/api/family/asks/2', { yes: false, message: null });
+    await press(context, 'More choices', 'Allow this page');
+    await expect(sent).toHaveBeenLastCalledWith('POST', '/api/family/asks/2', { ...yes, alone: true });
+    await press(context, 'Tell Mia no and say why', 'Back', 'Back');
   },
 };
 
