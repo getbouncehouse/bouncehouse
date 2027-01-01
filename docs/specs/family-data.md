@@ -416,7 +416,7 @@ Source of truth: `instead_of` and `apply` in `app/src-tauri/src/blocked.rs`; `op
 
 `POST /api/computer/asks` sends the page, the activity the child is in and every block that covers the page, which the computer works out. No adult sees it yet.
 
-- **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing, and names the blocks there are now. An unanswered one ends after 7 days.
+- **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing, and names the blocks there are now. Each ask is deleted after 7 days, and its page if nothing else names it, by the same alarm as a visit.
 
 ```sql
 CREATE TABLE ask (
