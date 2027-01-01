@@ -62,6 +62,20 @@ export interface HistoryPage {
   here: boolean;
 }
 
+/** A page a child was kept from, as server/worker/history.ts tells of it. */
+export interface HistoryBlocked {
+  blockedMs: number;
+  deviceId: number;
+  blockedId: number;
+  site: string;
+  url: string | null;
+  /** 1: in no activity. 2: a block. 3: kid safe. */
+  reason: 1 | 2 | 3;
+  times: number;
+  /** The activity they were in. */
+  activity: string | null;
+}
+
 export interface PaneState {
   url: string;
   /** Who is in this pane. Null while it asks who is playing. */
@@ -78,6 +92,8 @@ export interface PaneState {
   request: string | null;
   /** The title this pane's page is playing: its category, its own daily limit and its category's, and what is left today of whichever is less. */
   playing: { name: string; category: CategoryChoice; ownLimitMs: number | null; categoryLimitMs: number | null; remainingMs: number | null } | null;
+  /** Whether the child here starred this page. Null: there is nothing to star. */
+  starred: boolean | null;
   /** Whether this pane is on a temporary profile, its own having failed to open. */
   temporary: boolean;
   /** The adult's profile this pane, with nobody in it, is asking to open: what its QR code holds once the server has said, or why it didn't open. */
@@ -209,6 +225,12 @@ export const finishJoining = (chosen: Chosen) => invoke<void>('finish_joining', 
 export const checkFamily = () => invoke<void>('check_family');
 /** The history of the child in a pane. */
 export const readHistory = (pane: PaneName, before: unknown = null) => invoke<HistoryPage>('read_history', { pane, before });
+/** What the child in a pane was kept from, newest first. */
+export const readBlocked = (pane: PaneName, before: unknown = null) => invoke<{ blocked: HistoryBlocked[]; before: unknown }>('read_blocked', { pane, before });
+/** Stars the page in a pane for the child there, or takes its star away. */
+export const starPage = (pane: PaneName, isStarred: boolean) => invoke<void>('star_page', { pane, isStarred });
+/** Puts a pane back on its start page. */
+export const openStart = (pane: PaneName) => invoke<void>('open_start', { pane });
 /** Asks the family's admins to add someone: an adult has an address. */
 export const requestPerson = (name: string, email: string | null) => invoke<void>('request_person', { name, email });
 /** Asks for an adult's profile in a pane, which their phone opens. */

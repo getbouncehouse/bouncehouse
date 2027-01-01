@@ -10,6 +10,7 @@ use bounce_core::Pane;
 use bounce_history::Page;
 use bounce_rules::Answer;
 use bounce_store::{BlockedPage, Reason};
+use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, Url, Webview};
 
 use crate::problems::{lock, log, read};
@@ -119,6 +120,11 @@ pub fn shows(shared: &Shared, pane: Pane, url: &Url) {
     *activity = directory.rules(pane).and_then(|(_, rules)| rules.activity_at(*activity, url));
 }
 
+/// The child in a pane opens one of their activities.
+pub fn enter(shared: &Shared, pane: Pane, activity: i64) {
+    lock(&shared.blocking.panes)[pane.index()].activity = Some(activity);
+}
+
 /// A pane's webview closed.
 pub fn left(shared: &Shared, pane: Pane) {
     lock(&shared.blocking.panes)[pane.index()] = InPane::default();
@@ -149,10 +155,9 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
     for pane in Pane::ALL {
         let Ok(url) = Url::parse(&urls[pane.index()]) else { continue };
         if let Some((site, why)) = parts(&own, &url) {
-            if ![UNNAMED, BLOCK].contains(&why.as_str()) {
-                continue;
-            }
+            let ours = [UNNAMED, BLOCK].contains(&why.as_str());
             match refusal(shared, &own, pane, &site).map(said) {
+                _ if !ours => {}
                 None => show(app, pane, site, false),
                 // Blocked still, and no longer for what the page says.
                 Some(now) if now != why => page(&own, &site, now).into_iter().for_each(|page| show(app, pane, page, false)),
@@ -160,6 +165,13 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
             }
         } else if let Some(page) = instead_of(app, shared, pane, &url) {
             show(app, pane, page, false);
+        }
+        // The start page and the blocked page show what there is now.
+        if url.origin() == own.origin()
+            && let Some(webview) = app.get_webview(pane.label())
+            && let Ok(own) = serde_json::to_string(own.as_str())
+        {
+            let _ = webview.eval(format!("if(location.href.startsWith({own}))window.__bouncehouseRefresh?.()"));
         }
     }
 }
@@ -189,10 +201,33 @@ pub fn about<R: Runtime>(webview: &Webview<R>, shared: &Shared) -> Option<About>
     Some(About { person, page: Page::blocked_at(&site)?, activity, blocks, message })
 }
 
-/// What an adult wrote to the child about the page a pane's blocked page is about.
+/// What the blocked page tells the child.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Told {
+    /// What an adult wrote with the block.
+    message: Option<String>,
+    /// Whether the child asked for it this week, and what became of that.
+    asked: Option<Asked>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Asked {
+    /// None: no adult has answered.
+    is_allowed: Option<bool>,
+    message: Option<String>,
+}
+
+/// What a pane's blocked page tells of the page it is about.
 #[tauri::command]
-pub fn blocked_message<R: Runtime>(webview: Webview<R>, shared: tauri::State<'_, Arc<Shared>>) -> Option<String> {
-    about(&webview, &shared)?.message
+pub fn blocked_page<R: Runtime>(webview: Webview<R>, shared: tauri::State<'_, Arc<Shared>>) -> Option<Told> {
+    let About { page, message, .. } = about(&webview, &shared)?;
+    let since_ms = shared.storage.time.now().moment_ms - crate::history::ASKS_KEPT_MS;
+    let directory = read(&shared.storage.directory);
+    let asks = &directory.wishes(Pane::from_label(webview.label())?)?.asks;
+    let asked = asks.iter().find(|ask| ask.page == page && ask.asked_ms > since_ms);
+    Some(Told { message, asked: asked.map(|ask| Asked { is_allowed: ask.is_allowed, message: ask.message.clone() }) })
 }
 
 #[cfg(test)]

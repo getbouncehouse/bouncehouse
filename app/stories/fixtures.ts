@@ -11,7 +11,7 @@ export const START = 'tauri://localhost/padtest.html';
 export const RETRO = 'https://retro.bouncehou.se/';
 
 export function pane(person: number | null, over: Partial<PaneState> = {}): PaneState {
-  return { url: START, person, app: null, offered: false, origin: null, category: null, request: null, playing: null, temporary: false, opening: null, ...over };
+  return { url: START, person, app: null, offered: false, origin: null, category: null, request: null, playing: null, starred: null, temporary: false, opening: null, ...over };
 }
 
 /** A page in the retro player, which saves here, in the default category. */

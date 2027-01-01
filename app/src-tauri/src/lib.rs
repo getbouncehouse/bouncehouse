@@ -14,6 +14,7 @@ mod history;
 mod kidsafe;
 mod native;
 mod problems;
+mod start;
 mod storage;
 mod time;
 mod titles;
@@ -179,6 +180,8 @@ struct PaneState {
     titles: titles::PaneTitles,
     /// Whether this pane is on a temporary profile, its own having failed to open.
     temporary: bool,
+    /// Whether the child here starred this page. None: there is nothing to star.
+    starred: Option<bool>,
     /// The adult's profile this pane, with nobody in it, is asking to open.
     opening: Option<family::Opening>,
 }
@@ -230,7 +233,7 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
         let url = urls[pane.index()].clone();
         let app = shared.storage.app_at(&url);
         let titles = shared.titles.pane_summary(&shared.storage, pane, app);
-        PaneState { summary: shared.storage.pane_summary(pane, &url), titles, url, temporary: temporary[pane.index()], opening: shared.families.opening(pane) }
+        PaneState { summary: shared.storage.pane_summary(pane, &url), titles, starred: start::starred(shared, pane, &url), url, temporary: temporary[pane.index()], opening: shared.families.opening(pane) }
     };
     let [left, right, third, fourth] = Pane::ALL.map(state);
     let problems = lock(&shared.problems).clone();
@@ -1249,7 +1252,12 @@ pub fn run() {
         family::check_family,
         family::read_history,
         family::ask_for_page,
-        blocked::blocked_message,
+        family::read_blocked,
+        blocked::blocked_page,
+        start::start_page,
+        start::open_activity,
+        start::open_start,
+        start::star_page,
         updates::approve_update,
         updates::restart_to_update
     ]);

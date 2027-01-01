@@ -19,6 +19,8 @@ const TICK: Duration = Duration::from_secs(1);
 /// How often the time of an open visit is written. One that ended is written at once.
 const KEEP_EVERY_MS: i64 = 15_000;
 const DAY_MS: i64 = 86_400_000;
+/// As long as the server keeps an ask.
+pub const ASKS_KEPT_MS: i64 = 7 * DAY_MS;
 /// 13 months, so that a year can be compared with the one before.
 const KEPT_MS: i64 = 396 * DAY_MS;
 
@@ -155,7 +157,8 @@ fn tick<R: Runtime>(app: &AppHandle<R>, shared: &Shared, since: &mut Since) {
     }
     if since.forgot.is_none_or(|at| awake - at >= DAY_MS) {
         since.forgot = Some(awake);
-        if let Err(e) = lock(&shared.storage.store).forget_visits(now.moment_ms - KEPT_MS) {
+        let mut store = lock(&shared.storage.store);
+        if let Err(e) = store.forget_visits(now.moment_ms - KEPT_MS).and_then(|()| store.forget_asks(now.moment_ms - ASKS_KEPT_MS)) {
             log(&format!("history: old visits were not forgotten: {e}"));
         }
     }

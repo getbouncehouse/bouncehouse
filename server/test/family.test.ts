@@ -628,3 +628,26 @@ test('an adult reads what was blocked, and moves a child to Playroom with what t
   expect((body.people as { id: number; mode: number | null }[]).find(({ id }) => id === miaId)!.mode).toBe(1);
   expect(body.rules.activities).toMatchObject([{ name: 'Poki', children: [miaId] }]);
 });
+
+test('a computer stars a page for a child, and reads what was blocked for them', async () => {
+  const server = await start();
+  const { pc, familyId, danaId, miaId } = await family(server);
+  const star = (change: object) =>
+    pc.send('POST', 'favorites', { familyId, personId: miaId, site: 'poki.com', url: 'https://poki.com/en', title: 'Poki', isStarred: true, ...change });
+  expect((await star({})).status).toBe(200);
+  expect((await star({ url: 'javascript:alert(1)' })).status).toBe(400);
+  expect((await star({ isStarred: 1 })).status).toBe(400);
+  expect((await star({ personId: danaId })).status).toBe(404);
+  const { rules } = (await pc.sync(familyId)).body;
+  expect(rules).toMatchObject({ favorites: [{ personId: miaId, url: 'https://poki.com/en', title: 'Poki' }], asks: [] });
+  expect((await star({ isStarred: false })).status).toBe(200);
+  expect((await pc.sync(familyId, [], rules.version)).body.rules.favorites).toEqual([]);
+
+  const blocked = { id: 1, personId: miaId, blockedMs: Date.now(), site: 'roblox.com', url: 'https://roblox.com/', activityId: null, reason: 1, blockId: null, times: 1 };
+  await pc.send('POST', 'blocked', { familyId, blocked: [blocked] });
+  const read = (personId: number, before: unknown = null) => pc.send('POST', 'blocked/read', { familyId, personId, before });
+  const { body } = await read(miaId);
+  expect(body).toMatchObject({ blocked: [{ url: 'https://roblox.com/', reason: 1 }], before: null });
+  expect((await read(miaId, body.blocked[0])).body.blocked).toEqual([]);
+  expect((await read(danaId)).status).toBe(404);
+});

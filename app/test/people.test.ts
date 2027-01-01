@@ -4,7 +4,7 @@ import { chipTitle, nicknameEdit, panePerson, panesOn, sharesPerson } from '../s
 
 const fox: PersonSummary = { id: 1, nickname: 'Player 1', color: '#e2552d', avatar: '🦊', opens: 'click', hasHistory: false };
 const frog: PersonSummary = { id: 2, nickname: 'Sam', color: '#2d7be2', avatar: '🐸', opens: 'click', hasHistory: false };
-const pane = (person: number | null): PaneState => ({ url: '', person, app: null, offered: false, origin: null, temporary: false, opening: null, category: null, request: null, playing: null });
+const pane = (person: number | null): PaneState => ({ url: '', person, app: null, offered: false, origin: null, temporary: false, starred: null, opening: null, category: null, request: null, playing: null });
 const state = (left: number | null, right: number | null): ToolbarState => ({ pads: [], people: [fox, frog], left: pane(left), right: pane(right), third: pane(1), fourth: pane(1), split: 'cols2', screens: false, saving: true, problems: [], update: null, family: { joined: false, step: 'none' }, categories: { default: 'candy', limits: { candy: null, veggies: null } } });
 
 describe('who is in a pane', () => {

@@ -4,7 +4,7 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
 import { emit } from '@tauri-apps/api/event';
 import { expect, fn, waitFor, within } from 'storybook/test';
-import type { HistoryPage, PersonSummary, ToolbarState } from '../src/api';
+import type { HistoryBlocked, HistoryPage, PersonSummary, ToolbarState } from '../src/api';
 import { Toolbar } from '../src/Toolbar';
 import toolbarCss from '../src/toolbar.css?inline';
 import familyCss from '../src/family/family.css?inline';
@@ -483,3 +483,54 @@ export const JoiningFailedHere: Story = { parameters: backend({ state: household
 export const AlmostThere: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'finishing', waiting: true } }) }) };
 export const InvitationNotSent: Story = { parameters: backend({ state: household({ family: { joined: true, step: 'notInvited', names: ['Alex'] } }) }) };
 export const LeftTheFamily: Story = { parameters: backend({ state: household({ family: { joined: false, step: 'left' } }) }) };
+
+const poki = 'https://poki.com/en/g/tetris';
+const playing = (starred: boolean | null) => {
+  const state = joined();
+  return { ...state, right: { ...state.right, url: poki, starred } };
+};
+
+/** A child in Adventure stars the page they are on. */
+export const StarAPage: Story = {
+  parameters: backend({ state: playing(false) }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Star this page' }));
+    await expect(await canvas.findByRole('button', { name: 'Take away the star' })).toHaveAttribute('aria-pressed', 'true');
+  },
+};
+
+export const StarWithoutTheInternet: Story = {
+  parameters: backend({ state: playing(false), failures: { star_page: 'Can’t reach Bounce House. Check the internet and try again.' } }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Star this page' }));
+    await expect(await canvas.findByTitle(/Can’t reach Bounce House/)).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Star this page' })).toBeEnabled();
+  },
+};
+
+/** In Playroom there is no star, as it would open nothing. The way back to the start page is there in both. */
+export const NoStarInPlayroom: Story = {
+  parameters: backend({ state: playing(null) }),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByTitle('Start page'));
+    await expect(canvas.queryByRole('button', { name: /star/i })).toBeNull();
+  },
+};
+
+const was = (n: number, over: Partial<HistoryBlocked>): HistoryBlocked =>
+  ({ blockedId: n, deviceId: 1, blockedMs: Date.now() - n * 60_000, site: 'roblox.com', url: 'https://www.roblox.com/home', reason: 2, times: 1, activity: null, ...over });
+
+/** A child sees what was blocked for them, as an adult does. */
+export const WhatWasBlocked: Story = {
+  parameters: backend({
+    state: joined(),
+    history: [history({ visits: [] })],
+    blocked: [was(1, { reason: 1, site: 'google.com', url: 'https://accounts.google.com/', activity: 'Poki', times: 3 }), was(2, {}), was(3, { reason: 3, site: 'casino.example', url: 'https://casino.example/' })],
+  }),
+  play: async (context) => {
+    await openHistory(context);
+    await context.userEvent.click(await context.canvas.findByRole('button', { name: 'What was blocked' }));
+    await expect(await context.canvas.findByRole('region', { name: 'By Kid safe' })).toHaveTextContent('casino.example');
+    await expect(context.canvas.getByRole('region', { name: 'By your family' })).toHaveTextContent('from Poki · 3 times');
+  },
+};

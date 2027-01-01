@@ -31,7 +31,7 @@ pnpm build       # build an installer for this machine
 - **`crates/bounce-history/`** — History's rules, with no webview and no store: a page's site, what of its URL is kept, the family's time, and the recorder that turns what the panes show into visits. No Tauri.
 - **`crates/bounce-rules/`** — What a child may open: their mode, activities and blocks, and the one matcher of places. No Tauri and no store.
 - **`crates/bounce-store/`** — The local store behind `window.bounce`: the family it is in, its people and their profiles, who is in each pane, apps and their entries in SQLite, with the limits and URL scopes, and the children's history. No Tauri.
-- **`app/`** — The trusted toolbar and screens panel (`app/src/`), the controller-check page panes open on (`app/padtest.html`), the page in place of a blocked site (`app/blocked.html`) and the storage check (`app/storagetest.html`).
+- **`app/`** — The trusted toolbar and screens panel (`app/src/`), the start page panes open on, with the controller check (`app/padtest.html`), the page in place of a blocked site (`app/blocked.html`) and the storage check (`app/storagetest.html`).
   - `app/src-tauri/` — The Tauri app: the window and its webviews, the commands, the gilrs device reader, the storage bridge, joining and syncing a family, the problem report and its native message box, the updater, kid safe's proxy, and the scripts panes run: `shim/gamepad.js`, `shim/pointer.js` and `shim/bounce.js`.
 - **`retro/`** — The retro player: a static site that plays a player's own game files on emulator cores, which `pnpm -C retro cores` fetches.
 - **`server/`** — Parent accounts and families: the pages an adult's phone opens (`server/src/`), and the Cloudflare Worker and per-family Durable Object behind them (`server/worker/`).
@@ -56,7 +56,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 - **`docs/specs/titles.md`** — `bounce.titles`: allowing an app's titles one by one, candy and veggies, daily play time, and stopping a page whose time is up.
 - **`docs/specs/retro.md`** — The retro player: its cores and their licenses, games and saves, controllers.
 - **`docs/specs/accounts.md`** — Parent sign-in at `bouncehou.se`: one account per address, what may share the address, and deploying. Read before adding a route.
-- **`docs/specs/family-data.md`** — Families: who is in one, joining a computer, syncing people, adults and invitations, and what person, profile, user and player mean; the family's time, sites, and children's history, recorded, kept and read; Playroom and Adventure's modes, places, rules, blocked pages and asks, and an adult's answers; and ahead, a child's screens, and limits. Read before changing the local store or the server's tables.
+- **`docs/specs/family-data.md`** — Families: who is in one, joining a computer, syncing people, adults and invitations, and what person, profile, user and player mean; the family's time, sites, and children's history, recorded, kept and read; Playroom and Adventure's modes, places, rules, blocked pages, asks and a child's start page; and ahead, limits. Read before changing the local store or the server's tables.
 - **`docs/specs/build.md`** — Targets and minimum OS versions, what CI runs and produces, and the identifiers a release must keep.
 - **`docs/specs/release.md`** — The release checklist, signing, the update manifest, and how an installed app updates itself.
 

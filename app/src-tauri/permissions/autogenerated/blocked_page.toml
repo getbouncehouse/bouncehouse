@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-blocked-page"
+description = "Enables the blocked_page command without any pre-configured scope."
+commands.allow = ["blocked_page"]
+
+[[permission]]
+identifier = "deny-blocked-page"
+description = "Denies the blocked_page command without any pre-configured scope."
+commands.deny = ["blocked_page"]

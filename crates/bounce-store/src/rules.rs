@@ -1,20 +1,45 @@
 //! What the family's children may open, as the server last gave it: the
-//! activities and the blocks. Only an adult's phone writes them.
+//! activities and the blocks, which only an adult's phone writes, and with them
+//! what the children starred and asked for.
 //! Contract: docs/specs/family-data.md -> "Playroom and Adventure".
 
 use std::collections::{HashMap, HashSet};
 
+use bounce_history::Page;
 use bounce_rules::{Activity, Block, Place, Rules};
 use rusqlite::params;
 
+use crate::history::{page_of, sweep};
 use crate::{Result, Store};
 
 /// Every rule of the family, as the server gives them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FamilyRules {
     pub version: i64,
     pub activities: Vec<FamilyActivity>,
     pub blocks: Vec<FamilyBlock>,
+    /// By the family's number for the child.
+    pub favorites: Vec<(i64, Favorite)>,
+    pub asks: Vec<(i64, Ask)>,
+}
+
+/// A page a child starred.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Favorite {
+    pub page: Page,
+    pub title: Option<String>,
+}
+
+/// A page a child asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    pub id: i64,
+    pub page: Page,
+    pub asked_ms: i64,
+    /// `None`: no adult has answered.
+    pub is_allowed: Option<bool>,
+    /// What the adult wrote with a no.
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +110,21 @@ impl Store {
                 params![id, person, place, message],
             )?;
         }
+        tx.execute_batch("DELETE FROM favorite; DELETE FROM ask;")?;
+        for (person, Favorite { page, title }) in &rules.favorites {
+            let Some(&person) = here.get(person) else { continue };
+            let page = page_of(&tx, person, page, title.as_deref())?;
+            tx.execute("INSERT INTO favorite (person_id, page_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING", [person, page])?;
+        }
+        for (person, Ask { id, page, asked_ms, is_allowed, message }) in &rules.asks {
+            let Some(&person) = here.get(person) else { continue };
+            let page = page_of(&tx, person, page, None)?;
+            tx.execute(
+                "INSERT INTO ask (id, person_id, page_id, asked_ms, is_allowed, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, person, page, asked_ms, is_allowed, message],
+            )?;
+        }
+        sweep(&tx)?;
         tx.execute("UPDATE this_device SET rules_version = ?1", [rules.version])?;
         tx.commit()?;
         Ok(())
@@ -114,6 +154,38 @@ impl Store {
             blocks.extend(Place::parse(&place).map(|place| Block { id, place, message, is_own }));
         }
         Ok(Rules { activities, blocks })
+    }
+
+    /// The pages a child starred, by name.
+    pub fn favorites(&self, person: i64) -> Result<Vec<Favorite>> {
+        let mut query = self.conn.prepare(
+            "SELECT domain, url, title FROM favorite JOIN page ON page.id = page_id JOIN site ON site.id = site_id
+             WHERE favorite.person_id = ?1 ORDER BY ifnull(title, domain) COLLATE NOCASE, page.id",
+        )?;
+        let rows = query.query_map([person], |r| Ok(Favorite { page: Page { site: r.get(0)?, url: r.get(1)? }, title: r.get(2)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The pages a child asked for, newest first.
+    pub fn asks(&self, person: i64) -> Result<Vec<Ask>> {
+        let mut query = self.conn.prepare(
+            "SELECT ask.id, domain, url, asked_ms, is_allowed, message FROM ask JOIN page ON page.id = page_id JOIN site ON site.id = site_id
+             WHERE ask.person_id = ?1 ORDER BY ask.id DESC",
+        )?;
+        let rows = query.query_map([person], |r| {
+            Ok(Ask { id: r.get(0)?, page: Page { site: r.get(1)?, url: r.get(2)? }, asked_ms: r.get(3)?, is_allowed: r.get(4)?, message: r.get(5)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Forgets each ask made before a moment, with the page only it named.
+    pub fn forget_asks(&mut self, before_ms: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if tx.execute("DELETE FROM ask WHERE asked_ms < ?1", [before_ms])? > 0 {
+            sweep(&tx)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -158,6 +230,7 @@ mod tests {
             version: 4,
             activities: vec![activity(1, "a.example", None), activity(2, "b.example", Some(vec![2])), activity(3, "c.example", Some(vec![])), activity(4, "d.example", Some(vec![9, 3]))],
             blocks: vec![block(1, None, "x.example"), block(2, Some(3), "y.example"), block(3, Some(9), "z.example")],
+            ..Default::default()
         };
         store.take_rules(&rules).unwrap();
         assert_eq!(store.rules_version().unwrap(), 4);
@@ -170,13 +243,13 @@ mod tests {
     #[test]
     fn rules_are_taken_whole_and_one_that_stays_is_the_same_one() {
         let (mut store, [_, mia, _]) = family();
-        let first = FamilyRules { version: 1, activities: vec![activity(1, "a.example", None), activity(2, "b.example", None)], blocks: vec![block(1, None, "x.example"), block(2, None, "y.example")] };
+        let first = FamilyRules { version: 1, activities: vec![activity(1, "a.example", None), activity(2, "b.example", None)], blocks: vec![block(1, None, "x.example"), block(2, None, "y.example")], ..Default::default() };
         store.take_rules(&first).unwrap();
         store.conn.execute_batch(
             "INSERT INTO site (id, domain) VALUES (1, 'x.example'); INSERT INTO page (id, person_id, site_id) SELECT 1, id, 1 FROM person WHERE family_person_id = 2;
              INSERT INTO blocked (person_id, blocked_ms, page_id, activity_id, block_id, reason, times) SELECT person_id, 1, 1, activity.id, activity.id, 2, 1 FROM page JOIN activity;",
         ).unwrap();
-        store.take_rules(&FamilyRules { version: 2, activities: vec![activity(2, "c.example", None)], blocks: vec![block(2, None, "z.example")] }).unwrap();
+        store.take_rules(&FamilyRules { version: 2, activities: vec![activity(2, "c.example", None)], blocks: vec![block(2, None, "z.example")], ..Default::default() }).unwrap();
         let rules = store.rules(mia).unwrap();
         assert_eq!((names(&rules), &rules.activities[0].places), ((vec![("A2", false)], vec![("B2", false)]), &vec![Place::parse("c.example").unwrap()]));
         let named: Vec<(Option<i64>, Option<i64>)> = store.conn.prepare("SELECT activity_id, block_id FROM blocked ORDER BY id").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
@@ -188,7 +261,7 @@ mod tests {
         let (mut store, [_, mia, _]) = family();
         let mut odd = activity(1, "a.example", None);
         odd.places.insert(0, "a b".into());
-        store.take_rules(&FamilyRules { version: 1, activities: vec![odd], blocks: vec![block(1, None, "ftp://x"), block(2, None, "x.example")] }).unwrap();
+        store.take_rules(&FamilyRules { version: 1, activities: vec![odd], blocks: vec![block(1, None, "ftp://x"), block(2, None, "x.example")], ..Default::default() }).unwrap();
         let rules = store.rules(mia).unwrap();
         assert_eq!((rules.activities[0].places.len(), names(&rules).1), (1, vec![("B2", false)]));
     }
@@ -196,12 +269,36 @@ mod tests {
     #[test]
     fn the_rules_go_with_the_family_and_a_childs_own_with_the_child() {
         let (mut store, [_, mia, _]) = family();
-        store.take_rules(&FamilyRules { version: 3, activities: vec![activity(1, "a.example", Some(vec![2, 3]))], blocks: vec![block(1, Some(3), "x.example")] }).unwrap();
+        store.take_rules(&FamilyRules { version: 3, activities: vec![activity(1, "a.example", Some(vec![2, 3]))], blocks: vec![block(1, Some(3), "x.example")], ..Default::default() }).unwrap();
         store.take_people("PC", &[person(1, false), person(2, true)], &[]).unwrap();
         assert_eq!(names(&store.rules(mia).unwrap()), (vec![("A1", true)], vec![]));
         let count = |store: &Store| store.conn.query_row("SELECT (SELECT count(*) FROM activity), (SELECT count(*) FROM block)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
         assert_eq!(count(&store), (1, 0));
         store.leave().unwrap();
         assert_eq!((count(&store), store.rules_version().unwrap()), ((0, 0), 0));
+    }
+
+    #[test]
+    fn a_childs_favorites_and_asks_come_with_the_rules_and_leave_no_page_behind() {
+        let (mut store, [_, mia, leo]) = family();
+        let page = |n: i64| Page { site: "a.example".into(), url: Some(format!("https://a.example/{n}")) };
+        let favorite = |n: i64, title: &str| Favorite { page: page(n), title: Some(title.into()) };
+        let ask = |id: i64, is_allowed: Option<bool>| Ask { id, page: page(id), asked_ms: id * 1_000, is_allowed, message: is_allowed.map(|_| "Later".into()) };
+        let taken = FamilyRules {
+            version: 1,
+            favorites: vec![(2, favorite(1, "b")), (2, favorite(2, "A")), (3, favorite(1, "c")), (9, favorite(3, "gone"))],
+            asks: vec![(2, ask(1, Some(false))), (2, ask(2, None)), (9, ask(3, None))],
+            ..Default::default()
+        };
+        store.take_rules(&taken).unwrap();
+        // Another time is the same.
+        store.take_rules(&taken).unwrap();
+        assert_eq!((store.favorites(mia).unwrap(), store.favorites(leo).unwrap()), (vec![favorite(2, "A"), favorite(1, "b")], vec![favorite(1, "c")]));
+        assert_eq!((store.asks(mia).unwrap(), store.asks(leo).unwrap()), (vec![ask(2, None), ask(1, Some(false))], vec![]));
+        store.take_rules(&FamilyRules { version: 2, asks: taken.asks, ..Default::default() }).unwrap();
+        let pages = |store: &Store| store.conn.query_row("SELECT count(*) FROM page", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((store.favorites(mia).unwrap(), pages(&store)), (vec![], 2));
+        store.forget_asks(2_000).unwrap();
+        assert_eq!((store.asks(mia).unwrap(), pages(&store)), (vec![ask(2, None)], 1));
     }
 }

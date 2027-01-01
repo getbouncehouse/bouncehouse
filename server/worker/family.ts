@@ -6,7 +6,7 @@
 // so nothing comes between its reads and its writes.
 import type { Zone } from './family-time.ts';
 import { Keys } from './history-key.ts';
-import { Asks, type Answer, type NewAsk, type WaitingAsk } from './asks.ts';
+import { Asks, type Answer, type NewAsk, type SentAsk, type WaitingAsk } from './asks.ts';
 import { History, HISTORY_SCHEMA, type BlockedKey, type BlockedPages, type DayHours, type Favorite, type SentBlocked, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
 import { MODE, RuleBook, RULES_SCHEMA, type Mode, type NewActivity, type NewBlock, type Rules } from './rules.ts';
 
@@ -157,6 +157,11 @@ export interface Dates {
   from: string;
   to: string;
 }
+/** What every computer keeps of the rules, and of what its children starred and asked for. */
+export interface SentRules extends Rules {
+  favorites: (Favorite & { personId: number })[];
+  asks: SentAsk[];
+}
 /** `unknown` is no computer of this family; `removed` is one an adult removed. */
 type NotJoined = { state: 'unknown' | 'removed' };
 
@@ -248,7 +253,7 @@ export class Family {
   }
 
   /** `rules`: every activity and block, when the computer's are not these. */
-  sync(tokenHash: string, sync: Sync): ({ state: 'ok'; name: string; people: Person[]; keepsHistory: boolean; rules: Rules | null } & Time) | NotJoined {
+  sync(tokenHash: string, sync: Sync): ({ state: 'ok'; name: string; people: Person[]; keepsHistory: boolean; rules: SentRules | null } & Time) | NotJoined {
     return this.asDevice(tokenHash, (device) => {
       this.rows(
         `UPDATE device SET os = ?1, app_version = ?2, seen_ms = ?3
@@ -260,7 +265,12 @@ export class Family {
           'UPDATE person SET avatar = ?1, color = ?2, last_changed_ms = ?3 WHERE id = ?4 AND last_changed_ms < ?3',
           change.avatar, change.color, Math.min(change.lastChangedMs, this.now()), change.id,
         );
-      const rules = this.book.version() === sync.rulesVersion ? null : this.book.all();
+      const children = this.everyone().filter((person) => person.isChild);
+      const rules = this.book.version() === sync.rulesVersion ? null : {
+        ...this.book.all(),
+        favorites: children.flatMap(({ id }) => this.history.favorites(id).map((favorite) => ({ personId: id, ...favorite }))),
+        asks: this.asks.all(),
+      };
       return { state: 'ok', name: device.name, people: this.everyone(), keepsHistory: this.keepsHistory(), rules, ...this.time() };
     });
   }
@@ -296,6 +306,21 @@ export class Family {
       const added = this.asks.add(ask);
       return added.state === 'ok' ? { state: 'ok', notify: added.notify ? { child: child.name, computer: device.name } : null } : added;
     });
+  }
+
+  /** A child on this computer stars a page, or takes its star away. */
+  star(tokenHash: string, page: Favorite & { personId: number }, isStarred: boolean): { state: 'ok' | 'full' | 'gone' } | NotJoined {
+    return this.asDevice(tokenHash, () => {
+      if (!this.isChild(page.personId)) return { state: 'gone' };
+      const state = this.history.star(page, isStarred);
+      if (state === 'ok') this.book.changed();
+      return { state };
+    });
+  }
+
+  /** What a child was kept from, for that child, on a computer they are signed in to. */
+  readBlocked(tokenHash: string, personId: number, before: BlockedKey | null): ({ state: 'ok' } & BlockedPages) | { state: 'gone' } | NotJoined {
+    return this.asDevice(tokenHash, () => (this.isChild(personId) ? { state: 'ok', ...this.history.blocked(personId, before) } : { state: 'gone' }));
   }
 
   /**

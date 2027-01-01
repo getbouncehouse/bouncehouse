@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
+use bounce_history::Page;
 use bounce_rules::Mode;
-use bounce_store::{FamilyActivity, FamilyBlock, FamilyLook, FamilyPerson, FamilyRules, Membership, UnsentBlocked, UnsentVisit};
+use bounce_store::{Ask, FamilyActivity, FamilyBlock, FamilyLook, FamilyPerson, FamilyRules, Favorite, Membership, UnsentBlocked, UnsentVisit};
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -196,6 +197,29 @@ struct WireRules {
     version: i64,
     activities: Vec<WireActivity>,
     blocks: Vec<WireBlock>,
+    favorites: Vec<WireFavorite>,
+    asks: Vec<WireAsk>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireFavorite {
+    person_id: i64,
+    site: String,
+    url: String,
+    title: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireAsk {
+    id: i64,
+    person_id: i64,
+    site: String,
+    url: String,
+    asked_ms: i64,
+    is_allowed: Option<bool>,
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -221,7 +245,15 @@ impl From<WireRules> for FamilyRules {
     fn from(wire: WireRules) -> FamilyRules {
         let activity = |WireActivity { id, name, start_url, places, children }| FamilyActivity { id, name, start_url, places, children };
         let block = |WireBlock { id, person_id, place, message }| FamilyBlock { id, person: person_id, place, message };
-        FamilyRules { version: wire.version, activities: wire.activities.into_iter().map(activity).collect(), blocks: wire.blocks.into_iter().map(block).collect() }
+        let favorite = |WireFavorite { person_id, site, url, title }| (person_id, Favorite { page: Page { site, url: Some(url) }, title });
+        let ask = |WireAsk { id, person_id, site, url, asked_ms, is_allowed, message }| (person_id, Ask { id, page: Page { site, url: Some(url) }, asked_ms, is_allowed, message });
+        FamilyRules {
+            version: wire.version,
+            activities: wire.activities.into_iter().map(activity).collect(),
+            blocks: wire.blocks.into_iter().map(block).collect(),
+            favorites: wire.favorites.into_iter().map(favorite).collect(),
+            asks: wire.asks.into_iter().map(ask).collect(),
+        }
     }
 }
 
@@ -381,6 +413,18 @@ impl Server {
         self.ask(Method::POST, "asks", token, Some(body)).await.map(drop)
     }
 
+    /// Stars a page for a child, or takes its star away.
+    pub async fn star(&self, token: &Token, family: i64, person: i64, favorite: &Favorite, is_starred: bool) -> Answer<()> {
+        let Favorite { page, title } = favorite;
+        let body = json!({ "familyId": family, "personId": person, "site": page.site, "url": page.url, "title": title, "isStarred": is_starred });
+        self.ask(Method::POST, "favorites", token, Some(body)).await.map(drop)
+    }
+
+    /// What a child was kept from on every computer, as the toolbar takes it.
+    pub async fn read_blocked(&self, token: &Token, family: i64, person: i64, before: Option<&Value>) -> Answer<Value> {
+        self.ask(Method::POST, "blocked/read", token, Some(json!({ "familyId": family, "personId": person, "before": before }))).await
+    }
+
     /// Asks the family's admins to add someone: a child, or an adult by their address.
     pub async fn request(&self, token: &Token, family: i64, name: &str, email: Option<&str>) -> Answer<()> {
         self.ask(Method::POST, "requests", token, Some(json!({ "familyId": family, "name": name, "email": email }))).await.map(drop)
@@ -405,7 +449,7 @@ impl Server {
 pub struct Asked {
     /// The family's number for the child.
     pub person: i64,
-    pub page: bounce_history::Page,
+    pub page: Page,
     /// The activity they were in, and every block that covers the page.
     pub activity: Option<i64>,
     pub blocks: Vec<i64>,

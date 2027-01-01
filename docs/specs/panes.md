@@ -102,7 +102,7 @@ Each pane's bar has its address, with back and reload.
 - **Must follow the webview's address, `history.pushState` included** (rationale).
 - **Never show another origin's address before its page shows.**
 
-There is no search. A pane opens on the **controller check** (`app/padtest.html`), which draws what that pane's Gamepad API reports; its address bar shows empty.
+There is no search. A pane opens on the **controller check** (`app/padtest.html`), which draws what that pane's Gamepad API reports; its address bar shows empty. For a child of a family it shows more (`docs/specs/family-data.md` -> "A child's start page").
 
 Source of truth: `address_to_url` in `crates/bounce-core/src/lib.rs`; `navigate` in `app/src-tauri/src/lib.rs`; `UrlWatch` in `app/src-tauri/src/native.rs`.
 
@@ -110,7 +110,7 @@ Source of truth: `address_to_url` in `crates/bounce-core/src/lib.rs`; `navigate`
 
 The toolbar and the screens panel are the only trusted webviews. Panes load arbitrary sites and get two things from the app and nothing else: the gamepad snapshots and pointer `docs/specs/gamepad-routing.md` defines, and the storage call `docs/specs/app-storage.md` -> "Bridge" defines.
 
-- **Must grant app commands and events by webview label alone**: `app/src-tauri/capabilities/toolbar.json` lists the `toolbar` webview and no window, because a window grant reaches every pane in that window; `app/src-tauri/capabilities/screens.json` does the same for the panel. `app/src-tauri/capabilities/panes.json` is the only grant a site in a pane has, and `app/src-tauri/capabilities/blocked.json` the app's own pages'. Both name them by the labels a pane's webview keeps when it is replaced.
+- **Must grant app commands and events by webview label alone**: `app/src-tauri/capabilities/toolbar.json` lists the `toolbar` webview and no window, because a window grant reaches every pane in that window; `app/src-tauri/capabilities/screens.json` does the same for the panel. `app/src-tauri/capabilities/panes.json` is the only grant a site in a pane has, and `app/src-tauri/capabilities/own-pages.json` the app's own pages'. Both name them by the labels a pane's webview keeps when it is replaced.
 - **Must declare every app command in `app/src-tauri/build.rs`**, so each needs a permission and no webview a capability omits can call it.
 - **Must send toolbar state to the `toolbar` webview only**, never as a broadcast a pane could hear.
 - **Must never load the gamepad shim into a trusted webview.**

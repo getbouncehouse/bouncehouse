@@ -1,6 +1,6 @@
 # Family data
 
-> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied, and an adult's phone sets them and answers a child who asks. A child's own screens, and limits, are under `## Future`.
+> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied, and an adult's phone sets them and answers a child who asks. Limits are under `## Future`.
 > - Owns what a family's computers and server store about its people, devices, rules, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
@@ -339,8 +339,9 @@ Source of truth: `Place` in `crates/bounce-rules/src/place.rs`; `placeOf` and `p
 - **Must sync rules whole, and only when they changed**: the answer holds everything when the computer's version is another. Only an adult's phone writes them, and any adult may.
 - **Must keep an activity with no child**, so that it can be given again.
 - **Must keep the number of an activity or a block that stays** when a computer takes new rules: what was blocked names it.
+- **Must sync favorites and the week's asks with them**, answers and messages included, under the same version.
 
-A computer has the same tables but `rules`, with text in place of what is sealed, no `digest` or `key_id`, its own numbers for people, and the version in `this_device.rules_version`.
+A computer has the same tables but `rules` and `ask_block`, with text in place of what is sealed, no `digest` or `key_id`, its own numbers for people, and the version in `this_device.rules_version`.
 
 ```sql
 CREATE TABLE rules (
@@ -413,6 +414,7 @@ CREATE INDEX blocked_block ON blocked (block_id);
 
 - **Must keep a page while a visit, a favorite, a blocked page or an ask names it.**
 - **Must show an adult kid safe's apart from the rest**, and never offer to allow one. `GET /api/family/children/:id/blocked?before` gives both, newest first.
+- **Must show a child what was blocked for them as an adult sees it**, beside their history: `POST /api/computer/blocked/read`, or this computer's own while the server can't be reached.
 - **Never notify an adult that a page was blocked.** Only asking does.
 
 Source of truth: `instead_of` and `apply` in `app/src-tauri/src/blocked.rs`; `open_pane` in `app/src-tauri/src/lib.rs`; `keep_blocked` in `crates/bounce-store/src/blocked.rs`; `takeBlocked` in `server/worker/history.ts`; `showBlocked` in `app/src/blockedview.ts`; `BlockedPage` in `server/src/Rules.tsx`.
@@ -453,34 +455,15 @@ CREATE INDEX ask_block_block ON ask_block (block_id);
 
 Source of truth: `ask_for_page` in `app/src-tauri/src/family/mod.rs`; `Asks` in `server/worker/asks.ts`; `askEmail` in `server/worker/family-emails.ts`; `AskPage` in `server/src/Rules.tsx`.
 
-## Future
+### A child's start page
 
-**Scope: family-data** — in order. These are the direction, and change as each is designed.
+For a child of the family, a pane's start page (`docs/specs/panes.md` -> "Address bar") shows their activities above the controller check, in Adventure their favorites after them, and the last answer to each page they asked for this week. A blocked page shows its own. A **favorite** is a page a child starred.
 
-1. **A child's screens for Playroom and Adventure**, to start an activity, star a page and hear the answer to an ask.
-2. **Titles on any site**, with the retro player as their first user, and saves kept by site.
-3. **Limits**: daily limits, and candy and veggies.
-4. **Supervised sessions**, started from an adult's phone.
-5. **A yearly summary** of what each child played, made while its visits last.
-6. **The key to a child's history held by the family**, and not by us ("The family's own key").
-7. **Time zones that change over time**, for a family who travels ("Changing the time zone").
-
-In these tables a category is 1 for candy and 2 for veggies, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
-
-### Changing the time zone
-
-- **Must let an adult say where the family was and when**, as a later step: the list then has more rows.
-
-### A child's screens for Playroom and Adventure
-
-Ready to build. A child's start page shows their activities, and in Adventure their favorites after them.
-
-- **Must show a blocked page in the child's own history as an adult sees it.**
-- **Must show the child the answer to an ask**, with the adult's message when it is no.
-- **Must let a child in Adventure star the page they are on**, and unstar it. It needs internet.
+- **Must work with a pad that is the pane's mouse**: a tile is a button or a link in the pane, and a blocked page has a way to the start page. The star and the way back from any other page are in the toolbar, which no pad reaches.
+- **Must put the child in the activity whose tile they press.**
+- **Must let a child star a page in Adventure alone**, and take the star away, with `POST /api/computer/favorites`. It needs internet: this computer shows a star only once the server has it. A sign-in page has no star, and a child has at most 100.
 - **Never treat a favorite as allowed**: in Playroom it opens only if an activity covers it. A child could otherwise approve their own.
-
-This table is made already, on the server and on a computer. Nothing writes to it yet.
+- **Must show what a sync changed on a page already open.** The app calls `window.__bouncehouseRefresh` on its own pages.
 
 ```sql
 CREATE TABLE favorite (
@@ -490,6 +473,25 @@ CREATE TABLE favorite (
 ) WITHOUT ROWID;
 CREATE INDEX favorite_page ON favorite (page_id);
 ```
+
+Source of truth: `app/src-tauri/src/start.rs`; `showStart` in `app/src/startview.ts`; `star` in `server/worker/history.ts`.
+
+## Future
+
+**Scope: family-data** — in order. These are the direction, and change as each is designed.
+
+1. **Titles on any site**, with the retro player as their first user, and saves kept by site.
+2. **Limits**: daily limits, and candy and veggies.
+3. **Supervised sessions**, started from an adult's phone.
+4. **A yearly summary** of what each child played, made while its visits last.
+5. **The key to a child's history held by the family**, and not by us ("The family's own key").
+6. **Time zones that change over time**, for a family who travels ("Changing the time zone").
+
+In these tables a category is 1 for candy and 2 for veggies, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
+
+### Changing the time zone
+
+- **Must let an adult say where the family was and when**, as a later step: the list then has more rows.
 
 ### Titles on any site
 

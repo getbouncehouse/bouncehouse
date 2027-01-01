@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "own-pages",
+  "description": "What the app's own pages may call from a pane: the start page and the blocked page. Never add a remote URL: the sites in a pane must not reach these.",
+  "webviews": ["pane-left", "pane-right", "pane-third", "pane-fourth"],
+  "permissions": ["allow-blocked-page", "allow-ask-for-page", "allow-start-page", "allow-open-activity"]
+}

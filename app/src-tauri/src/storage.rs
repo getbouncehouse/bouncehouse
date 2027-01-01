@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bounce_core::{Pane, Split};
 use bounce_rules::{Mode, Rules};
-use bounce_store::{App, Error, Owner, Person, PersonEdit, Slot, Store, UrlScope, Value};
+use bounce_store::{App, Ask, Error, Favorite, Owner, Person, PersonEdit, Slot, Store, UrlScope, Value};
 use serde::Deserialize;
 use serde_json::json;
 use tauri::ipc::{Invoke, InvokeBody};
@@ -43,6 +43,15 @@ pub(crate) struct Directory {
     tokens: HashMap<(usize, i64), String>,
     /// What each child of the family may open.
     rules: HashMap<i64, (Mode, Rules)>,
+    /// What each of them starred, and asked for.
+    wishes: HashMap<i64, Wishes>,
+}
+
+#[derive(Default)]
+pub(crate) struct Wishes {
+    pub favorites: Vec<Favorite>,
+    /// Newest first.
+    pub asks: Vec<Ask>,
 }
 
 impl Directory {
@@ -50,11 +59,12 @@ impl Directory {
         let pane = |pane: Pane| store.pane_person(number(pane));
         let panes = [pane(Pane::Left)?, pane(Pane::Right)?, pane(Pane::Third)?, pane(Pane::Fourth)?];
         let (people, apps) = (store.people()?, store.apps()?);
-        let mut rules = HashMap::new();
+        let (mut rules, mut wishes) = (HashMap::new(), HashMap::new());
         for (child, mode) in people.iter().filter(|p| p.family_id.is_some()).filter_map(|p| Some((p.id, p.mode?))) {
             rules.insert(child, (mode, store.rules(child)?));
+            wishes.insert(child, Wishes { favorites: store.favorites(child)?, asks: store.asks(child)? });
         }
-        let mut directory = Directory { apps, people, panes, tokens, rules };
+        let mut directory = Directory { apps, people, panes, tokens, rules, wishes };
         directory.tokens.retain(|(_, app), _| directory.apps.iter().any(|a| a.id == *app));
         for app in &directory.apps {
             for pane in 0..Pane::COUNT {
@@ -71,6 +81,11 @@ impl Directory {
     /// The mode and the rules of the child in a pane. None for anyone else.
     pub(crate) fn rules(&self, pane: Pane) -> Option<&(Mode, Rules)> {
         self.rules.get(&self.panes[pane.index()]?)
+    }
+
+    /// What the child in a pane starred and asked for. None for anyone else.
+    pub(crate) fn wishes(&self, pane: Pane) -> Option<&Wishes> {
+        self.wishes.get(&self.panes[pane.index()]?)
     }
 
     /// Who is in a pane.

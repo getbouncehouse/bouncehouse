@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bounce_core::Pane;
-use bounce_store::{FamilyPerson, Hint, Joined, KeptVisit};
+use bounce_store::{Favorite, FamilyPerson, Hint, Joined, KeptBlocked, KeptVisit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Runtime, State, Webview};
@@ -603,6 +603,8 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
                 if let Err(e) = taken.and_then(|()| shared.storage.reload(None).map_err(|e| e.to_string())) {
                     log(&format!("family: the rules were not taken: {e}"));
                 }
+                // Whether a page is starred comes with them.
+                notify_toolbar(app, shared);
             }
             // Each time, for a page that would not close the last.
             crate::blocked::apply(app, shared);
@@ -668,7 +670,56 @@ pub async fn ask_for_page<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<S
     let about = crate::blocked::about(&webview, &shared).ok_or("This page isn’t blocked any more. Reload it.")?;
     let person = shared.storage.person(about.person)?.family_id.ok_or("only a child of the family asks")?;
     let asked = server::Asked { person, page: about.page, activity: about.activity, blocks: about.blocks };
-    server()?.ask_for_page(&shared.families.token(&app)?, membership(&shared)?.family, &asked).await.map_err(|e| e.message())
+    server()?.ask_for_page(&shared.families.token(&app)?, membership(&shared)?.family, &asked).await.map_err(|e| e.message())?;
+    // For the page to know it was asked for, whenever it opens again.
+    let shared = shared.inner().clone();
+    tauri::async_runtime::spawn(async move { sync(&app, &shared).await });
+    Ok(())
+}
+
+/// Stars a page for the child in a pane, or takes its star away. What is here
+/// changes only by the sync that follows, so it is never ahead of the server.
+pub async fn star<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane, favorite: &Favorite, is_starred: bool) -> Result<(), String> {
+    let person = shared.storage.pane_person(pane).ok_or("nobody is in that pane")?;
+    let person = shared.storage.person(person)?.family_id.ok_or("only a child of the family stars a page")?;
+    server()?.star(&shared.families.token(app)?, membership(shared)?.family, person, favorite, is_starred).await.map_err(|e| e.message())?;
+    sync(app, shared).await;
+    Ok(())
+}
+
+/// What the child in a pane was kept from, for that child: from every
+/// computer, or from this one while the server can't be reached.
+#[tauri::command]
+pub async fn read_blocked<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, before: Option<Value>) -> Result<Value, String> {
+    let shared = shared.inner().clone();
+    let person = shared.storage.pane_person(parse_pane(&pane)?).ok_or("nobody is in that pane")?;
+    let child = shared.storage.person(person)?;
+    let family_id = child.family_id.filter(|_| child.is_child).ok_or("only a child has history")?;
+    let was_here = before.as_ref().is_some_and(|key| key["here"] == true);
+    if !was_here && shared.families.keeps_history.load(Ordering::SeqCst) {
+        let asked = async {
+            if before.is_none() {
+                send_history(&app, &shared).await;
+            }
+            let (token, server) = (shared.families.token(&app).map_err(Failure::Offline)?, server().map_err(Failure::Offline)?);
+            server.read_blocked(&token, membership(&shared).map_err(Failure::Offline)?.family, family_id, before.as_ref()).await
+        };
+        match tokio::time::timeout(READ_WAIT, asked).await {
+            Ok(Ok(read)) => return Ok(read),
+            Ok(Err(e @ Failure::Refused { .. })) => return Err(e.message()),
+            _ => {}
+        }
+    }
+    if before.is_some() && !was_here {
+        return Err(Failure::Offline(String::new()).message());
+    }
+    let key = before.as_ref().and_then(|key| Some((key["blockedMs"].as_i64()?, key["blockedId"].as_i64()?)));
+    let blocked = lock(&shared.storage.store).blocked(person, key, READ_VISITS).map_err(|e| e.to_string())?;
+    let before = blocked.last().filter(|_| blocked.len() == READ_VISITS).map(|b| json!({ "here": true, "blockedMs": b.at_ms, "blockedId": b.id }));
+    let one = |b: &KeptBlocked| json!({
+        "blockedMs": b.at_ms, "deviceId": 0, "blockedId": b.id, "site": b.page.site, "url": b.page.url, "reason": b.reason, "times": b.times, "activity": b.activity,
+    });
+    Ok(json!({ "blocked": blocked.iter().map(one).collect::<Value>(), "before": before }))
 }
 
 /// The history of the child in a pane, for that child: from every computer, or

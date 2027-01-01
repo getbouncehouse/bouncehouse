@@ -2,7 +2,7 @@
 import { expect, test } from 'vitest';
 import { Family, randomCode } from '../worker/family.ts';
 import { nodeStorage } from '../worker/local-families.ts';
-import { REASON } from '../worker/history.ts';
+import { MOST_FAVORITES, REASON } from '../worker/history.ts';
 import { placeOf, placesFor } from '../worker/place.ts';
 import { MODE, MOST_ACTIVITIES, type NewActivity } from '../worker/rules.ts';
 
@@ -22,7 +22,7 @@ function family() {
     if (answer.state !== 'ok') throw new Error(answer.state);
     return answer;
   };
-  return { one, storage, sync, dana: joined.you, mia, leo };
+  return { one, storage, sync, tokenHash, dana: joined.you, mia, leo };
 }
 const poki: NewActivity = { name: 'Poki', startUrl: 'https://poki.com/en', places: ['poki.com'], children: null };
 
@@ -49,6 +49,8 @@ test('a computer gets every rule when its version is another, and none when it i
     version: 2,
     activities: [{ id, name: 'Poki', startUrl: 'https://poki.com/en', places: ['games.example', 'poki.com'], children: [mia] }],
     blocks: [{ id: block, personId: null, place: 'roblox.com', message: 'Ask me first.' }],
+    favorites: [],
+    asks: [],
   });
   expect(sync(2).rules).toBeNull();
   // Whichever way they differ, as on a computer that was in another family.
@@ -59,7 +61,7 @@ test('a computer gets every rule when its version is another, and none when it i
   expect(sync(3).rules).toMatchObject({ activities: [{ children: [mia, leo] }] });
   expect([one.removeActivity(id), one.removeActivity(id)]).toEqual([true, false]);
   expect([one.removeBlock(block), one.removeBlock(block)]).toEqual([true, false]);
-  expect(sync(4).rules).toEqual({ version: 6, activities: [], blocks: [] });
+  expect(sync(4).rules).toMatchObject({ version: 6, activities: [], blocks: [] });
 });
 
 test('a place is blocked once for a child and once for every child', () => {
@@ -193,7 +195,7 @@ test('a no changes no rule, and an ask comes with what else no activity has', ()
   expect(asks()[0]!.lately).toEqual(['accounts.google.com']);
 
   expect(one.answerAsk(1, { yes: false, message: 'Not today.' })).toBe('ok');
-  expect(sync(0).rules).toBeNull();
+  expect(sync(0).rules).toMatchObject({ asks: [{ personId: mia, url: 'https://a.example/x/y?b=2&a=1', isAllowed: false, message: 'Not today.' }] });
   expect(rules().activities).toEqual([]);
   // Newest first, with what it was.
   expect(one.childBlocked(mia, null)!.blocked).toHaveLength(5);
@@ -209,4 +211,20 @@ test('a child moves to Playroom with the activities an adult kept, or stays as t
   expect(one.startPlayroom(mia, [poki, { ...poki, name: 'Two' }])).toBe('ok');
   expect(sync(0)).toMatchObject({ rules: { activities: [{ name: 'Poki', children: [mia] }, { name: 'Two', children: [mia] }] } });
   expect(sync(0).people.find(({ id }) => id === mia)!.mode).toBe(MODE.playroom);
+});
+
+test('a child stars pages, and every computer takes them as it does a rule', () => {
+  const { one, sync, tokenHash, dana, mia } = family();
+  const star = (n: number, isStarred = true, personId = mia) =>
+    one.star(tokenHash, { personId, site: 'a.example', url: `https://a.example/${n}`, title: `Page ${n}` }, isStarred).state;
+  expect([star(1), star(1), star(2), star(3, true, dana)]).toEqual(['ok', 'ok', 'ok', 'gone']);
+  const { version, favorites } = sync(0).rules!;
+  expect(favorites).toEqual([1, 2].map((n) => ({ personId: mia, site: 'a.example', url: `https://a.example/${n}`, title: `Page ${n}` })));
+  expect(sync(version).rules).toBeNull();
+  expect(star(1, false)).toBe('ok');
+  expect(sync(version).rules!.favorites).toHaveLength(1);
+  for (let n = 3; n <= MOST_FAVORITES + 1; n++) star(n);
+  expect([star(500), star(2)]).toEqual(['full', 'ok']);
+  // An adult sees them as the child moves to Playroom.
+  expect(one.childFavorites(mia)).toHaveLength(MOST_FAVORITES);
 });

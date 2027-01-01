@@ -13,7 +13,7 @@ import { MOST_PEOPLE, randomCode, type Adult, type Dates, type NewPerson, type S
 import { DAY_MS } from './family-time.ts';
 import { askEmail, invitationEmail, requestEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
-import { REASON, type SentBlocked, type SentVisit, type VisitKey } from './history.ts';
+import { MOST_FAVORITES, REASON, type SentBlocked, type SentVisit, type VisitKey } from './history.ts';
 import { placeOf } from './place.ts';
 import { MODE, MOST_ACTIVITIES, MOST_BLOCKS, type Mode, type NewActivity, type NewBlock } from './rules.ts';
 
@@ -515,6 +515,27 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       );
     }
     return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/favorites', async (c) => {
+    const { token, input, family } = await computer(c);
+    if (typeof input.isStarred !== 'boolean') throw bad();
+    const page = { personId: number(input.personId), site: siteOf(input.site), url: urlOf(input.url), title: maybe(input.title, (title) => text(title, 1024)) };
+    const { state } = joined(await family.star(token, page, input.isStarred));
+    if (state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
+    if (state === 'full') throw new Refused(409, `You have ${MOST_FAVORITES} favorites. Take a star away first.`);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/blocked/read', async (c) => {
+    const { token, input, family } = await computer(c);
+    const before = maybe(input.before, (value) => {
+      const one = object(value);
+      return { blockedMs: moment(one.blockedMs), deviceId: number(one.deviceId), blockedId: moment(one.blockedId) };
+    });
+    const answer = joined(await family.readBlocked(token, number(input.personId), before));
+    if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
+    return c.json({ blocked: answer.blocked, before: answer.before });
   });
 
   app.post('/api/computer/history/read', async (c) => {

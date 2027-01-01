@@ -241,7 +241,8 @@ export class RuleBook {
     if (rows.length) this.changed();
     return rows.length > 0;
   }
-  private changed() {
+  /** Makes every computer take the rules again, with the favorites and the asks. */
+  changed() {
     this.rows('INSERT INTO rules (id, version) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET version = version + 1');
   }
   private count(table: 'activity' | 'block') {

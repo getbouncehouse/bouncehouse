@@ -28,39 +28,62 @@ export function blockedHtml(search: string): string {
   const words = Object.hasOwn(WHY, why) ? WHY[why] : WHY.filter;
   const [title, body] = words(site?.hostname.replace(/^www\./, '') ?? 'This site');
   const ask = site && (why === 'unnamed' || why === 'block') ? '<button type="button" class="ask">Ask</button>' : '';
+  const start = ask && '<a class="start" href="padtest.html">Start page</a>';
   const again = why === 'unchecked' && site ? `<a href="${escape(site.href)}">Try again</a>` : '';
-  return `<h1>${escape(title)}</h1><p>${escape(body)}</p><blockquote hidden></blockquote><p class="actions">${ask}${again}<button type="button" class="back">Go back</button></p><p class="asked" role="status"></p>`;
+  return `<h1>${escape(title)}</h1><p>${escape(body)}</p><blockquote hidden></blockquote><p class="actions">${ask}${again}<button type="button" class="back">Go back</button>${start}</p><p class="asked" role="status"></p>`;
+}
+
+/** What the app tells of the page that was blocked. */
+export interface Told {
+  /** What an adult wrote with the block. */
+  message: string | null;
+  /** Whether the child asked for it this week. A null `isAllowed`: no adult has answered. */
+  asked: { isAllowed: boolean | null; message: string | null } | null;
 }
 
 /** What the page asks the app, which reads the pane's address itself. */
 export interface BlockedBackend {
-  message(): Promise<string | null>;
+  read(): Promise<Told | null>;
   ask(): Promise<void>;
 }
 
-/** Fills `root` with the page, and works its buttons. */
-export function showBlocked(root: HTMLElement, search: string, backend: BlockedBackend) {
+/** Fills `root` with the page, and works its buttons. Answers with what reads again what an adult said. */
+export function showBlocked(root: HTMLElement, search: string, backend: BlockedBackend): () => Promise<void> {
   root.innerHTML = blockedHtml(search);
   root.querySelector('.back')!.addEventListener('click', () => history.back());
   const ask = root.querySelector<HTMLButtonElement>('.ask');
-  if (!ask) return;
+  if (!ask) return async () => {};
   const quote = root.querySelector('blockquote')!;
-  // Without it the page still says what it can.
-  void backend.message().catch(() => null).then((message) => {
-    quote.textContent = message;
-    quote.hidden = !message;
-  });
   const asked = root.querySelector('.asked')!;
+  const waiting = () => {
+    ask.disabled = true;
+    ask.textContent = 'Asked';
+    asked.textContent = 'An adult in your family can answer on their phone.';
+  };
+  let shown = '';
+  const refresh = async () => {
+    // Without an answer the page still says what it can.
+    const told = await backend.read().catch(() => null);
+    if (!told || JSON.stringify(told) === shown) return;
+    shown = JSON.stringify(told);
+    quote.textContent = told.message;
+    quote.hidden = !told.message;
+    if (told.asked?.isAllowed === null) return waiting();
+    ask.disabled = false;
+    ask.textContent = told.asked ? 'Ask again' : 'Ask';
+    asked.textContent = told.asked?.isAllowed === false ? `An adult said no${told.asked.message ? `: “${told.asked.message}”` : '.'}` : '';
+  };
   ask.addEventListener('click', async () => {
     ask.disabled = true;
     asked.textContent = '';
     try {
       await backend.ask();
-      ask.textContent = 'Asked';
-      asked.textContent = 'An adult in your family can answer on their phone.';
+      waiting();
     } catch (e) {
       ask.disabled = false;
       asked.textContent = String(e);
     }
   });
+  void refresh();
+  return refresh;
 }

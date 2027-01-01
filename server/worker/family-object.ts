@@ -4,7 +4,7 @@ import { Family, type FamilyStorage } from './family.ts';
 /** The family's methods another part of the server may call. */
 const METHODS = [
   'people', 'overview', 'join', 'sync', 'request', 'answer', 'invited', 'mayEmail', 'hasRoom', 'addChild', 'edit',
-  'setCard', 'removeChild', 'removeAdult', 'removeComputer', 'askToOpen', 'checkOpening', 'opening', 'takeVisits', 'takeBlocked', 'askForPage', 'readVisits',
+  'setCard', 'removeChild', 'removeAdult', 'removeComputer', 'askToOpen', 'checkOpening', 'opening', 'takeVisits', 'takeBlocked', 'askForPage', 'star', 'readVisits', 'readBlocked',
   'childSites', 'childHours', 'childVisits', 'childBlocked', 'childFavorites', 'answerAsk', 'startPlayroom', 'setTimeZone',
   'rules', 'saveActivity', 'removeActivity', 'saveBlock', 'removeBlock',
 ] as const satisfies (keyof Family)[];

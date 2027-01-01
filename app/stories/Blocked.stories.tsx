@@ -3,14 +3,14 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent } from 'storybook/test';
 import blockedCss from '../src/blocked.css?inline';
 import { useEffect, useRef } from 'react';
-import { showBlocked } from '../src/blockedview';
+import { showBlocked, type Told } from '../src/blockedview';
 
-function Blocked({ why, to, message = null, refused }: { why: string; to: string; message?: string | null; refused?: string }) {
+function Blocked({ why, to, message = null, asked = null, refused }: { why: string; to: string; refused?: string } & Partial<Told>) {
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     const ask = () => (refused ? Promise.reject(refused) : Promise.resolve());
-    showBlocked(root.current!, `?${new URLSearchParams({ why, to })}`, { message: () => Promise.resolve(message), ask });
-  }, [why, to, message, refused]);
+    showBlocked(root.current!, `?${new URLSearchParams({ why, to })}`, { read: () => Promise.resolve({ message, asked }), ask });
+  }, [why, to, message, asked, refused]);
   return <main id="blocked" ref={root} />;
 }
 
@@ -49,6 +49,23 @@ export const ByAnAdultWithAMessage: Story = {
   args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights. <b>Ask me</b> on Saturday.' },
   play: async ({ canvas }) => {
     await expect(await canvas.findByText('Not on school nights. <b>Ask me</b> on Saturday.')).toBeVisible();
+  },
+};
+
+/** Opened again before an adult answers. */
+export const StillAsked: Story = {
+  args: { why: 'unnamed', to: 'https://poki.com/', asked: { isAllowed: null, message: null } },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('button', { name: 'Asked' })).toBeDisabled();
+  },
+};
+
+export const AnAdultSaidNo: Story = {
+  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights.', asked: { isAllowed: false, message: 'After homework.' } },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('An adult said no: “After homework.”')).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Ask again' })).toBeEnabled();
+    await expect(canvas.getByRole('link', { name: 'Start page' })).toBeVisible();
   },
 };
 
