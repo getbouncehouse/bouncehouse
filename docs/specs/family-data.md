@@ -106,20 +106,22 @@ Source of truth: `spawn` and `check` in `app/src-tauri/src/family/mod.rs`; `take
 
 **Scope: family-data** — in order. These are the direction, and change as each is designed.
 
-1. **History**: the event log, sites, visits, time on every site, a child's view of their own history, and an adult's on their phone.
+1. **History**: recording visits, sending them, a child's view of their own, and an adult's on their phone.
 2. **Activities**, with the retro player as their first user, and saves kept by site.
 3. **Limits**: allowed sites, daily limits, candy and veggies, and asking to visit.
 4. **Supervised sessions**, started from an adult's phone.
-5. **A yearly summary** of what each child played.
+5. **A yearly summary** of what each child played, made while its visits last.
 6. **The key to a child's history held by the family**, and not by us.
 
-In these tables a category is 1 for candy and 2 for veggies, a `day` is days since 1970-01-01 in the family's time zone, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
+In these tables a category is 1 for candy and 2 for veggies, a `day` is days since 1970-01-01 by the computer's local date, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
 
 ### Sites and activities
 
-A **site** is what an adult allows, limits and sees time on. Every device names it by its domain.
+A **site** is what an adult allows, limits and sees time on. It is named by its root domain: `games.poki.com` is on `poki.com`.
 
-- **Must group subdomains under one site by the [Public Suffix List](https://publicsuffix.org/)**, private section included: on `github.io`, each person's subdomain is its own site.
+- **Must group subdomains under one site by the [Public Suffix List](https://publicsuffix.org/)**, private section included: on `github.io`, each person's subdomain is its own site. A host with no root domain, such as an IP address, is its own.
+- **Must keep a short list of exceptions in the app**: `scratch.mit.edu` and `classroom.google.com` are sites of their own, and `youtu.be` is `youtube.com`.
+- **Must let the computer pick the site**, and send it with each page: the server will not always be able to read the URL.
 - **May allow one path of a site**, for hosts that put everyone under one address. Its time still counts toward the site.
 - **Must keep saves apart by origin and path inside a site.** Grouping never lets one subdomain read another's.
 
@@ -138,124 +140,134 @@ activity.stop();
 - **Never tell a site more than whether an activity is allowed and how long is left.**
 - **Must show an activity's name as the site's own words.**
 - **Must allow everything, with no limit, in `sdk/bounce.js`.**
-
-### The event log
-
-**Never send a number the server did not give to another device.** Sites, activities, pages and visits are numbered separately in each copy; an event names a site by its domain and the rest by 16 random or hashed bytes. A computer keeps its own number for a person beside the family's, and sends only that one.
-
-What children do is recorded as **events**, which the family's Durable Object numbers. A device asks for everything after the last number it has.
-
-| Written by | Events |
-|---|---|
-| A child's device | `visit.recorded`, `together.recorded` (two children playing at once), `visit.asked` |
-| An adult | `site.allowed`, `site.disallowed`, `limit.set`, `limit.removed`, `category.set`, `visit.answered`, `pass.given`, `pass.ended` (more time, one visit or a supervised session), `family.changed` (time zone) |
-
-- **Must give each event a random ID, and accept the same one twice as one.**
-- **Must name the person in each event**, so that removing a child deletes their events and everything built from them, everywhere.
-- **Must refuse an event its writer may not write.** A child's device reports time and asks; only an adult makes a rule.
-- **Must build the tables below with one Rust implementation**, in the app and, as WebAssembly, in the Worker. Two would drift, and time left would differ between devices.
-- **Must keep an event of a type this version does not know**, and apply it once updated.
-- **Must start a new device from a snapshot**, not from the first event.
-- **Never store an adult's history off their computer**, or show it to another adult.
-
-What is playing right now is sent live, to share one allowance between devices, and never stored.
-
-### History
-
-A **visit** is a child on one page. Its event is written when the page or activity changes, the pane closes, the day ends or ten minutes pass; the events of one visit share its ID.
-
-- **Must keep the full URL and title**, so that an adult can see patterns inside a site and give a child room to explore.
-- **Must start a new visit when a page changes its address without loading.**
-- **Must remove secrets from a URL before storing it**: everything after `#`, sign-in parameters and tracking tags. Searches and video IDs stay. Of a sign-in page, only the site is kept.
-- **Must count time while a page is on screen, and pause after 1 minute with no input and no sound.** A stick resting off center is not input.
-- **Must delete visits and daily totals after 13 months**, on devices and the server.
-- **Must show a child their own history**, the same pages and times an adult sees, and tell them there that an adult can see it. They cannot delete it, and looking at it uses none of their time.
-- **Must warn an adult who picks clicking a name** that a sibling can then see that child's history.
+- **Must start a new visit when the activity changes.** A visit gains an `activity_id`.
 
 ```sql
-CREATE TABLE site (
-  id INTEGER PRIMARY KEY,
-  domain TEXT NOT NULL UNIQUE,
-  category INTEGER CHECK (category IN (1, 2))    -- NULL: the family's default
-);
 CREATE TABLE activity (
   id INTEGER PRIMARY KEY,
   site_id INTEGER NOT NULL REFERENCES site (id),
-  digest BLOB NOT NULL UNIQUE,
-  name BLOB NOT NULL, key_id INTEGER NOT NULL,   -- sealed, and the key that did it
-  category INTEGER CHECK (category IN (1, 2))    -- NULL: the site's
+  digest BLOB NOT NULL UNIQUE,                   -- of the site and the site's own ID for it
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  name BLOB NOT NULL                             -- sealed
 );
-CREATE TABLE page (
-  id INTEGER PRIMARY KEY,
-  site_id INTEGER NOT NULL REFERENCES site (id),
-  digest BLOB NOT NULL UNIQUE,
-  url BLOB NOT NULL, title BLOB, key_id INTEGER NOT NULL
-);
-CREATE TABLE visit (
-  id INTEGER PRIMARY KEY,
-  uid BLOB NOT NULL UNIQUE,                      -- 16 random bytes, in each of its events
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  device_id INTEGER NOT NULL,                    -- which may since have been removed
-  site_id INTEGER NOT NULL REFERENCES site (id),
-  page_id INTEGER REFERENCES page (id),          -- NULL: a sign-in page
-  activity_id INTEGER REFERENCES activity (id),
-  category INTEGER NOT NULL CHECK (category IN (1, 2)),  -- as it was then
-  day INTEGER NOT NULL, started_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL
-);
-CREATE INDEX visit_time ON visit (person_id, started_ms);
-CREATE INDEX visit_site ON visit (person_id, site_id, started_ms);
-
--- Totals, one row per device. A child in two panes counts once in each table's
--- row, so the sites of a day can add up to more than the day.
-CREATE TABLE day_time (
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  day INTEGER NOT NULL, device_id INTEGER NOT NULL, ms INTEGER NOT NULL,
-  PRIMARY KEY (person_id, day, device_id)
-) WITHOUT ROWID;
-CREATE TABLE category_time (
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  day INTEGER NOT NULL, category INTEGER NOT NULL, device_id INTEGER NOT NULL, ms INTEGER NOT NULL,
-  PRIMARY KEY (person_id, day, category, device_id)
-) WITHOUT ROWID;
-CREATE TABLE site_time (
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  day INTEGER NOT NULL, site_id INTEGER NOT NULL REFERENCES site (id),
-  device_id INTEGER NOT NULL, ms INTEGER NOT NULL, opens INTEGER NOT NULL,
-  PRIMARY KEY (person_id, day, site_id, device_id)
-) WITHOUT ROWID;
-CREATE TABLE activity_time (
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  day INTEGER NOT NULL, activity_id INTEGER NOT NULL REFERENCES activity (id),
-  device_id INTEGER NOT NULL, ms INTEGER NOT NULL, opens INTEGER NOT NULL,
-  PRIMARY KEY (person_id, day, activity_id, device_id)
-) WITHOUT ROWID;
-CREATE TABLE together_time (
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  other_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  day INTEGER NOT NULL, site_id INTEGER NOT NULL REFERENCES site (id),
-  device_id INTEGER NOT NULL, ms INTEGER NOT NULL,
-  PRIMARY KEY (person_id, other_id, day, site_id, device_id)
-) WITHOUT ROWID;
-CREATE TABLE year_summary (
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  year INTEGER NOT NULL, result TEXT NOT NULL,   -- JSON
-  PRIMARY KEY (person_id, year)
-) WITHOUT ROWID;
 ```
 
 - **Never delete time or saves because a site is no longer allowed.** The time was spent, and the saves return if it is allowed again.
 
+### History
+
+Ready to build, the recorder first. Only a child of a family has history. A **visit** is a child on one page, from when its address shows until it changes. The computer it happened on is the only one that writes it, so nothing merges: that computer keeps raising the visit's time, and the server keeps the larger (rationale).
+
+- **Never record an adult**, on their computer either. Before a computer joins a family it records nobody, since nobody has said who is a child.
+- **Must keep the full URL and title**, so that an adult can see patterns inside a site and give a child room to explore.
+- **Must take the address and title from the webview**, never from a script in the page, and only of an `http` or `https` page.
+- **Must remove secrets from a URL before storing it**: everything after `#`, sign-in parameters and tracking tags. Searches and video IDs stay. Of a sign-in page, only the site is kept.
+- **Must count time while a page is on screen, and pause after 1 minute with no input and no sound.** While another window has focus, only sound counts. A stick resting off center is not input.
+- **Must end a visit** when the address changes, the pane closes or its person leaves, the day ends, or nothing has counted for 10 minutes. One under a second is not kept.
+- **Must count a child in two panes once.** On two sites each visit counts its own time, and `day_ms` leaves out what another was already counting. On one site only the pane used last counts.
+- **Must delete a visit after 13 months**, then a page and a site that nothing names. The server does so on a timer, for a family that has stopped syncing too.
+- **Must show a child their own history**, the same pages and times an adult sees, and tell them there, from the first visit, that an adult can see it. They cannot delete it, and looking at it uses none of their time.
+- **Must warn an adult who picks clicking a name** that a sibling can then see that child's history.
+
+On the server:
+
+```sql
+CREATE TABLE history_key (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  locked BLOB NOT NULL,                          -- the family's key, locked with the Worker's secret
+  made_ms INTEGER NOT NULL
+);
+CREATE TABLE site (
+  id INTEGER PRIMARY KEY,
+  digest BLOB NOT NULL UNIQUE,                   -- of the domain
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  domain BLOB NOT NULL                           -- sealed
+);
+CREATE TABLE page (
+  id INTEGER PRIMARY KEY,
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  site_id INTEGER NOT NULL REFERENCES site (id),
+  digest BLOB NOT NULL,                          -- of the URL, or of the site alone
+  key_id INTEGER NOT NULL REFERENCES history_key (id),
+  url BLOB, title BLOB,                          -- sealed; a NULL url is the site's sign-in pages
+  UNIQUE (person_id, digest)
+);
+CREATE INDEX page_site ON page (site_id, person_id);
+CREATE TABLE visit (
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  started_ms INTEGER NOT NULL,
+  device_id INTEGER NOT NULL REFERENCES device (id),
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  day INTEGER NOT NULL,
+  last_ms INTEGER NOT NULL,                      -- when it last counted
+  active_ms INTEGER NOT NULL,                    -- the time that counted
+  day_ms INTEGER NOT NULL,                       -- the part no other pane was already counting
+  PRIMARY KEY (person_id, started_ms, device_id),
+  CHECK (day_ms BETWEEN 0 AND active_ms),
+  CHECK (active_ms <= last_ms - started_ms)
+) WITHOUT ROWID;
+CREATE INDEX visit_page ON visit (page_id);
+```
+
+On each computer, where nothing is sealed:
+
+```sql
+CREATE TABLE site (
+  id INTEGER PRIMARY KEY,
+  domain TEXT NOT NULL UNIQUE
+);
+CREATE TABLE page (
+  id INTEGER PRIMARY KEY,
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  site_id INTEGER NOT NULL REFERENCES site (id),
+  url TEXT, title TEXT
+);
+CREATE UNIQUE INDEX page_once ON page (site_id, person_id, ifnull(url, ''));
+CREATE TABLE visit (
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  started_ms INTEGER NOT NULL,
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  day INTEGER NOT NULL,
+  last_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL, day_ms INTEGER NOT NULL,
+  sent_ms INTEGER NOT NULL DEFAULT 0,            -- the active_ms the server has
+  PRIMARY KEY (person_id, started_ms),
+  CHECK (day_ms BETWEEN 0 AND active_ms),
+  CHECK (active_ms <= last_ms - started_ms)
+) WITHOUT ROWID;
+CREATE INDEX visit_page ON visit (page_id);
+CREATE INDEX visit_unsent ON visit (person_id, started_ms) WHERE active_ms > sent_ms;
+```
+
+Every total is a sum over visits: `active_ms` for a site, `day_ms` for a day. Two children playing together are visits that overlap.
+
+### Sending and reading history
+
+| Call | From | What it does |
+|---|---|---|
+| `POST /api/computer/history` | A computer, each minute | Sends up to 500 visits whose time has grown, each with its person, site, URL and title |
+| `POST /api/computer/history/read` | A computer | The history of the child signed in to a pane, from every computer |
+| `GET /api/family/children/:id/sites?from&to` | An adult's phone | Time and visits for each site |
+| `GET /api/family/children/:id/visits?site&before` | An adult's phone | Pages, newest first, of one site or all |
+
+- **Must let the sync answer say whether the server keeps this family's history.** A computer records either way, and once it does sends everything it has.
+- **Must make sending safe to repeat.** A computer marks as sent only the time it sent, and the server never lowers one.
+- **Must accept and drop a visit the server won't keep**, of someone removed or an adult, or past 13 months, so that it never blocks the rest.
+- **Must name a person by the family's number, a site by its domain and a page by its URL.** Each copy numbers sites and pages for itself.
+- **Never keep on a computer what another one recorded.** With no internet a child sees what happened on this one.
+
 ### Who can read it
 
-Adults look mostly from a phone's browser, where a key is easily lost: Safari [deletes a site's data](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days of use without a visit. So at first **we hold the key**: one for each family, kept in Postgres apart from the history and locked with a secret of the Worker's. The server seals URLs, titles and activity names with it. The goal is that the family's devices hold it and we cannot read them, likely through a passkey.
+Adults look mostly from a phone's browser, where a key is easily lost: Safari [deletes a site's data](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days of use without a visit. So at first **we hold the key**: one for each family, kept in its Durable Object and locked with a secret of the Worker's (rationale). The server seals domains, URLs and titles with it. The goal is that the family's devices hold it and we cannot read them, likely through a passkey. We would still see when each child was browsing, for how long, and on how many sites.
 
 - **Must mark every sealed value with its key**, so that old and new can exist during the move.
-- **Never build a server feature that needs a sealed value**, other than showing it to a signed-in adult. It would stop working the day we give up the key.
-- **Must make a page's `digest` from its URL and the family's key**, and an activity's from the key, the family, the site and the site's own ID, so neither can be guessed and checked.
+- **Never build a server feature that needs a sealed value**, other than showing it to a signed-in adult, or to a child on their computer. It would stop working the day we give up the key.
+- **Must make a `digest` with the family's key**, from what it stands for and which kind of thing that is, so that nobody without the key can guess a site and check.
 - **Must destroy the key when a family deletes its account.**
 - **Never say that we cannot read a child's history** until that is so.
 
 ### Limits
+
+Rules sync whole, as people do, and only an adult makes one. A site and an activity each gain a `category`, NULL for the default, and a visit gains the one it had then.
 
 ```sql
 -- In both, a NULL person is every child.
@@ -282,16 +294,14 @@ CREATE UNIQUE INDEX day_limit_once
   ON day_limit (ifnull(person_id, 0), ifnull(category, 0), ifnull(site_id, 0), ifnull(activity_id, 0));
 CREATE TABLE request (
   id INTEGER PRIMARY KEY,
-  uid BLOB NOT NULL UNIQUE,                      -- 16 random bytes, in its events
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  device_id INTEGER NOT NULL,
-  page_id INTEGER NOT NULL REFERENCES page (id),
+  device_id INTEGER NOT NULL REFERENCES device (id),
+  page_id INTEGER NOT NULL REFERENCES page (id), -- kept while asked for, visited or not
   asked_ms INTEGER NOT NULL,
   granted INTEGER CHECK (granted IN (0, 1))      -- NULL: not answered
 );
 CREATE TABLE pass (
   id INTEGER PRIMARY KEY,
-  uid BLOB NOT NULL UNIQUE,
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   until_ms INTEGER NOT NULL,
   -- One of these, or a supervised session when both are NULL.
@@ -301,17 +311,17 @@ CREATE TABLE pass (
 );
 ```
 
-- **Must share one daily limit across a child's devices**, and apply the strictest of the day's, the category's, the site's and the activity's.
+- **Must share one daily limit across a child's devices**, and apply the strictest of the day's, the category's, the site's and the activity's. What is playing right now is sent live for this, and never stored.
 - **Must keep applying the last synced rules offline**, and add the time when the device reconnects.
 - **Must count a site nobody has labeled as the family's default category**, candy at first.
-- **Must take the day from the family's time zone, and the time from the server when online**, so that changing a computer's clock starts no new day.
+- **Must give a family a time zone and take the day from it, and the time from the server when online**, so that changing a computer's clock starts no new day.
 
 ### Undecided
 
 - **How an adult leaves a family by themselves, or becomes an admin** after they have joined.
 - **Billing**, whose details only an admin changes.
-- **Whether rules go in the event log**, as the table there assumes, or sync whole, as people do.
 - **How rules for every child and for one child combine.** Proposed: allowed sites add up, and a child's own limit replaces the shared one.
 - **A computer with no camera**, for a child with a card. Proposed: the adult's phone scans the computer's screen, and the adult taps who is playing.
 - **How adult settings open offline**, when no adult is signed in on a child's computer.
 - **A video watched with its sound off**, which has no input and no sound. Proposed: a playing video counts as sound.
+- **Whether macOS reports the sound a game makes itself**, with Web Audio, and not through a media element. To be measured before the recorder is built.
