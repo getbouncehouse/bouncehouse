@@ -8,7 +8,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { EmailSender } from 'pgstencil/email';
 import { connectDatabase } from 'pgstencil/postgres';
-import { MOST_PEOPLE, randomCode, type Adult, type NewPerson, type Sync } from './family.ts';
+import { MOST_PEOPLE, randomCode, type Adult, type Dates, type NewPerson, type Sync } from './family.ts';
+import { DAY_MS } from './family-time.ts';
 import { invitationEmail, requestEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
 import type { SentVisit, VisitKey } from './history.ts';
@@ -36,6 +37,10 @@ type Ctx = Context<Vars>;
 /** What a list of a family's people may hold: a few more, since two people added at once can both find the last place. */
 const MOST_LISTED = MOST_PEOPLE + 20;
 
+/** Days a report may span: all that is kept. */
+const MOST_DAYS = 400;
+/** Days a report by hour may span. */
+const MOST_DAYS_BY_HOUR = 31;
 /** Visits a computer may send at once. */
 const MOST_VISITS = 500;
 
@@ -110,6 +115,8 @@ function sentVisit(value: unknown): SentVisit | null {
       activeMs: moment(one.activeMs), unsharedMs: moment(one.unsharedMs),
       site: words(one.site, 255), url: maybe(one.url, 4096), title: maybe(one.title, 1024),
     };
+    // An adult's page links to it.
+    if (visit.url !== null && !/^https?:\/\//.test(visit.url)) return null;
     return visit.unsharedMs <= visit.activeMs && visit.activeMs <= visit.lastMs - visit.startedMs ? visit : null;
   } catch {
     return null;
@@ -119,12 +126,23 @@ function visitKey(value: unknown): VisitKey {
   const one = object(value);
   return { startedMs: moment(one.startedMs), deviceId: number(one.deviceId), visitId: moment(one.visitId) };
 }
-/** A time zone as this server knows it. UTC for one it doesn't, so that a computer still joins: an adult can change it. */
-function timeZone(value: unknown): string {
+/** The family's dates. `most`: how many days they may span. */
+function dates(from: unknown, to: unknown, most: number): Dates {
+  const [first, last] = [from, to].map((value) => {
+    const ms = typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) ? Date.parse(value) : NaN;
+    // February 30 is no date, whatever it parses to.
+    if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== value) throw bad();
+    return ms;
+  }) as [number, number];
+  if (last < first || last - first >= most * DAY_MS) throw bad();
+  return { from: from as string, to: to as string };
+}
+/** A time zone by the name this server has for it. Null for one it doesn't know. */
+function timeZone(value: unknown): string | null {
   try {
     return new Intl.DateTimeFormat('en', { timeZone: words(value, 64) }).resolvedOptions().timeZone;
   } catch {
-    return 'UTC';
+    return null;
   }
 }
 const systemOf = (value: Body) => ({ os: words(value.os, 80), version: words(value.version, 40) });
@@ -358,7 +376,8 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       children,
       changed,
       known,
-      timeZone: timeZone(input.timeZone),
+      // So that a computer still joins: an adult can change it.
+      timeZone: timeZone(input.timeZone) ?? 'UTC',
     });
     if (answer.state === 'changed' || answer.state === 'full') {
       // Not joined after all, so the adult can match again.
@@ -411,9 +430,9 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const { token, input, family } = await computer(c);
     const site = input.site === null || input.site === undefined ? null : number(input.site, 1, Number.MAX_SAFE_INTEGER);
     const before = input.before === null || input.before === undefined ? null : visitKey(input.before);
-    const answer = joined(await family.readVisits(token, number(input.personId), site, before));
+    const answer = joined(await family.readVisits(token, number(input.personId), site, before, input.from === undefined ? null : dates(input.from, input.to, MOST_DAYS)));
     if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
-    return c.json({ visits: answer.visits, before: answer.before });
+    return c.json({ time: answer.time, visits: answer.visits, before: answer.before });
   });
 
   app.post('/api/computer/requests', async (c) => {
@@ -489,7 +508,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const you = await memberOf(c.var.db, user.id);
     if (!you) return c.json(null);
     const adults = await adultsOf(c.var.db, you.familyId);
-    const { people, computers, requests } = await c.var.services.family(you.familyId).overview(plain(adults));
+    const { people, computers, requests, timeZones } = await c.var.services.family(you.familyId).overview(plain(adults));
     const invitations = you.isAdmin
       ? (await sql<{ name: string; email: string }>`
           SELECT name, email FROM invitation WHERE family_id = ${you.familyId} AND expires_at > now() ORDER BY id`.execute(c.var.db)).rows
@@ -504,6 +523,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
         .filter((one) => one.isChild)
         .map(({ id, name, avatar, color, cardCode }) => ({ id, name, avatar, color, cardCode })),
       computers,
+      timeZones,
       requests: you.isAdmin ? requests : [],
       invitations,
     });
@@ -552,6 +572,36 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     // Should this fail, they are still listed, and removing them again finishes.
     return done(c, await family.removeAdult(adultId));
   });
+  app.put('/api/family/time-zone', async (c) => {
+    const you = await member(c);
+    const name = timeZone((await body(c)).name);
+    if (!name) throw bad();
+    await familyOf(c, you).setTimeZone(name);
+    return c.json({ ok: true });
+  });
+
+  // --- An adult's phone: a child's history ---
+
+  const found = <T>(c: Ctx, value: T | null) => {
+    if (value === null) throw new Refused(404, 'That is no longer there.');
+    return c.json(value);
+  };
+  app.get('/api/family/children/:id/sites', async (c) => {
+    const family = familyOf(c, await member(c));
+    return found(c, await family.childSites(id(c), dates(c.req.query('from'), c.req.query('to'), MOST_DAYS)));
+  });
+  app.get('/api/family/children/:id/hours', async (c) => {
+    const family = familyOf(c, await member(c));
+    return found(c, await family.childHours(id(c), dates(c.req.query('from'), c.req.query('to'), MOST_DAYS_BY_HOUR)));
+  });
+  /** `before`: the three numbers of the last answer's, with a dot between. */
+  app.get('/api/family/children/:id/visits', async (c) => {
+    const family = familyOf(c, await member(c));
+    const [site, before] = [c.req.query('site'), c.req.query('before')?.split('.').map(Number)];
+    const key = before ? visitKey({ startedMs: before[0], deviceId: before[1], visitId: before[2] }) : null;
+    return found(c, await family.childVisits(id(c), site === undefined ? null : number(Number(site), 1, Number.MAX_SAFE_INTEGER), key));
+  });
+
   app.delete('/api/family/computers/:id', async (c) => done(c, await familyOf(c, await member(c)).removeComputer(id(c))));
 
   app.post('/api/family/requests/:id', async (c) => {

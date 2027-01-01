@@ -28,6 +28,7 @@
     "allow-cancel-opening",
     "allow-show-card",
     "allow-check-family",
+    "allow-read-history",
     "allow-set-kid-safe",
     "allow-show-report",
     "allow-grow-bar",

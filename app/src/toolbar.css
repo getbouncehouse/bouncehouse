@@ -92,6 +92,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .profile-edit .nickname-field { width: 14ch; }
 .profile-edit .avatar-field { width: 38px; padding: 0; text-align: center; font-size: 16px; }
 .profile-edit input[type='color'] { width: 30px; padding: 2px; cursor: pointer; }
+.history { flex: 1 0 100%; max-height: 50vh; overflow-y: auto; }
+.history h3 { margin: 10px 0 2px; font-size: 13px; }
+.history p { margin: 4px 0; color: var(--muted); }
+.history ul { margin: 0; padding: 0; list-style: none; }
+.history li, .history .visit { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 4px 0; border-top: 1px solid var(--line); }
+.history .visit span { min-width: 0; overflow-wrap: anywhere; }
+.history .visit span:last-child { color: var(--muted); }
+.history button { height: 30px; margin-top: 6px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
 .profiles .prompt-error { color: var(--danger); }
 .pads { flex: none; display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; font-weight: 600; white-space: nowrap; }
 .pads:hover, .pads[aria-expanded='true'] { background: var(--field); }

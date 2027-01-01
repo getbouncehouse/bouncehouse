@@ -43,6 +43,20 @@ pub struct UnsentVisit {
     pub title: Option<String>,
 }
 
+/// A visit as it is shown to its child.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptVisit {
+    pub id: i64,
+    pub started_ms: i64,
+    pub last_ms: i64,
+    pub active_ms: i64,
+    pub unshared_ms: i64,
+    pub site_id: i64,
+    pub site: String,
+    pub url: Option<String>,
+    pub title: Option<String>,
+}
+
 impl Store {
     /// Where the family was, from each moment. Empty before this computer joins one.
     pub fn time_zones(&self) -> Result<Vec<(i64, String)>> {
@@ -110,6 +124,38 @@ impl Store {
         };
         tx.commit()?;
         Ok(number)
+    }
+
+    /// A child's visits on this computer, newest first, from before one's start and number.
+    pub fn visits(&self, person: i64, before: Option<(i64, i64)>, most: usize) -> Result<Vec<KeptVisit>> {
+        let (started_ms, id) = before.unwrap_or((i64::MAX, 0));
+        self.kept("(started_ms, visit.id) < (?2, ?3) ORDER BY started_ms DESC, visit.id DESC LIMIT ?4", params![person, started_ms, id, most as i64])
+    }
+
+    /// A child's visits on this computer that began at a moment or later.
+    pub fn visits_since(&self, person: i64, from_ms: i64) -> Result<Vec<KeptVisit>> {
+        self.kept("started_ms >= ?2", params![person, from_ms])
+    }
+
+    fn kept(&self, which: &str, params: &[&dyn rusqlite::ToSql]) -> Result<Vec<KeptVisit>> {
+        let mut query = self.conn.prepare(&format!(
+            "SELECT visit.id, started_ms, last_ms, active_ms, unshared_ms, site.id, domain, url, title
+             FROM visit JOIN page ON page.id = page_id JOIN site ON site.id = site_id WHERE visit.person_id = ?1 AND {which}"
+        ))?;
+        let rows = query.query_map(params, |r| {
+            Ok(KeptVisit {
+                id: r.get(0)?,
+                started_ms: r.get(1)?,
+                last_ms: r.get(2)?,
+                active_ms: r.get(3)?,
+                unshared_ms: r.get(4)?,
+                site_id: r.get(5)?,
+                site: r.get(6)?,
+                url: r.get(7)?,
+                title: r.get(8)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Visits with time the server has not been sent, oldest first.
@@ -239,6 +285,21 @@ mod tests {
         // A late answer to the first takes nothing back.
         store.sent_visits(&sent).unwrap();
         assert!(store.unsent_visits(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_childs_visits_are_read_newest_first_and_none_is_skipped() {
+        let (mut store, [_, mia, sam]) = family();
+        for (n, started_ms) in [1_000, 2_000, 2_000, 3_000].into_iter().enumerate() {
+            store.keep_visit(&visit(mia, Some(&format!("https://poki.com/{n}")), started_ms), None).unwrap();
+        }
+        store.keep_visit(&visit(sam, None, 2_000), None).unwrap();
+        let first = store.visits(mia, None, 2).unwrap();
+        let last = first.last().unwrap();
+        let rest = store.visits(mia, Some((last.started_ms, last.id)), 10).unwrap();
+        let urls = |visits: &[KeptVisit]| visits.iter().map(|v| v.url.clone().unwrap()).collect::<Vec<_>>();
+        assert_eq!([urls(&first), urls(&rest)].concat(), ["https://poki.com/3", "https://poki.com/2", "https://poki.com/1", "https://poki.com/0"]);
+        assert_eq!(store.visits_since(mia, 2_000).unwrap().len(), 3);
     }
 
     #[test]

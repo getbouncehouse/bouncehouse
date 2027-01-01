@@ -20,7 +20,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub use categories::{Category, Choice};
 pub use family::{FamilyLook, FamilyPerson, Hint, Joined, Membership};
-pub use history::UnsentVisit;
+pub use history::{KeptVisit, UnsentVisit};
 pub use scope::{UrlScope, resolve};
 pub use titles::{MAX_TITLE_ID_BYTES, MAX_TITLE_NAME_CHARS, Title, check_title_id, normalize_title_name};
 

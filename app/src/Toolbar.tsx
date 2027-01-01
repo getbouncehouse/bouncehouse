@@ -6,6 +6,7 @@ import { chipTitle, nicknameEdit, panePerson, panesOn, sharesPerson } from './pe
 import { ISSUES, TEMPORARY_TITLE, copyText, noticeTitle, padsHint, problemTitle } from './report';
 import { barAtBottom, numbered, openPanes, paneLetter, paneText, paneTitle, splitOf, thePane } from './split';
 import { Empty, Joining } from './family/Family';
+import { History } from './History';
 import { Titlebar, thisPlatform, type Platform } from './Titlebar';
 import {
   addApp,
@@ -103,6 +104,7 @@ function EditField({ label, title, className, value, onSave }: { label: string; 
 function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarState; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [history, setHistory] = useState(false);
   useEscape(onClose);
   const current = panePerson(state, pane);
   const run = (action: Promise<unknown>) => {
@@ -184,9 +186,15 @@ function PlayerPanel({ pane, state, onClose }: { pane: PaneName; state: ToolbarS
           </span>
         )
       )}
+      {current?.hasHistory && (
+        <button type="button" aria-expanded={history} onClick={() => setHistory(!history)}>
+          Your history
+        </button>
+      )}
       <button type="button" autoFocus onClick={onClose}>
         Done
       </button>
+      {history && current?.hasHistory && <History key={current.id} pane={pane} />}
     </section>
   );
 }

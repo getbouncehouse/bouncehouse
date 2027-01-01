@@ -55,7 +55,7 @@ A spec is the accurate reference for the current code: it states the invariants 
 - **`docs/specs/titles.md`** — `bounce.titles`: allowing an app's titles one by one, candy and veggies, daily play time, and stopping a page whose time is up.
 - **`docs/specs/retro.md`** — The retro player: its cores and their licenses, games and saves, controllers.
 - **`docs/specs/accounts.md`** — Parent sign-in at `bouncehou.se`: one account per address, what may share the address, and deploying. Read before adding a route.
-- **`docs/specs/family-data.md`** — Families: who is in one, joining a computer, syncing people, adults and invitations, and what person, profile, user and player mean; the family's time, sites, and children's history, recorded and kept; and ahead, reading it and limits. Read before changing the local store or the server's tables.
+- **`docs/specs/family-data.md`** — Families: who is in one, joining a computer, syncing people, adults and invitations, and what person, profile, user and player mean; the family's time, sites, and children's history, recorded, kept and read; and ahead, limits. Read before changing the local store or the server's tables.
 - **`docs/specs/build.md`** — Targets and minimum OS versions, what CI runs and produces, and the identifiers a release must keep.
 - **`docs/specs/release.md`** — The release checklist, signing, the update manifest, and how an installed app updates itself.
 

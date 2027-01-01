@@ -1,6 +1,6 @@
 # Family data
 
-> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server; the screens that read it, and limits, are under `## Future`.
+> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Limits are under `## Future`.
 > - Owns what a family's computers and server store about its people, devices, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
@@ -120,6 +120,7 @@ CREATE TABLE time_zone (                         -- where the family was, from e
 ```
 
 - **Must take the family's time zone from the computer that starts it**, and never from one that joins later, or from a computer's own setting after that (rationale). A name the server doesn't know is UTC.
+- **Must let only an adult change it after that**, on their phone, as one setting. A change replaces the name of the list's one row, so every day and hour shown changes, past ones too.
 - Reserved: **must read the time zone from the list everywhere**, as if it had many rows, for the **family-data** scope under `## Future`: it has one. Nothing recorded is rewritten when it has more.
 - **Never store a day or an hour with what happened.**
 - **Must count a visit toward the day it started in.** One ends at the family's midnight, so only changing the time zone later can leave one across two days.
@@ -206,7 +207,6 @@ The computer keeps raising a visit's time, and the server keeps the larger.
 | Call | What it does |
 |---|---|
 | `POST /api/computer/history` | Sends up to 500 visits whose time has grown, each with its number, person, site, URL and title. A computer does so with its timed sync |
-| `POST /api/computer/history/read` | One child's visits from every computer, newest first, of one site or all |
 
 - **Must let the sync answer say whether the server keeps this family's history.** A computer records either way, and once it does sends everything it has.
 - **Must make sending safe to repeat.** A computer marks as sent only the time it sent, and the server never lowers one.
@@ -259,6 +259,25 @@ A page keeps the site it was first sent with.
 
 Source of truth: `History` in `server/worker/history.ts`; `keepsHistory` in `server/worker/family.ts`; `planForgetting` in `server/worker/family-object.ts`; `send_history` in `app/src-tauri/src/family/mod.rs`.
 
+## Reading history
+
+| Call | From | What it does |
+|---|---|---|
+| `POST /api/computer/history/read` | A computer | Pages of the child in a pane, as `visits` gives them, and with dates the same as `sites` |
+| `GET /api/family/children/:id/sites?from&to` | An adult's phone | Time and visits for each site |
+| `GET /api/family/children/:id/hours?from&to` | An adult's phone | Time for each hour of each day |
+| `GET /api/family/children/:id/visits?site&before` | An adult's phone | Pages, newest first, of one site or all |
+
+- **Must let a computer read only the child signed in to its pane**, which the computer enforces: the server knows the computer, not who is at it.
+- **Must take `from` and `to` as the family's dates**, both included.
+- **Must spread a visit's time evenly from its start to its last moment** in a report by hour.
+- **Must show a child their own history**, the same pages and times an adult sees, and tell them there, in their pane's player panel, that an adult can see it. They cannot delete it, and looking at it uses none of their time.
+- **Must warn an adult who picks clicking a name** that a sibling can then see that child's history.
+- **Must show a child what this computer recorded while the server can't be reached**, and say so. A list begun from the server is never continued from here: the numbers in it are the server's.
+- **Must take only an `http` or `https` URL from a computer**: an adult's page links to it.
+
+Source of truth: `ChildHistory` in `server/src/History.tsx`; `History` in `app/src/History.tsx`; `read_history` in `app/src-tauri/src/family/mod.rs`; `spans` and `spread` in `server/worker/family-time.ts`.
+
 ## Who can read it
 
 **We hold the key** to a family's history: one for each family, kept in its Durable Object and locked with `HISTORY_SECRET`, a secret of the Worker's (rationale). The server seals domains, URLs and titles with it. Without it, what is stored shows when each child was browsing, for how long, on how many sites, and the family's time zones.
@@ -274,19 +293,17 @@ Source of truth: `HistoryKey` in `server/worker/history-key.ts`.
 
 **Scope: family-data** — in order. These are the direction, and change as each is designed.
 
-1. **History**: a child's view of their own, an adult's on their phone, and the time zone setting.
-2. **Activities**, with the retro player as their first user, and saves kept by site.
-3. **Limits**: allowed sites, daily limits, candy and veggies, and asking to visit.
-4. **Supervised sessions**, started from an adult's phone.
-5. **A yearly summary** of what each child played, made while its visits last.
-6. **The key to a child's history held by the family**, and not by us ("The family's own key").
-7. **Time zones that change over time**, for a family who travels ("Changing the time zone").
+1. **Activities**, with the retro player as their first user, and saves kept by site.
+2. **Limits**: allowed sites, daily limits, candy and veggies, and asking to visit.
+3. **Supervised sessions**, started from an adult's phone.
+4. **A yearly summary** of what each child played, made while its visits last.
+5. **The key to a child's history held by the family**, and not by us ("The family's own key").
+6. **Time zones that change over time**, for a family who travels ("Changing the time zone").
 
 In these tables a category is 1 for candy and 2 for veggies, and a color is `0xRRGGBB`. Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
 
 ### Changing the time zone
 
-- **Must let only an adult change it**, on their phone, as one setting at first. A change replaces the name of the list's one row, so every day and hour shown changes, past ones too.
 - **Must let an adult say where the family was and when**, as a later step: the list then has more rows.
 
 ### Activities
@@ -322,22 +339,6 @@ CREATE TABLE activity (
 ```
 
 - **Never delete time or saves because a site is no longer allowed.** The time was spent, and the saves return if it is allowed again.
-
-### Reading history
-
-Ready to build.
-
-| Call | From | What it does |
-|---|---|---|
-| `GET /api/family/children/:id/sites?from&to` | An adult's phone | Time and visits for each site |
-| `GET /api/family/children/:id/hours?from&to` | An adult's phone | Time for each hour of each day |
-| `GET /api/family/children/:id/visits?site&before` | An adult's phone | Pages, newest first, of one site or all |
-
-- **Must let a computer read only the child signed in to its pane**, which the computer enforces: the server knows the computer, not who is at it.
-- **Must take `from` and `to` as the family's dates**, both included.
-- **Must spread a visit's time evenly from its start to its last moment** in a report by hour.
-- **Must show a child their own history**, the same pages and times an adult sees, and tell them there, from the first visit, that an adult can see it. They cannot delete it, and looking at it uses none of their time.
-- **Must warn an adult who picks clicking a name** that a sibling can then see that child's history.
 
 ### The family's own key
 

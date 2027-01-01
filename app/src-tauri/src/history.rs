@@ -65,7 +65,7 @@ pub fn used(shared: &Shared, pane: Pane) {
     lock(&shared.history.recorder).used(shared.storage.time.now(), pane);
 }
 
-fn keep(shared: &Shared) {
+pub fn keep(shared: &Shared) {
     lock(&shared.history.recorder).keep(|visit, number| {
         lock(&shared.storage.store).keep_visit(visit, number).unwrap_or_else(|e| {
             log(&format!("history: a visit was not kept: {e}"));

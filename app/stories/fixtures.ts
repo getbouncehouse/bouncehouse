@@ -1,10 +1,10 @@
 // The households the toolbar stories show.
 import type { PaneName, PaneState, Problem, PersonSummary, ToolbarState } from '../src/api';
 
-export const fox: PersonSummary = { id: 1, nickname: 'Player 1', color: '#e2552d', avatar: '🦊', opens: 'click' };
-export const frog: PersonSummary = { id: 2, nickname: 'Sam', color: '#2d7be2', avatar: '🐸', opens: 'click' };
-export const unicorn: PersonSummary = { id: 3, nickname: 'Mia', color: '#9b51e0', avatar: '🦄', opens: 'click' };
-export const robot: PersonSummary = { id: 4, nickname: 'Alex', color: '#2c9a4b', avatar: '🤖', opens: 'click' };
+export const fox: PersonSummary = { id: 1, nickname: 'Player 1', color: '#e2552d', avatar: '🦊', opens: 'click', hasHistory: false };
+export const frog: PersonSummary = { id: 2, nickname: 'Sam', color: '#2d7be2', avatar: '🐸', opens: 'click', hasHistory: false };
+export const unicorn: PersonSummary = { id: 3, nickname: 'Mia', color: '#9b51e0', avatar: '🦄', opens: 'click', hasHistory: false };
+export const robot: PersonSummary = { id: 4, nickname: 'Alex', color: '#2c9a4b', avatar: '🤖', opens: 'click', hasHistory: false };
 
 /** The controller check every pane opens on: the address bar shows it as empty. */
 export const START = 'tauri://localhost/padtest.html';

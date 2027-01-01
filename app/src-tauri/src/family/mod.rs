@@ -12,13 +12,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bounce_core::Pane;
-use bounce_store::{FamilyPerson, Hint, Joined};
+use bounce_store::{FamilyPerson, Hint, Joined, KeptVisit};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Runtime, State};
 
 use crate::problems::{lock, log};
 use crate::{Shared, notify_toolbar, parse_pane, storage};
-use server::{Changed, Choices, Failure, Invitee, NewPerson, Server, Token, Verified};
+use server::{Changed, Choices, Failure, Invitee, NewPerson, Reading, Server, Token, Verified};
 
 /// How often the server is asked whether a QR code on the screen was scanned.
 const ASK_EVERY: Duration = Duration::from_secs(2);
@@ -34,6 +35,12 @@ const MOST_VISITS: usize = 500;
 const FRONT_AFTER: Duration = Duration::from_secs(5);
 /// How long someone who signs in waits for the family's news.
 const CHECK_WAIT: Duration = Duration::from_secs(2);
+/// How long a child waits for their history from every computer.
+const READ_WAIT: Duration = Duration::from_secs(5);
+/// Days a child's time on each site is added up over, today included.
+const READ_DAYS: i64 = 7;
+/// Visits read from this computer at once, as many as the server answers with.
+const READ_VISITS: usize = 100;
 const TALLY_EVERY: Duration = Duration::from_secs(10);
 /// The keychain's account name for this computer's token.
 const TOKEN: &str = "family-token";
@@ -633,6 +640,92 @@ async fn send_history<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
     }
 }
 
+/// The history of the child in a pane, for that child: from every computer, or
+/// from this one while the server can't be reached. `before` is the last
+/// answer's, for the visits that follow it. Nobody else's can be asked for.
+#[tauri::command]
+pub async fn read_history<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String, before: Option<Value>) -> Result<Value, String> {
+    let shared = shared.inner().clone();
+    let person = shared.storage.pane_person(parse_pane(&pane)?).ok_or("nobody is in that pane")?;
+    let child = shared.storage.person(person)?;
+    let family_id = child.family_id.filter(|_| child.is_child).ok_or("only a child has history")?;
+    let zones = shared.storage.time.zones().ok_or("this computer is not in a family")?;
+    let now_ms = shared.storage.time.now().moment_ms;
+    let time_zones: Value = lock(&shared.storage.store).time_zones().map_err(|e| e.to_string())?.into_iter().map(|(from, name)| json!({ "fromMs": from, "name": name })).collect();
+    let answer = |mut answer: Value, here: bool| {
+        answer["timeZones"] = time_zones.clone();
+        answer["here"] = here.into();
+        answer
+    };
+    if before.is_none() {
+        crate::history::keep(&shared);
+    }
+    let was_here = before.as_ref().is_some_and(|key| key["here"] == true);
+    if !was_here && shared.families.keeps_history.load(Ordering::SeqCst) {
+        let today = zones.day(now_ms);
+        let dates = before.is_none().then(|| (date(today - READ_DAYS + 1), date(today)));
+        let reading = Reading { person: family_id, before: before.clone(), dates };
+        let asked = async {
+            // What it has just seen too.
+            if before.is_none() {
+                send_history(&app, &shared).await;
+            }
+            let (token, server) = (shared.families.token(&app).map_err(Failure::Offline)?, server().map_err(Failure::Offline)?);
+            server.read_visits(&token, membership(&shared).map_err(Failure::Offline)?.family, &reading).await
+        };
+        match tokio::time::timeout(READ_WAIT, asked).await {
+            Ok(Ok(read)) => return Ok(answer(read, false)),
+            Ok(Err(e @ Failure::Refused { .. })) => return Err(e.message()),
+            _ => {}
+        }
+    }
+    // The rest of what the server began with can't be told from here.
+    if before.is_some() && !was_here {
+        return Err(Failure::Offline(String::new()).message());
+    }
+    let store = lock(&shared.storage.store);
+    let key = before.as_ref().and_then(|key| Some((key["startedMs"].as_i64()?, key["visitId"].as_i64()?)));
+    let visits = store.visits(person, key, READ_VISITS).map_err(|e| e.to_string())?;
+    let since = match key {
+        Some(_) => None,
+        None => {
+            let first = zones.day(now_ms) - READ_DAYS + 1;
+            let mut visits = store.visits_since(person, now_ms - (READ_DAYS + 1) * 86_400_000).map_err(|e| e.to_string())?;
+            visits.retain(|v| zones.day(v.started_ms) >= first);
+            Some(visits)
+        }
+    };
+    Ok(answer(from_here(&visits, since.as_deref()), true))
+}
+
+/// A day since 1970-01-01, as the server writes dates.
+fn date(day: i64) -> String {
+    (chrono::NaiveDate::default() + chrono::Duration::days(day)).format("%Y-%m-%d").to_string()
+}
+
+/// This computer's visits in the server's words: a page of them, and the time
+/// on each site over `since`, most first.
+fn from_here(visits: &[KeptVisit], since: Option<&[KeptVisit]>) -> Value {
+    let time = since.map(|since| {
+        let mut sites: Vec<(i64, &str, i64, i64)> = vec![];
+        for v in since {
+            match sites.iter_mut().find(|(id, ..)| *id == v.site_id) {
+                Some((_, _, ms, count)) => (*ms, *count) = (*ms + v.active_ms, *count + 1),
+                None => sites.push((v.site_id, &v.site, v.active_ms, 1)),
+            }
+        }
+        sites.sort_by_key(|(id, _, ms, _)| (-ms, *id));
+        let sites: Value = sites.into_iter().map(|(id, domain, ms, visits)| json!({ "id": id, "domain": domain, "activeMs": ms, "visits": visits })).collect();
+        json!({ "totalMs": since.iter().map(|v| v.unshared_ms).sum::<i64>(), "sites": sites })
+    });
+    let before = visits.last().filter(|_| visits.len() == READ_VISITS).map(|v| json!({ "here": true, "startedMs": v.started_ms, "visitId": v.id }));
+    let one = |v: &KeptVisit| json!({
+        "startedMs": v.started_ms, "deviceId": 0, "visitId": v.id, "lastMs": v.last_ms, "activeMs": v.active_ms,
+        "site": { "id": v.site_id, "domain": v.site }, "url": v.url, "title": v.title,
+    });
+    json!({ "time": time, "visits": visits.iter().map(one).collect::<Value>(), "before": before })
+}
+
 /// Hears the family's news before someone signs in, unless that takes long:
 /// then what is here decides, and the next sync goes on trying.
 pub async fn check<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
@@ -838,5 +931,19 @@ mod tests {
         assert!(shown(unfinished(&local))["message"].as_str().unwrap().ends_with("remove it there first."));
         let whose: Vec<(i64, Whose)> = serde_json::from_str(r#"[[1,"you"],[2,{"known":4}],[3,{"new":0}]]"#).unwrap();
         assert_eq!(whose, [(1, Whose::You), (2, Whose::Known(4)), (3, Whose::New(0))]);
+    }
+
+    #[test]
+    fn this_computers_history_reads_as_the_servers() {
+        let visit = |id: i64, site_id: i64, active_ms: i64, unshared_ms: i64| KeptVisit {
+            id, started_ms: id, last_ms: id + active_ms, active_ms, unshared_ms, site_id, site: format!("s{site_id}.com"), url: None, title: None,
+        };
+        let visits = [visit(3, 1, 10, 10), visit(2, 2, 50, 0), visit(1, 1, 20, 20)];
+        let read = from_here(&visits, Some(&visits));
+        assert_eq!(read["time"], json!({ "totalMs": 30, "sites": [{ "id": 2, "domain": "s2.com", "activeMs": 50, "visits": 1 }, { "id": 1, "domain": "s1.com", "activeMs": 30, "visits": 2 }] }));
+        assert_eq!((read["visits"][0]["visitId"].as_i64(), &read["before"]), (Some(3), &Value::Null));
+        let full: Vec<_> = (0..READ_VISITS as i64).rev().map(|id| visit(id, 1, 1, 1)).collect();
+        assert_eq!(from_here(&full, None), json!({ "time": null, "visits": from_here(&full, None)["visits"], "before": { "here": true, "startedMs": 0, "visitId": 0 } }));
+        assert_eq!(date(20_818), "2026-12-31");
     }
 }
