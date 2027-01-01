@@ -60,11 +60,23 @@ export const StillAsked: Story = {
   },
 };
 
+/** Blocked with a message, which stays while the ask waits. */
+export const AskedPastABlock: Story = {
+  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights.' },
+  play: async ({ canvas }) => {
+    await canvas.findByText('Not on school nights.');
+    await userEvent.click(canvas.getByRole('button', { name: 'Ask a grown-up' }));
+    await expect(await canvas.findByRole('heading', { name: 'You asked for roblox.com' })).toBeVisible();
+    await expect(canvas.getByText('It’s blocked: “Not on school nights.”')).toBeVisible();
+  },
+};
+
 export const AnAdultSaidNo: Story = {
   args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights.', asked: { isAllowed: false, message: 'After homework.' } },
   play: async ({ canvas }) => {
     await expect(await canvas.findByRole('heading', { name: 'A grown-up said no to roblox.com' })).toBeVisible();
     await expect(canvas.getByText('After homework.')).toBeVisible();
+    await expect(canvas.getByText('It’s blocked: “Not on school nights.”')).toBeVisible();
     await expect(canvas.getByRole('button', { name: 'Ask again' })).toBeEnabled();
     await expect(canvas.getByRole('link', { name: 'Pick something else' })).toBeVisible();
   },

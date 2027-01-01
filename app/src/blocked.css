@@ -10,6 +10,7 @@ p:empty, .actions [hidden] { display: none; }
 .says { display: grid; justify-items: center; gap: 12px; }
 blockquote { margin: 0; max-width: 36ch; padding: 10px 16px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; white-space: pre-line; }
 blockquote[hidden] { display: none; }
+.note { overflow-wrap: anywhere; white-space: pre-line; }
 .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 10px; }
 .actions > * { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: inherit; font-weight: 600; padding: 9px 20px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: inherit; text-decoration: none; cursor: pointer; }
 .actions button:disabled { opacity: .6; cursor: default; }

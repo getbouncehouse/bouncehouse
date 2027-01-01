@@ -38,7 +38,7 @@ export function blockedHtml(search: string): string {
   const ask = canAsk ? `<button type="button" class="ask">${icon('ask')}<span>Ask a grown-up</span></button>` : '';
   const home = canAsk ? `<a class="home" href="padtest.html">${HOME_ICON}${HOME}</a>` : '';
   const again = why === 'unchecked' && site ? `<a class="again" href="${escape(site.href)}">${icon('again')}Try again</a>` : '';
-  return `<div class="picture ${picture}">${icon(picture)}</div><div class="says" role="status"><h1>${escape(title)}</h1><p class="body">${escape(body)}</p><blockquote hidden></blockquote></div><p class="actions">${ask}${again}${home}<button type="button" class="back">${icon('back')}Go back</button></p><p class="wrong" role="alert"></p>`;
+  return `<div class="picture ${picture}">${icon(picture)}</div><div class="says" role="status"><h1>${escape(title)}</h1><p class="body">${escape(body)}</p><blockquote hidden></blockquote><p class="note"></p></div><p class="actions">${ask}${again}${home}<button type="button" class="back">${icon('back')}Go back</button></p><p class="wrong" role="alert"></p>`;
 }
 
 /** What the app tells of the page that was blocked. */
@@ -62,7 +62,9 @@ export function showBlocked(root: HTMLElement, search: string, backend: BlockedB
   const ask = root.querySelector<HTMLButtonElement>('button.ask');
   if (!ask) return async () => {};
   const { name, ...before } = first(search);
-  const [picture, title, body, quote, wrong] = ['.picture', 'h1', '.body', 'blockquote', '.wrong'].map((one) => root.querySelector<HTMLElement>(one)!);
+  const [picture, title, body, quote, note, wrong] = ['.picture', 'h1', '.body', 'blockquote', '.note', '.wrong'].map((one) => root.querySelector<HTMLElement>(one)!);
+  /** What an adult wrote with the block, which the page keeps saying after an ask. */
+  let why: string | null = null;
   const say = (shows: IconName, heading: string, text: string, message: string | null) => {
     picture.className = `picture ${shows}`;
     picture.innerHTML = icon(shows);
@@ -70,6 +72,7 @@ export function showBlocked(root: HTMLElement, search: string, backend: BlockedB
     body.textContent = text;
     quote.textContent = message;
     quote.hidden = !message;
+    note.textContent = why && shows !== before.picture ? `It’s blocked: “${why}”` : '';
     wrong.textContent = '';
   };
   const waiting = () => {
@@ -83,8 +86,9 @@ export function showBlocked(root: HTMLElement, search: string, backend: BlockedB
     if (!told || JSON.stringify(told) === shown) return;
     shown = JSON.stringify(told);
     const { message, asked } = told;
+    why = message;
     if (asked?.isAllowed === null) return waiting();
-    if (asked?.isAllowed === false) say('no', `A grown-up said no to ${name}`, '', asked.message ?? message);
+    if (asked?.isAllowed === false) say('no', `A grown-up said no to ${name}`, '', asked.message);
     // What they wrote with the block says more than that they blocked it.
     else say(before.picture, before.title, message ? '' : before.body, message);
     ask.hidden = false;
