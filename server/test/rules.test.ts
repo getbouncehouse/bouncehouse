@@ -163,6 +163,10 @@ test('a yes with no blocks adds the place to an activity named after the site, o
       apart.ask('https://a.example/z');
       apart.one.answerAsk(2, { ...yes, everyone });
       expect(apart.rules().activities.at(-1)).toEqual({ ...made, places: [...made.places, 'a.example/z'] });
+      // For other children it doesn't, or they would get pages the adult allowed only to some.
+      apart.ask('https://a.example/w');
+      apart.one.answerAsk(3, { ...yes, everyone: !everyone });
+      expect(apart.rules().activities.at(-1)).toEqual({ name: 'a.example', places: ['a.example/w'], children: everyone ? [apart.mia] : null });
     }
   }
 });
