@@ -590,7 +590,7 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
         (Err(e), _) | (_, Err(e)) => return log(&format!("family: no sync: {e}")),
     };
     match server.sync(&token, membership.family, &looks, rules_version).await {
-        Ok(server::Synced { name, people, keeps_history, rules, zones, heard }) => {
+        Ok(server::Synced { name, people, keeps_history, rules, counted, zones, heard }) => {
             shared.families.keeps_history.store(keeps_history, Ordering::SeqCst);
             let taken = crate::take_people(app, shared, &name, &people, &looks);
             if let Err(e) = &taken {
@@ -611,6 +611,13 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
             let mut store = lock(&shared.storage.store);
             if let Err(e) = store.take_time_zones(&zones).and_then(|()| shared.storage.time.heard(&mut store, &heard)) {
                 log(&format!("family: the time was not taken: {e}"));
+            }
+            // After the people and the time zones, which it goes by. Of the day
+            // the server took it for, however late the answer.
+            if let Some(zones) = shared.storage.time.zones()
+                && let Err(e) = store.take_elsewhere(&zones, heard.server_ms, &counted)
+            {
+                log(&format!("family: what other computers counted was not taken: {e}"));
             }
         }
         // The one answer that erases the family here.

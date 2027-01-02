@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 bounce-history.workspace = true
+bounce-limits.workspace = true
 bounce-rules.workspace = true
 # SQLite is compiled in, so the store never depends on a system library.
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -15,3 +16,6 @@ sha2 = "0.11"
 unicode-segmentation = "1"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+bounce-core.workspace = true

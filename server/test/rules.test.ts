@@ -24,7 +24,7 @@ function family() {
   };
   return { one, storage, sync, tokenHash, dana: joined.you, mia, leo };
 }
-const poki: NewActivity = { name: 'Poki', startUrl: 'https://poki.com/en', places: ['poki.com'], children: null };
+const poki: NewActivity = { name: 'Poki', startUrl: 'https://poki.com/en', places: ['poki.com'], isCandy: true, children: null };
 
 test('a child starts in Adventure, and only a child has a mode', () => {
   const { one, sync, dana, mia, leo } = family();
@@ -47,10 +47,14 @@ test('a computer gets every rule when its version is another, and none when it i
   const { rules } = sync(0);
   expect(rules).toEqual({
     version: 2,
-    activities: [{ id, name: 'Poki', startUrl: 'https://poki.com/en', places: ['games.example', 'poki.com'], children: [mia] }],
+    activities: [{ id, name: 'Poki', startUrl: 'https://poki.com/en', places: ['games.example', 'poki.com'], isCandy: true, children: [mia] }],
     blocks: [{ id: block, personId: null, place: 'roblox.com', message: 'Ask me first.', saidBy: 'Dana' }],
     favorites: [],
     asks: [],
+    limits: [],
+    bedtimes: [],
+    weekend: 65,
+    extra: [],
   });
   expect(sync(2).rules).toBeNull();
   // Whichever way they differ, as on a computer that was in another family.
@@ -189,7 +193,7 @@ test('a yes to this page alone gives the child an activity with it, and only the
 test('a yes never fills an activity past what its form can save', () => {
   const places = Array.from({ length: MOST_PLACES - 1 }, (_, n) => `a.example/${n + 10}`);
   const { one, asks, ask, rules, mia } = asked(MODE.playroom, 'activity', []);
-  const site = { name: 'a.example', startUrl: 'https://a.example/', places, children: [mia] };
+  const site = { name: 'a.example', startUrl: 'https://a.example/', places, isCandy: true, children: [mia] };
   one.saveActivity(null, site);
   one.answerAsk(1, yes, 1);
   // The last that fits, then another tile.

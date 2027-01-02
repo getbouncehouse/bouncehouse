@@ -1,15 +1,17 @@
 //! What the family's children may open, as the server last gave it: the
-//! activities and the blocks, which only an adult's phone writes, and with them
-//! what the children starred and asked for.
+//! activities, the blocks and the limits, which only an adult's phone writes,
+//! and with them what the children starred and asked for.
 //! Contract: docs/specs/family-data.md -> "Playroom and Adventure".
 
 use std::collections::{HashMap, HashSet};
 
 use bounce_history::Page;
+use bounce_limits::Extra;
 use bounce_rules::{Activity, Block, Place, Rules};
 use rusqlite::params;
 
 use crate::history::{page_of, sweep};
+use crate::limits::{self, FamilyBedtime, FamilyLimit};
 use crate::{Result, Store};
 
 /// Every rule of the family, as the server gives them.
@@ -21,6 +23,12 @@ pub struct FamilyRules {
     /// By the family's number for the child.
     pub favorites: Vec<(i64, Favorite)>,
     pub asks: Vec<(i64, Ask)>,
+    pub limits: Vec<FamilyLimit>,
+    pub bedtimes: Vec<FamilyBedtime>,
+    /// The weekend days: 1 for Sunday, 2 for Monday, to 64.
+    pub weekend: u8,
+    /// The last extra time of each child who was given any.
+    pub extra: Vec<(i64, Extra)>,
 }
 
 /// A page a child starred.
@@ -50,6 +58,7 @@ pub struct FamilyActivity {
     pub name: String,
     pub start_url: String,
     pub places: Vec<String>,
+    pub is_candy: bool,
     /// The family's numbers for the children who have it. `None`: every child.
     pub children: Option<Vec<i64>>,
 }
@@ -84,10 +93,11 @@ impl Store {
             }
         }
         tx.execute_batch("DELETE FROM activity_place; DELETE FROM activity_for;")?;
-        for FamilyActivity { id, name, start_url, places, children } in &rules.activities {
+        for FamilyActivity { id, name, start_url, places, is_candy, children } in &rules.activities {
             tx.execute(
-                "INSERT INTO activity (id, name, start_url) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET name = excluded.name, start_url = excluded.start_url",
-                params![id, name, start_url],
+                "INSERT INTO activity (id, name, start_url, is_candy) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (id) DO UPDATE SET name = excluded.name, start_url = excluded.start_url, is_candy = excluded.is_candy",
+                params![id, name, start_url, is_candy],
             )?;
             for place in places {
                 tx.execute("INSERT INTO activity_place (activity_id, place) VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![id, place])?;
@@ -114,6 +124,7 @@ impl Store {
                 params![id, person, place, message, said_by],
             )?;
         }
+        limits::take(&tx, rules, &here)?;
         tx.execute_batch("DELETE FROM favorite; DELETE FROM ask;")?;
         for (person, Favorite { page, title }) in &rules.favorites {
             let Some(&person) = here.get(person) else { continue };
@@ -140,10 +151,10 @@ impl Store {
             return Ok(Rules::default());
         }
         let mut query = self.conn.prepare(
-            "SELECT id, name, start_url, max(person_id IS NOT NULL) FROM activity JOIN activity_for ON activity_id = id
+            "SELECT id, name, start_url, max(person_id IS NOT NULL), is_candy FROM activity JOIN activity_for ON activity_id = id
              WHERE person_id IS NULL OR person_id = ?1 GROUP BY id ORDER BY id",
         )?;
-        let rows = query.query_map([person], |r| Ok(Activity { id: r.get(0)?, name: r.get(1)?, start_url: r.get(2)?, places: vec![], is_own: r.get(3)? }))?;
+        let rows = query.query_map([person], |r| Ok(Activity { id: r.get(0)?, name: r.get(1)?, start_url: r.get(2)?, places: vec![], is_candy: r.get(4)?, is_own: r.get(3)? }))?;
         let mut activities: Vec<Activity> = rows.collect::<rusqlite::Result<_>>()?;
         let mut query = self.conn.prepare("SELECT place FROM activity_place WHERE activity_id = ?1 ORDER BY place")?;
         for activity in &mut activities {
@@ -215,7 +226,7 @@ mod tests {
     }
 
     fn activity(id: i64, place: &str, children: Option<Vec<i64>>) -> FamilyActivity {
-        FamilyActivity { id, name: format!("A{id}"), start_url: format!("https://{place}"), places: vec![place.into()], children }
+        FamilyActivity { id, name: format!("A{id}"), start_url: format!("https://{place}"), places: vec![place.into()], is_candy: true, children }
     }
 
     fn block(id: i64, person: Option<i64>, place: &str) -> FamilyBlock {

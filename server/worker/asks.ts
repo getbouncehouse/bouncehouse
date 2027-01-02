@@ -3,7 +3,7 @@ import type { SqlValue } from './family.ts';
 import type { Keys } from './history-key.ts';
 import { REASON, type History } from './history.ts';
 import { placeOf } from './place.ts';
-import { MODE, MOST_PLACES, type RuleBook } from './rules.ts';
+import { MODE, MOST_PLACES, type NewActivity, type RuleBook } from './rules.ts';
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -186,7 +186,7 @@ export class Asks {
     const [child, activity] = [ask.person_id as number, ask.activity_id as number | null];
     const [url, site] = [this.keys.opened('url', ask.key_id, ask.url)!, this.keys.opened('domain', ask.site_key, ask.domain)!];
     const page = placeOf(url)!;
-    const made = { name: site, startUrl: url };
+    const made = { name: site, startUrl: url, isCandy: true };
     if (answer.alone) {
       const places = [page, ...answer.also];
       const added = this.gain(this.named(site, child, places), { ...made, places, children: [child] });
@@ -210,7 +210,7 @@ export class Asks {
   }
 
   /** Adds places to an activity, or makes it. */
-  private gain(activity: number | null, made: { name: string; startUrl: string; places: string[]; children: number[] | null }): 'ok' | 'gone' | 'full' {
+  private gain(activity: number | null, made: NewActivity): 'ok' | 'gone' | 'full' {
     if (activity !== null) {
       this.book.addPlaces(activity, made.places);
       return 'ok';

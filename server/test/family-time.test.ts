@@ -44,7 +44,7 @@ test('a child’s time by site and by hour, which a new time zone moves', () => 
   one.join({ tokenHash, name: 'PC', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], changed: [], known: [], timeZone: 'America/Los_Angeles' });
   const mia = one.addChild('Mia')!;
   const visit = (id: number, site: string, start: string, minutes: number, unshared = minutes) => ({
-    id, personId: mia, startedMs: at(start), lastMs: at(start) + minutes * 60_000, activeMs: minutes * 60_000, unsharedMs: unshared * 60_000,
+    id, personId: mia, startedMs: at(start), lastMs: at(start) + minutes * 60_000, activeMs: minutes * 60_000, unsharedMs: unshared * 60_000, activityId: null, candyMs: 0, activityMs: 0,
     site, url: `https://${site}/`, title: null,
   });
   // 22:30 on the 8th, then two panes at once on the 9th from 17:45.

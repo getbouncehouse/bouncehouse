@@ -56,6 +56,10 @@ pub struct UnsentVisit {
     pub last_ms: i64,
     pub active_ms: i64,
     pub unshared_ms: i64,
+    /// The activity that covers the page, by the family's number for it.
+    pub activity: Option<i64>,
+    pub candy_ms: i64,
+    pub activity_ms: i64,
     pub site: String,
     pub url: Option<String>,
     pub title: Option<String>,
@@ -115,14 +119,16 @@ impl Store {
         let number = match number {
             Some(number) => tx
                 .query_row(
-                    "UPDATE visit SET last_ms = ?2, active_ms = ?3, unshared_ms = ?4 WHERE id = ?1 RETURNING id",
-                    params![number, visit.last_ms, visit.active_ms, visit.unshared_ms],
+                    "UPDATE visit SET last_ms = ?2, active_ms = ?3, unshared_ms = ?4, candy_ms = ?5, activity_ms = ?6 WHERE id = ?1 RETURNING id",
+                    params![number, visit.last_ms, visit.active_ms, visit.unshared_ms, visit.candy_ms, visit.activity_ms],
                     |r| r.get(0),
                 )
                 .optional()?,
+            // An adult may just have deleted the activity.
             None => Some(tx.query_row(
-                "INSERT INTO visit (person_id, started_ms, page_id, last_ms, active_ms, unshared_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id",
-                params![visit.person, visit.started_ms, page, visit.last_ms, visit.active_ms, visit.unshared_ms],
+                "INSERT INTO visit (person_id, started_ms, page_id, activity_id, last_ms, active_ms, unshared_ms, candy_ms, activity_ms)
+                 VALUES (?1, ?2, ?3, (SELECT id FROM activity WHERE id = ?4), ?5, ?6, ?7, ?8, ?9) RETURNING id",
+                params![visit.person, visit.started_ms, page, visit.toward.activity, visit.last_ms, visit.active_ms, visit.unshared_ms, visit.candy_ms, visit.activity_ms],
                 |r| r.get(0),
             )?),
         };
@@ -165,7 +171,7 @@ impl Store {
     /// Visits with time the server has not been sent, oldest first.
     pub fn unsent_visits(&self, most: usize) -> Result<Vec<UnsentVisit>> {
         let mut query = self.conn.prepare(
-            "SELECT visit.id, person.family_person_id, started_ms, last_ms, active_ms, unshared_ms, domain, url, title
+            "SELECT visit.id, person.family_person_id, started_ms, last_ms, active_ms, unshared_ms, domain, url, title, activity_id, candy_ms, activity_ms
              FROM visit JOIN person ON person.id = visit.person_id JOIN page ON page.id = page_id JOIN site ON site.id = site_id
              WHERE active_ms > sent_ms AND family_person_id IS NOT NULL ORDER BY visit.id LIMIT ?1",
         )?;
@@ -180,6 +186,9 @@ impl Store {
                 site: r.get(6)?,
                 url: r.get(7)?,
                 title: r.get(8)?,
+                activity: r.get(9)?,
+                candy_ms: r.get(10)?,
+                activity_ms: r.get(11)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -209,6 +218,8 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use bounce_history::Toward;
+
     use super::*;
     use crate::{FamilyPerson, Joined, Membership};
 
@@ -229,7 +240,8 @@ mod tests {
 
     fn visit(person: i64, url: Option<&str>, started_ms: i64) -> Visit {
         let page = Page { site: "poki.com".into(), url: url.map(Into::into) };
-        Visit { person, page, title: url.map(|_| "Tetris".into()), started_ms, last_ms: started_ms + 5_000, active_ms: 4_000, unshared_ms: 3_000 }
+        let toward = Toward { activity: None, is_candy: true };
+        Visit { person, page, toward, title: url.map(|_| "Tetris".into()), started_ms, last_ms: started_ms + 5_000, active_ms: 4_000, unshared_ms: 3_000, candy_ms: 3_000, activity_ms: 0 }
     }
 
     fn count(store: &Store, table: &str) -> i64 {

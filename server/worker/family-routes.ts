@@ -14,6 +14,7 @@ import { DAY_MS } from './family-time.ts';
 import { askEmail, invitationEmail, requestEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
 import { MOST_FAVORITES, REASON, type SentBlocked, type SentVisit, type VisitKey } from './history.ts';
+import { GIVEN, KIND, NIGHT_MINUTES, type Amounts, type LimitOf, type Night, type Nights } from './limits.ts';
 import { placeOf } from './place.ts';
 import { MODE, MOST_ACTIVITIES, MOST_BLOCKS, MOST_PLACES, type Mode, type NewActivity, type NewBlock } from './rules.ts';
 
@@ -117,6 +118,8 @@ function urlOf(value: unknown): string {
   return url;
 }
 const maybe = <T>(value: unknown, read: (value: unknown) => T) => (value === null || value === undefined ? null : read(value));
+/** For what may be null, and may not be left out. */
+const orNull = <T>(value: unknown, read: (value: unknown) => T) => (value === null ? null : read(value));
 /** Null for one that makes no sense: refusing it would hold up every other visit, each time it is sent. */
 function sentVisit(value: unknown): SentVisit | null {
   try {
@@ -124,9 +127,10 @@ function sentVisit(value: unknown): SentVisit | null {
     const visit = {
       id: moment(one.id), personId: number(one.personId), startedMs: moment(one.startedMs), lastMs: moment(one.lastMs),
       activeMs: moment(one.activeMs), unsharedMs: moment(one.unsharedMs),
+      activityId: orNull(one.activityId, (id) => number(id)), candyMs: moment(one.candyMs), activityMs: moment(one.activityMs),
       site: siteOf(one.site), url: maybe(one.url, urlOf), title: maybe(one.title, (title) => text(title, 1024)),
     };
-    return visit.unsharedMs <= visit.activeMs && visit.activeMs <= visit.lastMs - visit.startedMs ? visit : null;
+    return Math.max(visit.unsharedMs, visit.candyMs, visit.activityMs) <= visit.activeMs && visit.activeMs <= visit.lastMs - visit.startedMs ? visit : null;
   } catch {
     return null;
   }
@@ -175,9 +179,9 @@ function webAddress(value: unknown): string {
 }
 function activity(value: Body): NewActivity {
   const places = list(value.places, MOST_PLACES, place);
-  if (!places.length) throw bad();
+  if (!places.length || typeof value.isCandy !== 'boolean') throw bad();
   return {
-    name: nameOf(value.name), startUrl: webAddress(value.startUrl), places,
+    name: nameOf(value.name), startUrl: webAddress(value.startUrl), places, isCandy: value.isCandy,
     children: value.children === null ? null : list(value.children, MOST_LISTED, (one) => number(one)),
   };
 }
@@ -187,6 +191,32 @@ function block(value: Body): NewBlock {
     place: place(value.place),
     message: note(value.message),
   };
+}
+/** Which limit, and for whom. */
+function limitOf(value: Body): LimitOf {
+  const kind = Object.values(KIND).find((kind) => kind === value.kind);
+  const activityId = orNull(value.activityId, (id) => number(id));
+  if (!kind || (kind === KIND.activity) !== (activityId !== null)) throw bad();
+  return { personId: orNull(value.personId, (id) => number(id)), kind, activityId };
+}
+function amounts(value: unknown): Amounts {
+  const one = object(value);
+  const amount = (ms: unknown) => orNull(ms, (ms) => number(ms, 0, DAY_MS));
+  return { schoolMs: amount(one.schoolMs), weekendMs: amount(one.weekendMs) };
+}
+function night(value: unknown): Night {
+  const one = object(value);
+  const from = number(one.from, 0, NIGHT_MINUTES);
+  return { from, until: number(one.until, from + 1, NIGHT_MINUTES) };
+}
+function nights(value: unknown): Nights {
+  const one = object(value);
+  return { school: orNull(one.school, night), weekend: orNull(one.weekend, night) };
+}
+function minutesGiven(value: unknown): number {
+  const found = GIVEN.find((minutes) => minutes === value);
+  if (!found) throw bad();
+  return found;
 }
 /** The family's dates. `most`: how many days they may span. */
 function dates(from: unknown, to: unknown, most: number): Dates {
@@ -710,6 +740,31 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     return saved(c, await familyOf(c, you).saveBlock(block(await body(c)), you.id));
   });
   app.delete('/api/family/blocks/:id', async (c) => done(c, await familyOf(c, await member(c)).removeBlock(id(c))));
+
+  // --- An adult's phone: how long they may play ---
+
+  app.get('/api/family/limits', async (c) => c.json(await familyOf(c, await member(c)).limits()));
+  /** `amounts` null takes the limit away. */
+  app.put('/api/family/limits', async (c) => {
+    const family = familyOf(c, await member(c));
+    const input = await body(c);
+    return done(c, (await family.saveLimit(limitOf(input), orNull(input.amounts, amounts))) === 'ok');
+  });
+  /** `nights` null takes the bedtime away. */
+  app.put('/api/family/bedtimes', async (c) => {
+    const family = familyOf(c, await member(c));
+    const input = await body(c);
+    return done(c, (await family.saveBedtime(orNull(input.personId, (id) => number(id)), orNull(input.nights, nights))) === 'ok');
+  });
+  app.put('/api/family/weekend', async (c) => {
+    const family = familyOf(c, await member(c));
+    await family.setWeekend(number((await body(c)).days, 0, 127));
+    return c.json({ ok: true });
+  });
+  app.post('/api/family/children/:id/time', async (c) => {
+    const given = await familyOf(c, await member(c)).giveTime(id(c), minutesGiven((await body(c)).minutes));
+    return given === 'gone' ? done(c, false) : c.json(given);
+  });
 
   app.post('/api/family/asks/:id', async (c) => {
     const you = await member(c);

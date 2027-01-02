@@ -76,8 +76,26 @@ impl Room {
         self.now.timer_ms += ms;
     }
 
+    /// A page in no activity.
     fn show(&mut self, pane: Pane, person: i64, url: &str) {
-        self.recorder.shows(self.now, &self.zones, pane, Some((person, Some(page(url)))));
+        self.show_toward(pane, person, url, NONE);
+    }
+
+    fn show_toward(&mut self, pane: Pane, person: i64, url: &str, toward: Toward) {
+        self.recorder.shows(self.now, &self.zones, pane, Some((person, Some((page(url), toward)))));
+    }
+
+    /// What each visit so far added to the day, to candy and to its activity, in seconds.
+    fn counted(&mut self) -> Vec<[i64; 3]> {
+        self.visits();
+        self.kept.iter().map(|v| [v.unshared_ms, v.candy_ms, v.activity_ms].map(|ms| ms / SECOND)).collect()
+    }
+
+    /// What is kept of a child, and what is not yet, added up, in seconds.
+    fn total(&self, person: i64) -> [i64; 3] {
+        let kept = self.kept.iter().filter(|v| v.person == person).map(Visit::counted);
+        let all = kept.chain(self.recorder.not_kept(person).map(|(.., more)| more));
+        all.fold([0; 3], |[day, candy, activity], c| [day + c.day_ms, candy + c.candy_ms, activity + c.activity_ms]).map(|ms| ms / SECOND)
     }
 
     fn close(&mut self, pane: Pane) {
@@ -101,7 +119,7 @@ impl Room {
         });
         let start = self.started;
         for v in &self.kept {
-            assert!(v.unshared_ms >= 0 && v.unshared_ms <= v.active_ms && v.active_ms <= v.last_ms - v.started_ms, "{v:?}");
+            assert!([v.unshared_ms, v.candy_ms, v.activity_ms].iter().all(|ms| (0..=v.active_ms).contains(ms)) && v.active_ms <= v.last_ms - v.started_ms, "{v:?}");
         }
         let seconds = |v: &Visit| [v.started_ms - start, v.last_ms - start, v.active_ms, v.unshared_ms].map(|ms| ms / SECOND);
         self.kept.iter().map(|v| (v.page.url.clone().unwrap_or_default(), seconds(v))).collect()
@@ -111,6 +129,9 @@ impl Room {
 const POKI: &str = "https://poki.com/tetris";
 const POKI_2: &str = "https://games.poki.com/snake";
 const TUBE: &str = "https://www.youtube.com/watch?v=abc";
+const NONE: Toward = Toward { activity: None, is_candy: true };
+const GAMES: Toward = Toward { activity: Some(1), is_candy: true };
+const MATH: Toward = Toward { activity: Some(2), is_candy: false };
 
 fn at(url: &str, times: [i64; 4]) -> (String, [i64; 4]) {
     (url.into(), times)
@@ -413,4 +434,98 @@ fn a_reading_of_the_time_taken_before_the_last_one_counts_nothing_again() {
     room.now = later;
     room.run(3 * SECOND);
     assert_eq!(room.visits(), [at(POKI, [0, 9, 9, 9])]);
+}
+
+#[test]
+fn two_panes_count_once_toward_each_limit() {
+    for (left, right, counted) in [
+        // One activity on two sites: an hour of it is an hour.
+        (GAMES, GAMES, [[60, 60, 60], [0, 0, 0]]),
+        // Both candy, and only one of them in an activity.
+        (NONE, GAMES, [[60, 60, 0], [0, 0, 60]]),
+        // Candy that began after veggies is all the candy there was.
+        (MATH, GAMES, [[60, 0, 60], [0, 60, 60]]),
+        (MATH, MATH, [[60, 0, 60], [0, 0, 0]]),
+    ] {
+        let mut room = Room::new();
+        room.using = vec![Left, Right];
+        // Of two that begin together, the pane used last is first.
+        room.show_toward(Right, MIA, TUBE, right);
+        room.show_toward(Left, MIA, POKI, left);
+        // Another child's time is their own.
+        room.show_toward(Pane::Third, SAM, POKI, left);
+        room.using.push(Pane::Third);
+        room.run(MINUTE);
+        let all = room.counted();
+        let of = |person: i64, url: &str| room.kept.iter().position(|v| v.person == person && v.page.url.as_deref() == Some(url)).unwrap();
+        assert_eq!([all[of(MIA, POKI)], all[of(MIA, TUBE)]], counted, "{left:?} {right:?}");
+        assert_eq!(all[of(SAM, POKI)], counted[0]);
+    }
+}
+
+#[test]
+fn the_one_left_counts_when_the_other_toward_a_limit_stops() {
+    let mut room = Room::new();
+    room.using = vec![Left, Right];
+    room.show_toward(Left, MIA, POKI, GAMES);
+    room.run(MINUTE);
+    room.show_toward(Right, MIA, TUBE, GAMES);
+    room.run(MINUTE);
+    room.close(Left);
+    room.run(MINUTE);
+    assert_eq!(room.counted(), [[120, 120, 120], [60, 60, 60]]);
+}
+
+#[test]
+fn a_page_whose_activity_or_mark_changes_begins_a_new_visit() {
+    let mut room = Room::new();
+    room.using = vec![Left];
+    room.show_toward(Left, MIA, POKI, NONE);
+    room.recorder.titled(Left, Some("Tetris".into()));
+    room.run(MINUTE);
+    room.show_toward(Left, MIA, POKI, GAMES);
+    room.show_toward(Left, MIA, POKI, GAMES);
+    room.run(MINUTE);
+    // An adult marks it veggies.
+    room.show_toward(Left, MIA, POKI, Toward { is_candy: false, ..GAMES });
+    room.run(MINUTE);
+    assert_eq!(room.visits(), [at(POKI, [0, 60, 60, 60]), at(POKI, [60, 120, 60, 60]), at(POKI, [120, 180, 60, 60])]);
+    assert_eq!(room.counted(), [[60, 60, 0], [60, 60, 60], [60, 0, 60]]);
+    // The page is the same one, so its title stays.
+    assert!(room.kept.iter().all(|v| v.title.as_deref() == Some("Tetris")));
+}
+
+#[test]
+fn one_page_in_two_activities_counts_in_the_pane_used_last() {
+    let mut room = Room::new();
+    room.using = vec![Left, Right];
+    room.show_toward(Left, MIA, POKI, GAMES);
+    room.show_toward(Right, MIA, POKI, MATH);
+    room.run(MINUTE);
+    assert_eq!(room.counted(), [[60, 0, 60]]);
+    assert_eq!(room.kept[0].toward, MATH);
+}
+
+#[test]
+fn what_is_kept_and_what_is_not_yet_are_all_of_the_time_and_no_more() {
+    let mut room = Room::new();
+    room.using = vec![Left, Right];
+    room.show_toward(Left, MIA, POKI, GAMES);
+    room.show_toward(Right, MIA, TUBE, NONE);
+    for seconds in 1..=90 {
+        room.run(SECOND);
+        // The store hears of it only now and then, and once it cannot write.
+        if seconds % 7 == 0 {
+            room.visits();
+        }
+        if seconds == 30 {
+            room.recorder.keep(|_, _| None);
+        }
+        assert_eq!(room.total(MIA), [seconds; 3]);
+        assert_eq!(room.total(SAM), [0; 3]);
+    }
+    room.close(Left);
+    assert_eq!(room.total(MIA), [90; 3]);
+    room.visits();
+    assert_eq!(room.total(MIA), [90; 3]);
 }
