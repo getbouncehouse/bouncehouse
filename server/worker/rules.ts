@@ -66,6 +66,7 @@ CREATE TABLE ask (
   activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,
   asked_ms INTEGER NOT NULL,
   is_allowed INTEGER CHECK (is_allowed IN (0, 1)), -- NULL: waiting
+  emailed_ms INTEGER, -- NULL: no email was sent for it
   key_id INTEGER REFERENCES history_key (id), message BLOB, -- sealed
   CHECK ((message IS NULL) = (key_id IS NULL))
 );
@@ -87,6 +88,8 @@ export type Mode = (typeof MODE)[keyof typeof MODE];
 /** In one family. */
 export const MOST_ACTIVITIES = 200;
 export const MOST_BLOCKS = 500;
+/** In one activity. */
+export const MOST_PLACES = 100;
 
 export interface NewActivity {
   name: string;
@@ -163,6 +166,10 @@ export class RuleBook {
     };
   }
 
+  hasRoom(activities: number): boolean {
+    return this.count('activity') + activities <= MOST_ACTIVITIES;
+  }
+
   /** Makes an activity, or changes the one with this number. Its number, or why not. */
   saveActivity(id: number | null, activity: NewActivity): number | 'gone' | 'full' {
     this.keys.clear();
@@ -170,7 +177,7 @@ export class RuleBook {
     const { id: keyId, key } = this.keys.newest();
     const sealed = [keyId, blob(key.seal('activity', activity.name)), blob(key.seal('url', activity.startUrl))] as const;
     if (id === null) {
-      if (this.count('activity') >= MOST_ACTIVITIES) return 'full';
+      if (!this.hasRoom(1)) return 'full';
       id = this.rows('INSERT INTO activity (key_id, name, start_url) VALUES (?, ?, ?) RETURNING id', ...sealed)[0]!.id as number;
     } else if (!this.rows('UPDATE activity SET key_id = ?, name = ?, start_url = ? WHERE id = ? RETURNING id', ...sealed, id).length) return 'gone';
     this.rows('DELETE FROM activity_place WHERE activity_id = ?', id);
@@ -184,6 +191,26 @@ export class RuleBook {
       this.rows('INSERT INTO activity_for (activity_id, person_id) VALUES (?, ?)', id, child);
     this.changed();
     return id;
+  }
+
+  /** Adds places to an activity, for everyone who has it. Whoever calls it sees that they fit. */
+  addPlaces(id: number, places: string[]): void {
+    this.keys.clear();
+    const { id: keyId, key } = this.keys.newest();
+    for (const place of new Set(places))
+      this.rows(
+        'INSERT INTO activity_place (activity_id, digest, key_id, place) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
+        id, blob(key.digest('place', place)), keyId, blob(key.seal('place', place)),
+      );
+    this.changed();
+  }
+
+  /** Removes the block a child has of their own on exactly this place. */
+  removeOwnBlock(personId: number, place: string): void {
+    this.keys.clear();
+    // One sealed with an older key has that key's digest.
+    for (const { id, key_id } of this.rows('SELECT id, key_id FROM block WHERE person_id = ?', personId))
+      if (this.removed(this.rows('DELETE FROM block WHERE id = ? AND digest = ? RETURNING id', id as number, blob(this.keys.of(key_id as number).digest('place', place))))) return;
   }
 
   /** False when there is none. */

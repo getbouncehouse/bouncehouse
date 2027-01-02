@@ -429,7 +429,7 @@ export const AddANewPerson: Story = {
       },
       {
         title: 'An admin answers',
-        text: 'The email opens this page. Dana sees which kind of profile each is, and Alex’s address, since a child could have typed it. “No” deletes the request.',
+        text: 'The email opens this page. Dana sees which kind of profile each is, and Alex’s address, since a child could have typed it. “Don’t” deletes the request.',
         screens: (
           <Phone name={DANAS}>
             <Family people={family} computers={computers} you="Dana" asked={[{ name: 'Leo', on: PC }, { name: 'Alex', email: 'alex@example.com', on: PC }]} />

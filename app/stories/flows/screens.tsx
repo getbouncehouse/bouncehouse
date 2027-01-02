@@ -208,7 +208,7 @@ export const Family = ({ people, computers, you, asked = [] }: FamilyProps) => (
         </p>
         <div className="actions">
           <button type="button" className="primary">{email ? 'Send invitation' : `Add ${name}`}</button>
-          <button type="button" className="secondary">No</button>
+          <button type="button" className="secondary">{email ? `Don’t invite ${name}` : `Don’t add ${name}`}</button>
         </div>
       </section>
     ))}

@@ -115,7 +115,7 @@ button:disabled {
   gap: 0.625rem;
   width: 100%;
   min-height: 3rem;
-  padding: 0 1rem;
+  padding: 0.5rem 1rem;
   border: 1px solid transparent;
   border-radius: 0.625rem;
   font-weight: 600;
@@ -135,6 +135,12 @@ button:disabled {
 }
 .secondary:hover:enabled {
   background: var(--hover);
+}
+.actions svg,
+form button svg {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
 }
 .address + .secondary {
   margin-top: 1.5rem;
@@ -369,4 +375,42 @@ select {
   background: var(--ground);
   color: inherit;
   font: inherit;
+}
+
+/* What the children may open. */
+textarea {
+  width: 100%;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+fieldset {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+legend {
+  margin-bottom: 0.5rem;
+  padding: 0;
+  font-weight: 600;
+}
+fieldset ul {
+  margin: 0;
+  padding-left: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.choice {
+  overflow-wrap: anywhere;
+}
+a.address {
+  color: var(--link);
+}
+.group > .link + .link {
+  margin-left: 1.25rem;
 }
