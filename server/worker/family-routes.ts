@@ -2,6 +2,7 @@
 // Postgres knows who is in which family, and the family's own object the rest.
 // No transaction covers both, so Postgres goes first and what follows it can
 // be repeated: by the computer asking again, or by an adult's next page.
+import { MOST_WAITING, type Answer } from './asks.ts';
 import { createHash, randomInt } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -10,9 +11,11 @@ import type { EmailSender } from 'pgstencil/email';
 import { connectDatabase } from 'pgstencil/postgres';
 import { MOST_PEOPLE, randomCode, type Adult, type Dates, type NewPerson, type Sync } from './family.ts';
 import { DAY_MS } from './family-time.ts';
-import { invitationEmail, requestEmail } from './family-emails.ts';
+import { askEmail, invitationEmail, requestEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
-import type { SentVisit, VisitKey } from './history.ts';
+import { MOST_FAVORITES, REASON, type SentBlocked, type SentVisit, type VisitKey } from './history.ts';
+import { placeOf } from './place.ts';
+import { MODE, MOST_ACTIVITIES, MOST_BLOCKS, MOST_PLACES, type Mode, type NewActivity, type NewBlock } from './rules.ts';
 
 export interface FamilyServices {
   origin: string;
@@ -101,30 +104,89 @@ function person(value: unknown): NewPerson {
   return { playerKey: bytes(one.playerKey, 16), name: nameOf(one.name), ...look(one) };
 }
 const moment = (value: unknown) => number(value, 0, Number.MAX_SAFE_INTEGER);
+/** As a page gave it, with nothing trimmed. */
+function text(value: unknown, most: number): string {
+  if (typeof value !== 'string' || !value || value.length > most) throw bad();
+  return value;
+}
+const siteOf = (value: unknown) => text(value, 255);
+/** An adult's page links to it. */
+function urlOf(value: unknown): string {
+  const url = text(value, 4096);
+  if (!/^https?:\/\//.test(url)) throw bad();
+  return url;
+}
+const maybe = <T>(value: unknown, read: (value: unknown) => T) => (value === null || value === undefined ? null : read(value));
 /** Null for one that makes no sense: refusing it would hold up every other visit, each time it is sent. */
 function sentVisit(value: unknown): SentVisit | null {
-  const words = (value: unknown, most: number) => {
-    if (typeof value !== 'string' || !value || value.length > most) throw bad();
-    return value;
-  };
-  const maybe = (value: unknown, most: number) => (value === null || value === undefined ? null : words(value, most));
   try {
     const one = object(value);
     const visit = {
       id: moment(one.id), personId: number(one.personId), startedMs: moment(one.startedMs), lastMs: moment(one.lastMs),
       activeMs: moment(one.activeMs), unsharedMs: moment(one.unsharedMs),
-      site: words(one.site, 255), url: maybe(one.url, 4096), title: maybe(one.title, 1024),
+      site: siteOf(one.site), url: maybe(one.url, urlOf), title: maybe(one.title, (title) => text(title, 1024)),
     };
-    // An adult's page links to it.
-    if (visit.url !== null && !/^https?:\/\//.test(visit.url)) return null;
     return visit.unsharedMs <= visit.activeMs && visit.activeMs <= visit.lastMs - visit.startedMs ? visit : null;
   } catch {
     return null;
   }
 }
+/** Null for one that makes no sense, as with a visit. */
+function sentBlocked(value: unknown): SentBlocked | null {
+  try {
+    const one = object(value);
+    const reason = Object.values(REASON).find((reason) => reason === one.reason);
+    const rule = (id: unknown) => (id === null ? null : number(id));
+    if (!reason) return null;
+    return {
+      id: moment(one.id), personId: number(one.personId), blockedMs: moment(one.blockedMs), site: siteOf(one.site), url: urlOf(one.url),
+      activityId: rule(one.activityId), reason, blockId: rule(one.blockId), times: number(one.times),
+    };
+  } catch {
+    return null;
+  }
+}
+/** What an adult writes to a child. */
+const note = (value: unknown) => (value === null ? null : words(value, 200));
+function askAnswer(input: Body): Answer {
+  if (input.yes === false) return { yes: false, message: note(input.message) };
+  if (input.yes !== true || typeof input.alone !== 'boolean' || typeof input.everyone !== 'boolean' || typeof input.join !== 'boolean') throw bad();
+  return { yes: true, alone: input.alone, place: input.place === null ? null : place(input.place), also: list(input.also, 5, place), everyone: input.everyone, join: input.join };
+}
 function visitKey(value: unknown): VisitKey {
   const one = object(value);
   return { startedMs: moment(one.startedMs), deviceId: number(one.deviceId), visitId: moment(one.visitId) };
+}
+function mode(value: unknown): Mode {
+  const found = Object.values(MODE).find((one) => one === value);
+  if (!found) throw bad();
+  return found;
+}
+function place(value: unknown): string {
+  const found = typeof value === 'string' && value.length <= 2048 ? placeOf(value) : null;
+  if (!found) throw new Refused(400, 'Check the address.');
+  return found;
+}
+/** Opened by a child's computer, and linked to on an adult's page. */
+function webAddress(value: unknown): string {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) throw bad();
+  place(value);
+  return value;
+}
+function activity(value: Body): NewActivity {
+  const places = list(value.places, MOST_PLACES, place);
+  if (!places.length) throw bad();
+  return {
+    name: nameOf(value.name), startUrl: webAddress(value.startUrl), places,
+    children: value.children === null ? null : list(value.children, MOST_LISTED, (one) => number(one)),
+  };
+}
+function block(value: Body): NewBlock {
+  return {
+    personId: value.personId === null ? null : number(value.personId),
+    place: place(value.place),
+    message: note(value.message),
+  };
 }
 /** The family's dates. `most`: how many days they may span. */
 function dates(from: unknown, to: unknown, most: number): Dates {
@@ -260,7 +322,7 @@ async function invite(c: Ctx, by: Member, to: Invitee) {
 export function familyRoutes(services: (c: Context) => FamilyServices) {
   const app = new Hono<Vars>();
   const [small, history] = [bodyLimit({ maxSize: 64 * 1024 }), bodyLimit({ maxSize: 4 * 1024 * 1024 })];
-  app.use('*', (c, next) => (c.req.path === '/api/computer/history' ? history : small)(c, next));
+  app.use('*', (c, next) => (['/api/computer/history', '/api/computer/blocked'].includes(c.req.path) ? history : small)(c, next));
   app.use('*', async (c, next) => {
     const now = services(c);
     // A browser attaches the login to a subdomain's requests too.
@@ -414,7 +476,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       const one = object(value);
       return { id: number(one.id), ...look(one), lastChangedMs: number(one.lastChangedMs, 0, Number.MAX_SAFE_INTEGER) };
     });
-    const { state: _, ...answer } = joined(await family.sync(token, { ...systemOf(input), changed }));
+    const { state: _, ...answer } = joined(await family.sync(token, { ...systemOf(input), changed, rulesVersion: number(input.rulesVersion, 0, Number.MAX_SAFE_INTEGER) }));
     return c.json(answer);
   });
 
@@ -424,6 +486,55 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const answer = joined(await family.takeVisits(token, visits));
     if (answer.state === 'notKept') throw new Refused(409, 'This family’s history stays on its computers.', 'notKept');
     return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/blocked', async (c) => {
+    const { token, input, family } = await computer(c);
+    const blocked = list(input.blocked, MOST_VISITS, sentBlocked).filter((one) => one !== null);
+    const answer = joined(await family.takeBlocked(token, blocked));
+    if (answer.state === 'notKept') throw new Refused(409, 'This family’s history stays on its computers.', 'notKept');
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/asks', async (c) => {
+    const { token, input, family, familyId } = await computer(c);
+    const site = siteOf(input.site);
+    const answer = joined(await family.askForPage(token, {
+      personId: number(input.personId), site, url: urlOf(input.url), activityId: input.activityId === null ? null : number(input.activityId),
+      blockIds: list(input.blockIds, MOST_BLOCKS, (id) => number(id)),
+    }));
+    if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
+    if (answer.state === 'full') throw new Refused(429, `You’ve asked for ${MOST_WAITING} pages. Wait for a grown-up to answer.`);
+    // The ask stands without its email: an adult sees it on their page.
+    if (answer.notify) {
+      const { services } = c.var;
+      const { child, computer } = answer.notify;
+      await Promise.allSettled(
+        (await adultsOf(c.var.db, familyId)).map((to) => services.email.send(askEmail({ from: services.emailFrom, origin: services.origin, to: to.email, child, site, computer }))),
+      );
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/favorites', async (c) => {
+    const { token, input, family } = await computer(c);
+    if (typeof input.isStarred !== 'boolean') throw bad();
+    const page = { personId: number(input.personId), site: siteOf(input.site), url: urlOf(input.url), title: maybe(input.title, (title) => text(title, 1024)) };
+    const { state } = joined(await family.star(token, page, input.isStarred));
+    if (state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
+    if (state === 'full') throw new Refused(409, `You have ${MOST_FAVORITES} favorites. Take a star away first.`);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/blocked/read', async (c) => {
+    const { token, input, family } = await computer(c);
+    const before = maybe(input.before, (value) => {
+      const one = object(value);
+      return { blockedMs: moment(one.blockedMs), deviceId: number(one.deviceId), blockedId: moment(one.blockedId) };
+    });
+    const answer = joined(await family.readBlocked(token, number(input.personId), before));
+    if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
+    return c.json({ blocked: answer.blocked, before: answer.before });
   });
 
   app.post('/api/computer/history/read', async (c) => {
@@ -508,7 +619,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const you = await memberOf(c.var.db, user.id);
     if (!you) return c.json(null);
     const adults = await adultsOf(c.var.db, you.familyId);
-    const { people, computers, requests, timeZones } = await c.var.services.family(you.familyId).overview(plain(adults));
+    const { people, computers, requests, asks, timeZones } = await c.var.services.family(you.familyId).overview(plain(adults));
     const invitations = you.isAdmin
       ? (await sql<{ name: string; email: string }>`
           SELECT name, email FROM invitation WHERE family_id = ${you.familyId} AND expires_at > now() ORDER BY id`.execute(c.var.db)).rows
@@ -521,10 +632,11 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
         .map(({ id, name, avatar, color, kidSafe, adultId }) => ({ id, name, avatar, color, kidSafe, you: adultId === you.id, isAdmin: admins.has(adultId!) })),
       children: people
         .filter((one) => one.isChild)
-        .map(({ id, name, avatar, color, cardCode }) => ({ id, name, avatar, color, cardCode })),
+        .map(({ id, name, avatar, color, cardCode, mode }) => ({ id, name, avatar, color, cardCode, mode })),
       computers,
       timeZones,
       requests: you.isAdmin ? requests : [],
+      asks,
       invitations,
     });
   });
@@ -537,7 +649,8 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
 
   app.post('/api/family/children', async (c) => {
     const you = await admin(c);
-    const child = await familyOf(c, you).addChild(nameOf((await body(c)).name));
+    const input = await body(c);
+    const child = await familyOf(c, you).addChild(nameOf(input.name), input.mode === undefined ? undefined : mode(input.mode));
     if (child === null) throw full();
     return c.json({ id: child }, 201);
   });
@@ -550,6 +663,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       await familyOf(c, you).edit(id(c), {
         ...(input.name === undefined ? {} : { name: nameOf(input.name) }),
         ...(input.kidSafe === undefined ? {} : { kidSafe: input.kidSafe }),
+        ...(input.mode === undefined ? {} : { mode: mode(input.mode) }),
       }),
     );
   });
@@ -580,6 +694,38 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     return c.json({ ok: true });
   });
 
+  // --- An adult's phone: what the children may open ---
+
+  const saved = (c: Ctx, answer: number | 'gone' | 'full') => {
+    if (answer === 'gone') return done(c, false);
+    if (answer === 'full') throw new Refused(409, 'That’s as many as a family can have. Remove one first.', 'full');
+    return c.json({ id: answer });
+  };
+  app.get('/api/family/rules', async (c) => c.json(await familyOf(c, await member(c)).rules()));
+  app.post('/api/family/activities', async (c) => saved(c, await familyOf(c, await member(c)).saveActivity(null, activity(await body(c)))));
+  app.put('/api/family/activities/:id', async (c) => saved(c, await familyOf(c, await member(c)).saveActivity(id(c), activity(await body(c)))));
+  app.delete('/api/family/activities/:id', async (c) => done(c, await familyOf(c, await member(c)).removeActivity(id(c))));
+  app.put('/api/family/blocks', async (c) => {
+    const you = await member(c);
+    return saved(c, await familyOf(c, you).saveBlock(block(await body(c)), you.id));
+  });
+  app.delete('/api/family/blocks/:id', async (c) => done(c, await familyOf(c, await member(c)).removeBlock(id(c))));
+
+  app.post('/api/family/asks/:id', async (c) => {
+    const you = await member(c);
+    const answer = await familyOf(c, you).answerAsk(id(c), askAnswer(await body(c)), you.id);
+    if (answer === 'gone') throw new Refused(409, 'That has been answered, or it ended.', 'gone');
+    if (answer === 'crowded') throw new Refused(409, 'That activity has as many places as it can. Put this in one of its own.', 'full');
+    if (answer === 'full') throw new Refused(409, 'That’s as many activities as a family can have. Remove one first.', 'full');
+    return c.json({ ok: true });
+  });
+  app.post('/api/family/children/:id/playroom', async (c) => {
+    const family = familyOf(c, await member(c));
+    const answer = await family.startPlayroom(id(c), list((await body(c)).activities, MOST_ACTIVITIES, (one) => activity({ ...object(one), children: null })));
+    if (answer === 'full') throw new Refused(409, 'That’s more activities than a family can have. Keep fewer.', 'full');
+    return done(c, answer === 'ok');
+  });
+
   // --- An adult's phone: a child's history ---
 
   const found = <T>(c: Ctx, value: T | null) => {
@@ -593,6 +739,12 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
   app.get('/api/family/children/:id/hours', async (c) => {
     const family = familyOf(c, await member(c));
     return found(c, await family.childHours(id(c), dates(c.req.query('from'), c.req.query('to'), MOST_DAYS_BY_HOUR)));
+  });
+  app.get('/api/family/children/:id/favorites', async (c) => found(c, await familyOf(c, await member(c)).childFavorites(id(c))));
+  app.get('/api/family/children/:id/blocked', async (c) => {
+    const family = familyOf(c, await member(c));
+    const before = c.req.query('before')?.split('.').map(Number);
+    return found(c, await family.childBlocked(id(c), before ? { blockedMs: moment(before[0]), deviceId: number(before[1]), blockedId: moment(before[2]) } : null));
   });
   /** `before`: the three numbers of the last answer's, with a dot between. */
   app.get('/api/family/children/:id/visits', async (c) => {

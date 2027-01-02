@@ -1,7 +1,7 @@
 //! A child's visits on this computer, and the family's time.
 //! Contract: docs/specs/family-data.md -> "Time" and "History".
 
-use bounce_history::Visit;
+use bounce_history::{Page, Visit};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Error, Result, Store};
@@ -19,13 +19,31 @@ pub(crate) fn set_zones(conn: &Connection, zones: &[(i64, String)]) -> Result<()
     Ok(())
 }
 
-/// Forgets each page nobody visited, and each site with no page.
+/// Forgets each page that nothing names, and each site with no page.
 pub(crate) fn sweep(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "DELETE FROM page WHERE NOT EXISTS (SELECT 1 FROM visit WHERE page_id = page.id);
+        "DELETE FROM page WHERE NOT EXISTS (SELECT 1 FROM visit WHERE page_id = page.id) AND NOT EXISTS (SELECT 1 FROM favorite WHERE page_id = page.id)
+           AND NOT EXISTS (SELECT 1 FROM blocked WHERE page_id = page.id) AND NOT EXISTS (SELECT 1 FROM ask WHERE page_id = page.id);
          DELETE FROM site WHERE NOT EXISTS (SELECT 1 FROM page WHERE site_id = site.id);",
     )?;
     Ok(())
+}
+
+/// Whether someone is a child of the family, who alone has history.
+pub(crate) fn is_child(conn: &Connection, person: i64) -> Result<bool> {
+    Ok(conn.query_row("SELECT EXISTS (SELECT 1 FROM person WHERE id = ?1 AND is_child = 1 AND family_person_id IS NOT NULL)", [person], |r| r.get(0))?)
+}
+
+/// The number of a person's page, made if it is new, with its latest title.
+pub(crate) fn page_of(conn: &Connection, person: i64, page: &Page, title: Option<&str>) -> Result<i64> {
+    conn.execute("INSERT INTO site (domain) VALUES (?1) ON CONFLICT DO NOTHING", [&page.site])?;
+    let site: i64 = conn.query_row("SELECT id FROM site WHERE domain = ?1", [&page.site], |r| r.get(0))?;
+    let find = "SELECT id FROM page WHERE site_id = ?1 AND person_id = ?2 AND ifnull(url, '') = ifnull(?3, '')";
+    if let Some(known) = conn.query_row(find, params![site, person, page.url], |r| r.get(0)).optional()? {
+        conn.execute("UPDATE page SET title = ?2 WHERE id = ?1 AND ?2 IS NOT NULL AND title IS NOT ?2", params![known, title])?;
+        return Ok(known);
+    }
+    Ok(conn.query_row("INSERT INTO page (person_id, site_id, url, title) VALUES (?1, ?2, ?3, ?4) RETURNING id", params![person, site, page.url, title], |r| r.get(0))?)
 }
 
 /// A visit as the server is sent it.
@@ -90,24 +108,10 @@ impl Store {
     /// kept under `number`. Its number, or `None` if the child is gone.
     pub fn keep_visit(&mut self, visit: &Visit, number: Option<i64>) -> Result<Option<i64>> {
         let tx = self.conn.transaction()?;
-        let is_child = "SELECT EXISTS (SELECT 1 FROM person WHERE id = ?1 AND is_child = 1 AND family_person_id IS NOT NULL)";
-        if !tx.query_row(is_child, [visit.person], |r| r.get(0))? {
+        if !is_child(&tx, visit.person)? {
             return Ok(None);
         }
-        tx.execute("INSERT INTO site (domain) VALUES (?1) ON CONFLICT DO NOTHING", [&visit.page.site])?;
-        let site: i64 = tx.query_row("SELECT id FROM site WHERE domain = ?1", [&visit.page.site], |r| r.get(0))?;
-        let find = "SELECT id FROM page WHERE site_id = ?1 AND person_id = ?2 AND ifnull(url, '') = ifnull(?3, '')";
-        let page: i64 = match tx.query_row(find, params![site, visit.person, visit.page.url], |r| r.get(0)).optional()? {
-            Some(page) => {
-                tx.execute("UPDATE page SET title = ?2 WHERE id = ?1 AND ?2 IS NOT NULL AND title IS NOT ?2", params![page, visit.title])?;
-                page
-            }
-            None => tx.query_row(
-                "INSERT INTO page (person_id, site_id, url, title) VALUES (?1, ?2, ?3, ?4) RETURNING id",
-                params![visit.person, site, visit.page.url, visit.title],
-                |r| r.get(0),
-            )?,
-        };
+        let page = page_of(&tx, visit.person, &visit.page, visit.title.as_deref())?;
         let number = match number {
             Some(number) => tx
                 .query_row(
@@ -191,10 +195,11 @@ impl Store {
         Ok(())
     }
 
-    /// Forgets every visit that began before a moment, and what only it named.
+    /// Forgets every visit that began before a moment, every page blocked
+    /// before it, and what only they named.
     pub fn forget_visits(&mut self, before_ms: i64) -> Result<()> {
         let tx = self.conn.transaction()?;
-        if tx.execute("DELETE FROM visit WHERE started_ms < ?1", [before_ms])? > 0 {
+        if tx.execute("DELETE FROM visit WHERE started_ms < ?1", [before_ms])? + tx.execute("DELETE FROM blocked WHERE blocked_ms < ?1", [before_ms])? > 0 {
             sweep(&tx)?;
         }
         tx.commit()?;
@@ -204,15 +209,13 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use bounce_history::Page;
-
     use super::*;
     use crate::{FamilyPerson, Joined, Membership};
 
     const ZONE: &str = "America/Los_Angeles";
 
     fn person(id: i64, is_child: bool) -> FamilyPerson {
-        FamilyPerson { id, player_key: [id as u8; 16], is_child, kid_safe: true, name: format!("P{id}"), card_code: None, avatar: "🦉".into(), color: 1, last_changed_ms: 5 }
+        FamilyPerson { id, player_key: [id as u8; 16], is_child, mode: is_child.then_some(bounce_rules::Mode::Adventure), kid_safe: true, name: format!("P{id}"), card_code: None, avatar: "🦉".into(), color: 1, last_changed_ms: 5 }
     }
 
     /// A family of an adult and two children, by this computer's numbers.

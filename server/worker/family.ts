@@ -5,7 +5,10 @@
 // Bytes cross its boundary as base64url. Each method is one synchronous step,
 // so nothing comes between its reads and its writes.
 import type { Zone } from './family-time.ts';
-import { History, HISTORY_SCHEMA, type DayHours, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
+import { Keys } from './history-key.ts';
+import { Asks, type Answer, type NewAsk, type SentAsk, type WaitingAsk } from './asks.ts';
+import { History, HISTORY_SCHEMA, type BlockedKey, type BlockedPages, type DayHours, type Favorite, type SentBlocked, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
+import { MODE, RuleBook, RULES_SCHEMA, type Mode, type NewActivity, type NewBlock, type Rules } from './rules.ts';
 
 export type SqlValue = string | number | null | ArrayBuffer;
 export interface FamilyStorage {
@@ -18,12 +21,14 @@ CREATE TABLE person (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   player_key BLOB NOT NULL UNIQUE,
   is_child INTEGER NOT NULL CHECK (is_child IN (0, 1)),
+  mode INTEGER CHECK (mode IN (1, 2)), -- a child's: 1 for Playroom, 2 for Adventure
   adult_id INTEGER UNIQUE,
   kid_safe INTEGER NOT NULL DEFAULT 1 CHECK (kid_safe IN (0, 1)),
   nickname TEXT NOT NULL,
   card_code BLOB UNIQUE,
   avatar TEXT NOT NULL, color INTEGER NOT NULL,
   last_changed_ms INTEGER NOT NULL,
+  CHECK (is_child = (mode IS NOT NULL)),
   CHECK (is_child = 0 OR kid_safe = 1),
   CHECK (is_child = 1 OR card_code IS NULL),
   CHECK (is_child = (adult_id IS NULL))
@@ -65,7 +70,7 @@ CREATE TABLE email_day (
 CREATE TABLE time_zone (
   from_ms INTEGER PRIMARY KEY, -- the first is 0
   name TEXT NOT NULL
-);${HISTORY_SCHEMA}`;
+);${HISTORY_SCHEMA}${RULES_SCHEMA}`;
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -99,6 +104,8 @@ export interface Adult {
 export interface Person extends NewPerson {
   id: number;
   isChild: boolean;
+  /** What a page no rule names does for a child. Null for an adult. */
+  mode: Mode | null;
   /** Whose it is, in Postgres. Null for a child. */
   adultId: number | null;
   kidSafe: boolean;
@@ -139,6 +146,8 @@ export interface Join {
   timeZone: string;
 }
 export interface Sync {
+  /** Of the rules the computer has. */
+  rulesVersion: number;
   os: string;
   version: string;
   changed: (Look & { id: number; lastChangedMs: number })[];
@@ -147,6 +156,11 @@ export interface Sync {
 export interface Dates {
   from: string;
   to: string;
+}
+/** What every computer keeps of the rules, and of what its children starred and asked for. */
+export interface SentRules extends Rules {
+  favorites: (Favorite & { personId: number })[];
+  asks: SentAsk[];
 }
 /** `unknown` is no computer of this family; `removed` is one an adult removed. */
 type NotJoined = { state: 'unknown' | 'removed' };
@@ -158,6 +172,8 @@ export const randomCode = (bytes = 16) => Buffer.from(crypto.getRandomValues(new
 export class Family {
   private exists: boolean;
   private readonly history: History;
+  private readonly book: RuleBook;
+  private readonly asks: Asks;
 
   constructor(
     private readonly storage: FamilyStorage,
@@ -165,7 +181,11 @@ export class Family {
     /** The Worker's, which locks the key to the family's history. */
     secret?: string,
   ) {
-    this.history = new History((query, ...values) => this.rows(query, ...values), now, secret);
+    const rows = (query: string, ...values: SqlValue[]) => this.rows(query, ...values);
+    const keys = new Keys(rows, now, secret);
+    this.history = new History(rows, now, keys);
+    this.book = new RuleBook(rows, keys);
+    this.asks = new Asks(rows, now, keys, this.history, this.book);
     this.exists = this.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'person'").length > 0;
   }
 
@@ -180,11 +200,12 @@ export class Family {
     });
   }
 
-  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[] } & Time {
+  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[]; asks: WaitingAsk[] } & Time {
     const people = this.people(adults);
     this.sweep();
     return {
       people,
+      asks: this.write(() => this.asks.waiting()),
       computers: this.rows('SELECT id, name, seen_ms FROM device WHERE removed_ms IS NULL ORDER BY id').map((row) => ({
         id: row.id as number,
         name: row.name as string,
@@ -220,6 +241,8 @@ export class Family {
         for (const child of join.children) this.addPerson(child, null);
         for (const { id, name, avatar, color } of join.changed)
           this.rows('UPDATE person SET nickname = ?, avatar = ?, color = ?, last_changed_ms = ? WHERE id = ?', name, avatar, color, this.now(), id);
+        // The rules say who wrote a message, by name.
+        if (join.changed.length) this.book.changed();
         deviceId = this.rows(
           'INSERT INTO device (token_hash, name, os, app_version, seen_ms) VALUES (?, ?, ?, ?, ?) RETURNING id',
           buffer(join.tokenHash), join.name, join.os, join.version, this.hour(),
@@ -231,7 +254,8 @@ export class Family {
     });
   }
 
-  sync(tokenHash: string, sync: Sync): ({ state: 'ok'; name: string; people: Person[]; keepsHistory: boolean } & Time) | NotJoined {
+  /** `rules`: every activity and block, when the computer's are not these. */
+  sync(tokenHash: string, sync: Sync): ({ state: 'ok'; name: string; people: Person[]; keepsHistory: boolean; rules: SentRules | null } & Time) | NotJoined {
     return this.asDevice(tokenHash, (device) => {
       this.rows(
         `UPDATE device SET os = ?1, app_version = ?2, seen_ms = ?3
@@ -243,7 +267,13 @@ export class Family {
           'UPDATE person SET avatar = ?1, color = ?2, last_changed_ms = ?3 WHERE id = ?4 AND last_changed_ms < ?3',
           change.avatar, change.color, Math.min(change.lastChangedMs, this.now()), change.id,
         );
-      return { state: 'ok', name: device.name, people: this.everyone(), keepsHistory: this.keepsHistory(), ...this.time() };
+      const children = this.everyone().filter((person) => person.isChild);
+      const rules = this.book.version() === sync.rulesVersion ? null : {
+        ...this.book.all(),
+        favorites: children.flatMap(({ id }) => this.history.favorites(id).map((favorite) => ({ personId: id, ...favorite }))),
+        asks: this.asks.all(),
+      };
+      return { state: 'ok', name: device.name, people: this.everyone(), keepsHistory: this.keepsHistory(), rules, ...this.time() };
     });
   }
 
@@ -259,6 +289,40 @@ export class Family {
       this.history.take(device.id, visits);
       return { state: 'ok' };
     });
+  }
+
+  /** Takes the pages a computer kept children from. Safe to repeat too. */
+  takeBlocked(tokenHash: string, blocked: SentBlocked[]): { state: 'ok' } | { state: 'notKept' } | NotJoined {
+    return this.asDevice(tokenHash, (device) => {
+      if (!this.keepsHistory()) return { state: 'notKept' };
+      this.history.takeBlocked(device.id, blocked);
+      return { state: 'ok' };
+    });
+  }
+
+  /** A child on this computer asks for a page. */
+  askForPage(tokenHash: string, ask: NewAsk): { state: 'ok'; notify: { child: string; computer: string } | null } | { state: 'full' } | { state: 'gone' } | NotJoined {
+    return this.asDevice(tokenHash, (device) => {
+      const child = this.everyone().find((person) => person.id === ask.personId && person.isChild);
+      if (!child) return { state: 'gone' };
+      const added = this.asks.add(ask);
+      return added.state === 'ok' ? { state: 'ok', notify: added.notify ? { child: child.name, computer: device.name } : null } : added;
+    });
+  }
+
+  /** A child on this computer stars a page, or takes its star away. */
+  star(tokenHash: string, page: Favorite & { personId: number }, isStarred: boolean): { state: 'ok' | 'full' | 'gone' } | NotJoined {
+    return this.asDevice(tokenHash, () => {
+      if (!this.isChild(page.personId)) return { state: 'gone' };
+      const state = this.history.star(page, isStarred);
+      if (state === 'ok') this.book.changed();
+      return { state };
+    });
+  }
+
+  /** What a child was kept from, for that child, on a computer they are signed in to. */
+  readBlocked(tokenHash: string, personId: number, before: BlockedKey | null): ({ state: 'ok' } & BlockedPages) | { state: 'gone' } | NotJoined {
+    return this.asDevice(tokenHash, () => (this.isChild(personId) ? { state: 'ok', ...this.history.blocked(personId, before) } : { state: 'gone' }));
   }
 
   /**
@@ -284,6 +348,12 @@ export class Family {
   childVisits(personId: number, siteId: number | null, before: VisitKey | null): VisitsPage | null {
     return this.ofChild(personId, () => this.history.visits(personId, siteId, before));
   }
+  childBlocked(personId: number, before: BlockedKey | null): BlockedPages | null {
+    return this.ofChild(personId, () => this.history.blocked(personId, before));
+  }
+  childFavorites(personId: number): Favorite[] | null {
+    return this.ofChild(personId, () => this.history.favorites(personId));
+  }
   private ofChild<T>(personId: number, read: () => T): T | null {
     return this.exists && this.isChild(personId) ? read() : null;
   }
@@ -291,18 +361,58 @@ export class Family {
     return this.history.sites(personId, this.zones(), from, to);
   }
 
+  // --- What the children may open, which an adult's phone decides ---
+
+  rules(): Rules {
+    return this.write(() => this.book.all());
+  }
+  saveActivity(id: number | null, activity: NewActivity): number | 'gone' | 'full' {
+    return this.write(() => this.book.saveActivity(id, activity));
+  }
+  removeActivity(id: number): boolean {
+    return this.write(() => this.book.removeActivity(id));
+  }
+  /** `adultId`: who blocks it, by their number in Postgres. */
+  saveBlock(block: NewBlock, adultId: number): number | 'gone' | 'full' {
+    return this.write(() => this.book.saveBlock(block, this.personOf(adultId)));
+  }
+  removeBlock(id: number): boolean {
+    return this.write(() => this.book.removeBlock(id));
+  }
+
+  answerAsk(id: number, answer: Answer, adultId: number): 'ok' | 'gone' | 'full' | 'crowded' {
+    return this.write(() => this.asks.answer(id, answer, this.personOf(adultId)));
+  }
+  /** Moves a child to Playroom, with the activities an adult kept for them: all of it or none. */
+  startPlayroom(childId: number, activities: NewActivity[]): 'ok' | 'gone' | 'full' {
+    return this.write(() => {
+      if (!this.isChild(childId)) return 'gone';
+      if (!this.book.hasRoom(activities.length)) return 'full';
+      for (const activity of activities) this.book.saveActivity(null, { ...activity, children: [childId] });
+      this.rows('UPDATE person SET mode = ? WHERE id = ?', MODE.playroom, childId);
+      return 'ok';
+    });
+  }
+
   /** Puts the family in another time zone, for what is past too. */
   setTimeZone(name: string): void {
     this.write(() => this.rows('UPDATE time_zone SET name = ? WHERE from_ms = (SELECT max(from_ms) FROM time_zone)', name));
   }
 
-  forgetVisits(): void {
-    if (this.exists) this.write(() => this.history.forget());
+  /** Deletes what has been kept for as long as it may be: visits, blocked pages and asks. */
+  forget(): void {
+    if (this.exists)
+      this.write(() => {
+        this.history.forget();
+        this.asks.end();
+      });
   }
 
-  /** When `forgetVisits` next has something to do. Null: never, as it stands. */
-  forgetVisitsAt(): number | null {
-    return this.exists ? this.history.forgetAt() : null;
+  /** When `forget` next has something to do. Null: never, as it stands. */
+  forgetAt(): number | null {
+    if (!this.exists) return null;
+    const due = [this.history.forgetAt(), this.asks.endsAt()].filter((at) => at !== null);
+    return due.length ? Math.min(...due) : null;
   }
 
   /** `notify` says to email the admins: for a request that is new, and within the day's emails. */
@@ -365,7 +475,7 @@ export class Family {
   }
 
   /** Their number, or null in a full family. */
-  addChild(name: string): number | null {
+  addChild(name: string, mode: Mode = MODE.adventure): number | null {
     return this.write(() => {
       if (!this.hasRoom()) return null;
       const taken = this.everyone();
@@ -378,19 +488,22 @@ export class Family {
           color: free(COLORS, taken.map((p) => p.color)),
         },
         null,
+        mode,
       );
     });
   }
 
-  /** False when there is no such person, or a child would leave kid safe. */
-  edit(id: number, change: { name?: string; kidSafe?: boolean }): boolean {
+  /** False when there is no such person, a child would leave kid safe, or an adult would get a mode. */
+  edit(id: number, change: { name?: string; kidSafe?: boolean; mode?: Mode }): boolean {
     return this.write(() => {
       const person = this.everyone().find((one) => one.id === id);
-      if (!person || (person.isChild && change.kidSafe === false)) return false;
+      if (!person || (person.isChild ? change.kidSafe === false : change.mode !== undefined)) return false;
       this.rows(
-        'UPDATE person SET nickname = ?, kid_safe = ? WHERE id = ?',
-        change.name ?? person.name, Number(change.kidSafe ?? person.kidSafe), id,
+        'UPDATE person SET nickname = ?, kid_safe = ?, mode = ? WHERE id = ?',
+        change.name ?? person.name, Number(change.kidSafe ?? person.kidSafe), change.mode ?? person.mode, id,
       );
+      // The rules say who wrote a message, by name.
+      if (!person.isChild) this.book.changed();
       return true;
     });
   }
@@ -418,7 +531,9 @@ export class Family {
   removeAdult(adultId: number): boolean {
     return this.write(() => {
       this.rows('INSERT INTO removed_adult (id) VALUES (?) ON CONFLICT DO NOTHING', adultId);
-      return this.rows('DELETE FROM person WHERE adult_id = ? RETURNING id', adultId).length > 0;
+      if (!this.rows('DELETE FROM person WHERE adult_id = ? RETURNING id', adultId).length) return false;
+      this.book.changed();
+      return true;
     });
   }
 
@@ -517,6 +632,7 @@ export class Family {
       id: row.id as number,
       playerKey: text(row.player_key),
       isChild: row.is_child === 1,
+      mode: row.mode as Mode | null,
       adultId: row.adult_id as number | null,
       kidSafe: row.kid_safe === 1,
       name: row.nickname as string,
@@ -527,10 +643,11 @@ export class Family {
     }));
   }
 
-  private addPerson(person: NewPerson, adultId: number | null): number {
+  /** A child starts in Adventure: a Playroom with no activities opens nothing. */
+  private addPerson(person: NewPerson, adultId: number | null, mode: Mode = MODE.adventure): number {
     return this.rows(
-      'INSERT INTO person (player_key, is_child, adult_id, nickname, avatar, color, last_changed_ms) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id',
-      buffer(person.playerKey), adultId === null ? 1 : 0, adultId, person.name, person.avatar, person.color, this.now(),
+      'INSERT INTO person (player_key, is_child, mode, adult_id, nickname, avatar, color, last_changed_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
+      buffer(person.playerKey), adultId === null ? 1 : 0, adultId === null ? mode : null, adultId, person.name, person.avatar, person.color, this.now(),
     )[0]!.id as number;
   }
 
@@ -538,6 +655,9 @@ export class Family {
     return this.rows('SELECT 1 FROM person WHERE id = ? AND is_child = 1', id).length > 0;
   }
 
+  private personOf(adultId: number): number | null {
+    return (this.rows('SELECT id FROM person WHERE adult_id = ?', adultId)[0]?.id as number | undefined) ?? null;
+  }
   private isRemoved(adultId: number) {
     return this.rows('SELECT 1 FROM removed_adult WHERE id = ?', adultId).length > 0;
   }

@@ -3,10 +3,12 @@
 //! shell owns. No Tauri and no webview: the app crate stamps who is calling and
 //! carries values to and from pages.
 
+mod blocked;
 mod categories;
 mod family;
 mod history;
 mod json;
+mod rules;
 mod scope;
 mod titles;
 
@@ -14,13 +16,16 @@ use std::fmt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bounce_rules::Mode;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub use categories::{Category, Choice};
 pub use family::{FamilyLook, FamilyPerson, Hint, Joined, Membership};
+pub use blocked::{BlockedPage, KeptBlocked, Reason, UnsentBlocked};
 pub use history::{KeptVisit, UnsentVisit};
+pub use rules::{Ask, FamilyActivity, FamilyBlock, FamilyRules, Favorite};
 pub use scope::{UrlScope, resolve};
 pub use titles::{MAX_TITLE_ID_BYTES, MAX_TITLE_NAME_CHARS, Title, check_title_id, normalize_title_name};
 
@@ -182,6 +187,8 @@ pub struct Person {
     pub color: String,
     pub avatar: String,
     pub is_child: bool,
+    /// What a page no rule names does for a child of a family. `None`: not one.
+    pub mode: Option<Mode>,
     /// Whether kid safe is on for it: always, for a child.
     pub kid_safe: bool,
     /// What a child's card holds. `None`: they click their name.
@@ -290,6 +297,7 @@ CREATE TABLE this_device (
   default_category INTEGER NOT NULL DEFAULT 1 CHECK (default_category IN (1, 2)),
   joining TEXT,                           -- what an adult chose, until the server has answered
   clock_ahead_ms INTEGER NOT NULL DEFAULT 0,  -- the server's clock past this computer's, when last heard
+  rules_version INTEGER NOT NULL DEFAULT 0,   -- the server's, of the activities and blocks here
   CHECK ((family_id IS NULL) = (device_id IS NULL))
 );
 CREATE TABLE person (                     -- the same person on every computer of a family
@@ -297,11 +305,13 @@ CREATE TABLE person (                     -- the same person on every computer o
   family_person_id INTEGER UNIQUE,        -- the family's number for them; NULL until joined
   player_key BLOB NOT NULL UNIQUE,
   is_child INTEGER NOT NULL CHECK (is_child IN (0, 1)),
+  mode INTEGER CHECK (mode IN (1, 2)),    -- a child's: 1 for Playroom, 2 for Adventure
   kid_safe INTEGER NOT NULL DEFAULT 1 CHECK (kid_safe IN (0, 1)),
   nickname TEXT NOT NULL,
   card_code BLOB UNIQUE,
   avatar TEXT NOT NULL, color INTEGER NOT NULL,
   last_changed_ms INTEGER NOT NULL,       -- the avatar and color
+  CHECK (is_child = (mode IS NOT NULL)),
   CHECK (is_child = 0 OR kid_safe = 1),
   CHECK (is_child = 1 OR card_code IS NULL)
 );
@@ -402,10 +412,65 @@ CREATE TABLE visit (
 CREATE INDEX visit_time ON visit (person_id, started_ms);
 CREATE INDEX visit_page ON visit (page_id);
 CREATE INDEX visit_unsent ON visit (id) WHERE active_ms > sent_ms;
+CREATE TABLE activity (
+  id INTEGER PRIMARY KEY,                 -- the family's number for it
+  name TEXT NOT NULL, start_url TEXT NOT NULL
+);
+CREATE TABLE activity_place (
+  activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
+  place TEXT NOT NULL,
+  PRIMARY KEY (activity_id, place)
+) WITHOUT ROWID;
+CREATE TABLE activity_for (
+  activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
+  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE  -- NULL: every child
+);
+CREATE UNIQUE INDEX activity_for_once ON activity_for (activity_id, ifnull(person_id, 0));
+CREATE INDEX activity_for_person ON activity_for (person_id);
+CREATE TABLE block (
+  id INTEGER PRIMARY KEY,                 -- the family's number for it
+  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE,  -- NULL: every child
+  place TEXT NOT NULL, message TEXT,
+  said_by TEXT                            -- what the adult who blocked it is called
+);
+CREATE INDEX block_person ON block (person_id);
+CREATE TABLE favorite (
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  PRIMARY KEY (person_id, page_id)
+) WITHOUT ROWID;
+CREATE INDEX favorite_page ON favorite (page_id);
+CREATE TABLE blocked (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,   -- never used twice: the server knows it by this
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  blocked_ms INTEGER NOT NULL,            -- the first time
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,  -- NULL: in none
+  reason INTEGER NOT NULL CHECK (reason IN (1, 2, 3)),  -- no rule names it, a block, kid safe
+  block_id INTEGER REFERENCES block (id) ON DELETE SET NULL,  -- the one that won
+  times INTEGER NOT NULL CHECK (times > 0),
+  sent_times INTEGER NOT NULL DEFAULT 0   -- the times the server has
+);
+CREATE INDEX blocked_time ON blocked (person_id, blocked_ms);
+CREATE INDEX blocked_page ON blocked (page_id);
+CREATE INDEX blocked_activity ON blocked (activity_id);
+CREATE INDEX blocked_block ON blocked (block_id);
+CREATE INDEX blocked_unsent ON blocked (id) WHERE times > sent_times;
+CREATE TABLE ask (
+  id INTEGER PRIMARY KEY,                 -- the family's number for it
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  asked_ms INTEGER NOT NULL,
+  is_allowed INTEGER CHECK (is_allowed IN (0, 1)),  -- NULL: waiting
+  message TEXT,
+  said_by TEXT                            -- what the adult who answered is called
+);
+CREATE INDEX ask_person ON ask (person_id);
+CREATE INDEX ask_page ON ask (page_id);
 ";
 /// What `user_version` says of a store with these tables. Until 1.0 a store
 /// of any other version is not opened, and none is migrated.
-const VERSION: i64 = 3;
+const VERSION: i64 = 6;
 /// How many panes there are, numbered from 1 in the store.
 const PANES: i64 = 4;
 
@@ -689,7 +754,7 @@ impl Store {
 
 fn people(conn: &Connection) -> Result<Vec<Person>> {
     let mut query = conn.prepare(
-        "SELECT p.id, p.family_person_id, p.player_key, b.webview_id, p.nickname, p.color, p.avatar, p.is_child, p.kid_safe, p.card_code
+        "SELECT p.id, p.family_person_id, p.player_key, b.webview_id, p.nickname, p.color, p.avatar, p.is_child, p.kid_safe, p.card_code, p.mode
          FROM person p JOIN profile b ON b.person_id = p.id ORDER BY p.id",
     )?;
     let rows = query.query_map([], |r| {
@@ -704,6 +769,7 @@ fn people(conn: &Connection) -> Result<Vec<Person>> {
             is_child: r.get(7)?,
             kid_safe: r.get(8)?,
             card_code: r.get(9)?,
+            mode: r.get::<_, Option<i64>>(10)?.and_then(Mode::from_number),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1031,8 +1097,8 @@ mod tests {
     fn a_store_another_version_made_is_left_as_it_was() {
         let dir = temp_dir();
         let path = dir.join("store.sqlite3");
-        Connection::open(&path).unwrap().execute_batch("CREATE TABLE household (id TEXT); PRAGMA user_version = 5;").unwrap();
-        assert!(matches!(Store::open(&path, "Den PC"), Err(Error::OtherVersion(5))));
+        Connection::open(&path).unwrap().execute_batch("CREATE TABLE household (id TEXT); PRAGMA user_version = 99;").unwrap();
+        assert!(matches!(Store::open(&path, "Den PC"), Err(Error::OtherVersion(99))));
         let tables: i64 = Connection::open(&path).unwrap().query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0)).unwrap();
         assert_eq!(tables, 1);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1042,7 +1108,7 @@ mod tests {
     fn kid_safe_is_on_until_an_adult_turns_it_off_and_always_on_for_a_child() {
         let mut store = Store::open_in_memory().unwrap();
         let (adult, child) = (pilot(&store), store.add_person().unwrap());
-        store.conn.execute("UPDATE person SET is_child = 1 WHERE id = ?1", [child.id]).unwrap();
+        store.conn.execute("UPDATE person SET is_child = 1, mode = 2 WHERE id = ?1", [child.id]).unwrap();
         store.set_kid_safe(adult.id, false).unwrap();
         let on = |store: &Store| store.people().unwrap().iter().map(|p| p.kid_safe).collect::<Vec<_>>();
         assert_eq!(on(&store), [false, true]);

@@ -56,6 +56,18 @@ Domains were first left readable, so that the server could name sites in an emai
 
 The first draft named a site and a path, which could not tell `kids.youtube.com` from the rest of its site. Patterns with wildcards were considered. An adult does not write one, a slip in one allows too much without anyone seeing it, and which of two is narrower has no clear answer. They would not cover the case that most needs them either: the address of a video does not say whose channel it is on. They can be added later as another kind of place.
 
+## Blocked pages
+
+Seen on Windows 11, WebView2, 2027-01, in the app with pages on made-up hosts: `NavigationStarting` came for a typed address, a link, `location.replace`, each step of a redirect, and going back, and not for a frame inside a page, whether it opened with the page or moved later. `SourceChanged` came for `history.pushState`. `window.open` gave the page nothing, as wry refuses every new window the app has no handler for.
+
+On a Mac wry passes the app's navigation handler every frame's address with nothing to tell them apart, from reading wry 0.58's source, so cancelling there would stop games inside a page. A WKWebView's own `URL` is the pane's alone. That it changes in time for each way to go, a redirect above all, has not been tried on a Mac.
+
+## Asks
+
+An email first never named the site. The adult then had to open the page to learn whether it mattered, so it names the site. The page's address stays out: it can hold a search or a private document, and an email outlives the ask, which is deleted after 7 days. The site comes with the ask, before it is sealed, so nothing sealed is read for it. A family that holds its own key would have its computer send the site for the email.
+
+A yes first went to the activity the child was in, for everyone who had it, since a site often needs a second one to sign in. But a child in Poki who asks for a video would have got it "added to Poki". Any activity of the child's opens its places wherever they are, so a separate one works for both. One site can so have two tiles, one for a child and one for every child: joining them would allow a page to children the adult did not pick.
+
 ## More time
 
 Extra time was first to be minutes of play, added to a limit. A child may be past a limit when it is given, after a while with no internet, so that adding 30 minutes could still leave none. What was played before and after has to be told apart inside one visit, and a bedtime has no minutes to add to. Time by the clock has none of these, is the same on every computer, and is what an adult says: until half past five. The price is that a child who leaves the computer loses it.

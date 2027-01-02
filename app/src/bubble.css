@@ -1,0 +1,3 @@
+/* What a grown-up wrote to the child, in a speech bubble under their name. */
+.bubble { position: relative; box-sizing: border-box; width: fit-content; max-width: min(100%, 36ch); margin: 9px 0 0; padding: 10px 16px; border-radius: 16px; background: light-dark(#e6edfd, #2b3a63); color: light-dark(#1b2437, #f3f4f9); overflow-wrap: anywhere; white-space: pre-line; }
+.bubble::before { content: ''; position: absolute; top: -9px; left: 24px; border: solid transparent; border-width: 0 9px 10px; border-bottom-color: light-dark(#e6edfd, #2b3a63); }

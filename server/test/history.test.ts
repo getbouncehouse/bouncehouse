@@ -2,7 +2,8 @@
 import { expect, test } from 'vitest';
 import { Family, randomCode } from '../worker/family.ts';
 import { HistoryKey } from '../worker/history-key.ts';
-import { KEPT_MS, type SentVisit, type VisitKey } from '../worker/history.ts';
+import { ASK_MS, MOST_WAITING, type NewAsk } from '../worker/asks.ts';
+import { KEPT_MS, REASON, type SentBlocked, type SentVisit, type VisitKey } from '../worker/history.ts';
 import { nodeStorage } from '../worker/local-families.ts';
 
 const DAY = 24 * 3_600_000;
@@ -37,7 +38,7 @@ function family(secret: string | undefined = SECRET) {
 
 test('what one computer sends, every computer of the family reads', () => {
   const { one, tokenHash, mia, leo, visit, read, join, you } = family();
-  expect(one.sync(tokenHash, { os: 'os', version: '1', changed: [] })).toMatchObject({ keepsHistory: true });
+  expect(one.sync(tokenHash, { os: 'os', version: '1', rulesVersion: 0, changed: [] })).toMatchObject({ keepsHistory: true });
   expect(one.takeVisits(tokenHash, [visit(1), visit(2, { url: null, title: null })])).toEqual({ state: 'ok' });
   const other = join([you, mia, leo]);
   const { visits, before } = read(mia, null, null, other.tokenHash);
@@ -96,20 +97,20 @@ test('pages of visits skip none that began together, and can be of one site', ()
 
 test('after 13 months a visit goes, then what only it named, and the next time is known', () => {
   const { one, clock, tokenHash, visit, count } = family();
-  expect(one.forgetVisitsAt()).toBeNull();
+  expect(one.forgetAt()).toBeNull();
   one.takeVisits(tokenHash, [visit(1)]);
   const first = clock.ms - 60_000;
   clock.ms += DAY;
   one.takeVisits(tokenHash, [visit(2, { site: 'youtube.com' })]);
-  expect(one.forgetVisitsAt()).toBe(first + KEPT_MS);
+  expect(one.forgetAt()).toBe(first + KEPT_MS);
   clock.ms = first + KEPT_MS + 1;
-  one.forgetVisits();
+  one.forget();
   expect([count('visit'), count('page'), count('site')]).toEqual([1, 1, 1]);
-  expect(one.forgetVisitsAt()).toBe(first + DAY + KEPT_MS);
+  expect(one.forgetAt()).toBe(first + DAY + KEPT_MS);
   clock.ms += 2 * DAY;
-  one.forgetVisits();
+  one.forget();
   expect([count('visit'), count('page'), count('site')]).toEqual([0, 0, 0]);
-  expect(one.forgetVisitsAt()).toBeNull();
+  expect(one.forgetAt()).toBeNull();
 });
 
 test('a removed child takes their history with them, and not a site someone else uses', () => {
@@ -146,4 +147,58 @@ test('a sealed value opens only as what it is, and a digest tells kinds and fami
   expect(key.digest('domain', 'poki.com')).toEqual(key.digest('domain', 'poki.com'));
   expect(key.digest('domain', 'poki.com')).not.toEqual(key.digest('sign-in pages', 'poki.com'));
   expect(key.digest('domain', 'poki.com')).not.toEqual(other.digest('domain', 'poki.com'));
+});
+
+test('a blocked page is kept once, as many times as it was, and is forgotten as a visit is', () => {
+  const { one, clock, storage, tokenHash, you, mia, count } = family();
+  const block = one.saveBlock({ personId: null, place: 'roblox.com', message: null }, 1) as number;
+  const blocked = (id: number, change: Partial<SentBlocked> = {}): SentBlocked => ({
+    id, personId: mia, blockedMs: clock.ms - 1_000, site: 'roblox.com', url: 'https://roblox.com/', activityId: null, reason: REASON.block, blockId: block, times: 2, ...change,
+  });
+  const rows = () => storage.sql.exec('SELECT device_blocked_id AS id, block_id AS block, activity_id AS activity, times FROM blocked ORDER BY id').toArray();
+  expect(one.takeBlocked(tokenHash, [
+    blocked(1), blocked(2, { activityId: 99, blockId: 99 }), blocked(3, { personId: you }), blocked(4, { blockedMs: clock.ms - KEPT_MS - 1 }),
+  ])).toEqual({ state: 'ok' });
+  one.takeBlocked(tokenHash, [blocked(1, { times: 1 })]);
+  expect(rows()).toEqual([{ id: 1, block, activity: null, times: 2 }, { id: 2, block: null, activity: null, times: 2 }]);
+  one.takeBlocked(tokenHash, [blocked(1, { times: 5 })]);
+  one.removeBlock(block);
+  expect(rows()[0]).toEqual({ id: 1, block: null, activity: null, times: 5 });
+  expect(one.takeBlocked(randomCode(32), [blocked(3)])).toEqual({ state: 'unknown' });
+  // Nothing readable is stored.
+  expect(JSON.stringify(storage.sql.exec('SELECT url, title FROM page').toArray())).not.toContain('roblox');
+  expect(one.forgetAt()).toBe(clock.ms - 1_000 + KEPT_MS);
+  clock.ms += KEPT_MS;
+  one.forget();
+  expect([count('blocked'), count('page'), count('site')]).toEqual([0, 0, 0]);
+  expect(one.forgetAt()).toBeNull();
+});
+
+test('a child has ten pages waiting at most, each once, for a week', () => {
+  const { one, clock, storage, tokenHash, you, mia, leo, count } = family();
+  const blocks = ['a.example', 'a.example/1'].map((place) => one.saveBlock({ personId: null, place, message: null }, 1) as number);
+  const ask = (n: number, change: Partial<NewAsk> = {}) =>
+    one.askForPage(tokenHash, { personId: mia, site: 'a.example', url: `https://a.example/${n}`, activityId: null, blockIds: blocks, ...change }).state;
+  const notify = (personId: number) => { const answer = one.askForPage(tokenHash, { personId, site: 'a.example', url: 'https://a.example/new', activityId: null, blockIds: [] }); return answer.state === 'ok' && answer.notify; };
+  // One email an hour for each child, and none for a page that waits already.
+  expect(notify(leo)).toEqual({ child: 'Leo', computer: 'PC' });
+  clock.ms += 3_600_001;
+  expect(notify(leo)).toBeNull();
+  for (let n = 1; n <= MOST_WAITING; n++) expect(ask(n)).toBe('ok');
+  expect(ask(11)).toBe('full');
+  expect([count('ask'), count('page'), count('ask_block')]).toEqual([11, 11, 20]);
+  // Again: nothing new, but the blocks there are now.
+  expect(ask(1, { blockIds: [blocks[0]!, 99] })).toBe('ok');
+  expect([count('ask'), count('ask_block')]).toEqual([11, 19]);
+  expect([ask(11, { personId: leo }), ask(12, { personId: you })]).toEqual(['ok', 'gone']);
+  expect(storage.sql.exec('SELECT count(DISTINCT person_id) AS n FROM ask').toArray()).toEqual([{ n: 2 }]);
+  expect(storage.sql.exec('SELECT person_id, count(*) AS n FROM ask WHERE emailed_ms IS NOT NULL GROUP BY person_id ORDER BY person_id').toArray()).toEqual([{ person_id: mia, n: 1 }, { person_id: leo, n: 2 }]);
+  clock.ms += ASK_MS;
+  expect(ask(11)).toBe('ok');
+  expect([count('ask'), count('page')]).toEqual([1, 1]);
+  // A family that never asks again keeps nothing of it either.
+  expect(one.forgetAt()).toBe(clock.ms + ASK_MS);
+  clock.ms += ASK_MS;
+  one.forget();
+  expect([count('ask'), count('page'), count('site'), one.forgetAt()]).toEqual([0, 0, 0, null]);
 });

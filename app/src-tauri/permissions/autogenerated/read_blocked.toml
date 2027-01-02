@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-blocked"
+description = "Enables the read_blocked command without any pre-configured scope."
+commands.allow = ["read_blocked"]
+
+[[permission]]
+identifier = "deny-read-blocked"
+description = "Denies the read_blocked command without any pre-configured scope."
+commands.deny = ["read_blocked"]

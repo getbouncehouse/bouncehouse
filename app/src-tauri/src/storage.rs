@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex, RwLock, mpsc};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bounce_core::{Pane, Split};
-use bounce_store::{App, Error, Owner, Person, PersonEdit, Slot, Store, UrlScope, Value};
+use bounce_rules::{Mode, Rules};
+use bounce_store::{App, Ask, Error, Favorite, Owner, Person, PersonEdit, Slot, Store, UrlScope, Value};
 use serde::Deserialize;
 use serde_json::json;
 use tauri::ipc::{Invoke, InvokeBody};
@@ -40,6 +41,17 @@ pub(crate) struct Directory {
     /// Made fresh each run and each time the pane's webview is replaced, and
     /// never the app's ID.
     tokens: HashMap<(usize, i64), String>,
+    /// What each child of the family may open.
+    rules: HashMap<i64, (Mode, Rules)>,
+    /// What each of them starred, and asked for.
+    wishes: HashMap<i64, Wishes>,
+}
+
+#[derive(Default)]
+pub(crate) struct Wishes {
+    pub favorites: Vec<Favorite>,
+    /// Newest first.
+    pub asks: Vec<Ask>,
 }
 
 impl Directory {
@@ -47,7 +59,12 @@ impl Directory {
         let pane = |pane: Pane| store.pane_person(number(pane));
         let panes = [pane(Pane::Left)?, pane(Pane::Right)?, pane(Pane::Third)?, pane(Pane::Fourth)?];
         let (people, apps) = (store.people()?, store.apps()?);
-        let mut directory = Directory { apps, people, panes, tokens };
+        let (mut rules, mut wishes) = (HashMap::new(), HashMap::new());
+        for (child, mode) in people.iter().filter(|p| p.family_id.is_some()).filter_map(|p| Some((p.id, p.mode?))) {
+            rules.insert(child, (mode, store.rules(child)?));
+            wishes.insert(child, Wishes { favorites: store.favorites(child)?, asks: store.asks(child)? });
+        }
+        let mut directory = Directory { apps, people, panes, tokens, rules, wishes };
         directory.tokens.retain(|(_, app), _| directory.apps.iter().any(|a| a.id == *app));
         for app in &directory.apps {
             for pane in 0..Pane::COUNT {
@@ -59,6 +76,16 @@ impl Directory {
 
     pub(crate) fn token(&self, pane: Pane, app: i64) -> Option<&str> {
         self.tokens.get(&(pane.index(), app)).map(String::as_str)
+    }
+
+    /// The mode and the rules of the child in a pane. None for anyone else.
+    pub(crate) fn rules(&self, pane: Pane) -> Option<&(Mode, Rules)> {
+        self.rules.get(&self.panes[pane.index()]?)
+    }
+
+    /// What the child in a pane starred and asked for. None for anyone else.
+    pub(crate) fn wishes(&self, pane: Pane) -> Option<&Wishes> {
+        self.wishes.get(&self.panes[pane.index()]?)
     }
 
     /// Who is in a pane.
@@ -916,7 +943,7 @@ mod tests {
     #[test]
     fn in_a_family_no_pane_starts_on_an_adults_person() {
         let person = |id: i64, is_child| bounce_store::FamilyPerson {
-            id, player_key: [id as u8; 16], is_child, kid_safe: true, name: "A".into(),
+            id, player_key: [id as u8; 16], is_child, mode: is_child.then_some(bounce_rules::Mode::Adventure), kid_safe: true, name: "A".into(),
             card_code: is_child.then_some([1; 16]), avatar: "🦊".into(), color: 0, last_changed_ms: 0,
         };
         let mut store = Store::open_in_memory().unwrap();

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-star-page"
+description = "Enables the star_page command without any pre-configured scope."
+commands.allow = ["star_page"]
+
+[[permission]]
+identifier = "deny-star-page"
+description = "Denies the star_page command without any pre-configured scope."
+commands.deny = ["star_page"]

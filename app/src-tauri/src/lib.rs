@@ -4,6 +4,7 @@
 //! docs/specs/startup.md.
 
 mod alert;
+mod blocked;
 #[cfg(windows)]
 mod controller_identity;
 mod family;
@@ -13,6 +14,7 @@ mod history;
 mod kidsafe;
 mod native;
 mod problems;
+mod start;
 mod storage;
 mod time;
 mod titles;
@@ -73,6 +75,7 @@ pub struct Shared {
     storage: storage::Storage,
     titles: titles::Titles,
     history: history::History,
+    blocking: blocked::Blocking,
     updates: updates::Updates,
     families: family::Families,
     /// What isn't working this run: one per code and pane.
@@ -108,6 +111,7 @@ impl Shared {
             storage,
             titles: titles::Titles::default(),
             history: history::History::default(),
+            blocking: blocked::Blocking::default(),
             updates: updates::Updates::default(),
             families: family::Families::default(),
             problems: Mutex::new(Vec::new()),
@@ -133,6 +137,7 @@ impl Shared {
     fn page_gone(&self, pane: Pane) {
         self.titles.page_left(&self.storage, pane);
         lock(&self.urls)[pane.index()].clear();
+        blocked::left(self, pane);
         history::look(self, pane);
     }
 
@@ -146,6 +151,7 @@ impl Shared {
             }
             *shown = url.to_string();
         }
+        blocked::shows(self, pane, url);
         history::look(self, pane);
         true
     }
@@ -174,6 +180,8 @@ struct PaneState {
     titles: titles::PaneTitles,
     /// Whether this pane is on a temporary profile, its own having failed to open.
     temporary: bool,
+    /// Whether the child here starred this page. None: there is nothing to star.
+    starred: Option<bool>,
     /// The adult's profile this pane, with nobody in it, is asking to open.
     opening: Option<family::Opening>,
 }
@@ -225,7 +233,7 @@ fn toolbar_state(shared: &Shared) -> ToolbarState {
         let url = urls[pane.index()].clone();
         let app = shared.storage.app_at(&url);
         let titles = shared.titles.pane_summary(&shared.storage, pane, app);
-        PaneState { summary: shared.storage.pane_summary(pane, &url), titles, url, temporary: temporary[pane.index()], opening: shared.families.opening(pane) }
+        PaneState { summary: shared.storage.pane_summary(pane, &url), titles, starred: start::starred(shared, pane, &url), url, temporary: temporary[pane.index()], opening: shared.families.opening(pane) }
     };
     let [left, right, third, fourth] = Pane::ALL.map(state);
     let problems = lock(&shared.problems).clone();
@@ -565,7 +573,7 @@ fn pane_history<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, p
 
 /// Loads a pane's page again: for a blocked site's page, tries the site.
 fn reload<R: Runtime>(app: &AppHandle<R>, webview: &Webview<R>) -> Result<(), String> {
-    match webview.url().ok().and_then(|page| blocked_site(app, &page)) {
+    match webview.url().ok().and_then(|page| blocked::site(app, &page)) {
         Some(site) => webview.navigate(site),
         None => webview.eval("location.reload()"),
     }
@@ -576,18 +584,7 @@ fn reload<R: Runtime>(app: &AppHandle<R>, webview: &Webview<R>) -> Result<(), St
 /// site, which may not be blocked where it opens next.
 fn pane_site<R: Runtime>(app: &AppHandle<R>, webview: &Webview<R>) -> Option<Url> {
     let page = webview.url().ok()?;
-    Some(blocked_site(app, &page).unwrap_or(page))
-}
-
-/// The site that `page` says is blocked, if it is the app's page for that.
-#[cfg(any(windows, target_os = "macos"))]
-fn blocked_site<R: Runtime>(app: &AppHandle<R>, page: &Url) -> Option<Url> {
-    kidsafe::blocked_site(&own_pages(app)?, page)
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-fn blocked_site<R: Runtime>(_: &AppHandle<R>, _: &Url) -> Option<Url> {
-    None
+    Some(blocked::site(app, &page).unwrap_or(page))
 }
 
 #[tauri::command]
@@ -730,10 +727,17 @@ fn own_pages<R: Runtime>(app: &AppHandle<R>) -> Option<Url> {
     if tauri::is_dev() { app.config().build.dev_url.clone() } else { built.parse().ok() }
 }
 
+/// Whether `url` is one of the app's own pages, which are at `own`. Never by
+/// `Url::origin`: that of `tauri://localhost`, where they are on macOS, equals
+/// no other, itself included.
+fn is_own_page(own: &Url, url: &Url) -> bool {
+    (url.scheme(), url.host(), url.port()) == (own.scheme(), own.host(), own.port())
+}
+
 /// Shows the page that says so in each pane `person` is in that is opening
 /// `host` itself. A part of a page that is blocked is only left out.
 #[cfg(any(windows, target_os = "macos"))]
-fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, person: i64, host: &str, why: bounce_kidsafe::Why) {
+fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, person: i64, host: &str, why: bounce_kidsafe::Why) {
     let Some(home) = own_pages(app) else { return };
     for pane in Pane::ALL.into_iter().filter(|pane| shared.storage.pane_person(*pane) == Some(person)) {
         let Some(webview) = app.get_webview(pane.label()) else { continue };
@@ -743,8 +747,12 @@ fn show_blocked<R: Runtime>(app: &AppHandle<R>, shared: &Shared, person: i64, ho
         #[cfg(windows)]
         let Some(site) = lock(&shared.opening)[pane.index()].clone() else { continue };
         if site.host_str().is_some_and(|h| h.trim_matches(['[', ']']) == host)
-            && let Some(page) = kidsafe::blocked_page(&home, &site, why)
+            && let Some(page) = blocked::page(&home, &site, why.name())
         {
+            // That nothing could be asked says nothing of the page.
+            if why != bounce_kidsafe::Why::Unchecked {
+                blocked::record(shared, pane, &site, bounce_store::Reason::KidSafe);
+            }
             let _ = webview.navigate(page);
         }
     }
@@ -959,6 +967,8 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
     let covered = shared.families.covers();
     #[cfg(windows)]
     let (opening, temporary) = (shared.clone(), shared.storage.temporary_webview_id(person));
+    #[cfg(windows)]
+    let app = window.app_handle().clone();
     let (shared, on_move) = (shared.clone(), shared.clone());
     // Kept by the page-load handler, so it ends with the webview.
     let watch = Arc::new(native::UrlWatch::default());
@@ -989,6 +999,12 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
     let builder = builder.proxy_url(proxy);
     #[cfg(windows)]
     let builder = builder.on_navigation(move |url| {
+        // Each step of a redirect comes here, and no frame inside a page does.
+        // Elsewhere frames do, unmarked, so the address is watched in its place.
+        if let Some(page) = blocked::instead_of(&app, &opening, pane, url) {
+            blocked::show(&app, pane, page, true);
+            return false;
+        }
         lock(&opening.opening)[pane.index()] = Some(url.clone());
         true
     });
@@ -1010,6 +1026,11 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
     // No page load tells of `history.pushState`.
     let app = window.app_handle().clone();
     let watched = watch.start(&webview, move |url, loading| {
+        // A WKWebView tells of an address here as it begins to open it, and
+        // WebView2 once it is there, which a page blocked above never is.
+        if let Some(page) = blocked::instead_of(&app, &on_move, pane, url) {
+            return blocked::show(&app, pane, page, loading);
+        }
         let shown = lock(&on_move.urls)[pane.index()].clone();
         if native::shows(&shown, url, loading) && on_move.page_at(pane, url) {
             notify_toolbar(&app, &on_move);
@@ -1237,6 +1258,13 @@ pub fn run() {
         family::show_card,
         family::check_family,
         family::read_history,
+        family::ask_for_page,
+        family::read_blocked,
+        blocked::blocked_page,
+        start::start_page,
+        start::open_activity,
+        start::open_start,
+        start::star_page,
         updates::approve_update,
         updates::restart_to_update
     ]);

@@ -82,7 +82,7 @@ test('a sync with no news writes nothing, and asking about no family stores noth
   const storage = nodeStorage();
   const changes = () => storage.sql.exec('SELECT total_changes() AS n').toArray()[0]!.n;
   const nobody = new Family(storage);
-  expect(nobody.sync(randomCode(32), { os: 'os', version: '1', changed: [] })).toEqual({ state: 'unknown' });
+  expect(nobody.sync(randomCode(32), { os: 'os', version: '1', rulesVersion: 0, changed: [] })).toEqual({ state: 'unknown' });
   expect(storage.sql.exec('SELECT count(*) AS n FROM sqlite_master').toArray()[0]!.n).toBe(0);
   const clock = { ms: 100 * DAY };
   const one = new Family(storage, () => clock.ms);
@@ -91,10 +91,10 @@ test('a sync with no news writes nothing, and asking about no family stores noth
   if (joined.state !== 'joined') throw new Error(joined.state);
   const before = changes();
   clock.ms += 60_000;
-  one.sync(tokenHash, { os: 'os', version: '1', changed: joined.people });
+  one.sync(tokenHash, { os: 'os', version: '1', rulesVersion: 0, changed: joined.people });
   expect(changes()).toBe(before);
   clock.ms += HOUR;
-  one.sync(tokenHash, { os: 'os', version: '1', changed: [] });
+  one.sync(tokenHash, { os: 'os', version: '1', rulesVersion: 0, changed: [] });
   expect(changes()).toBe((before as number) + 1);
 });
 
@@ -140,5 +140,5 @@ test('a family keeps the time zone of the computer that started it, and each ans
   });
   expect(second).toMatchObject({ state: 'joined', nowMs: clock.ms, timeZones });
   clock.ms += 5;
-  expect(one.sync(tokenHash, { os: 'os', version: '1', changed: [] })).toMatchObject({ nowMs: clock.ms, timeZones });
+  expect(one.sync(tokenHash, { os: 'os', version: '1', rulesVersion: 0, changed: [] })).toMatchObject({ nowMs: clock.ms, timeZones });
 });

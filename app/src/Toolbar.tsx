@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { ControllerDrag } from './ControllerDrag';
 import { Appearance, Avatar, CheckAppearance, ControllerActivity, useController } from './Controller';
-import { displayAddress } from './address';
+import { displayAddress, isStartPage } from './address';
 import { chipTitle, nicknameEdit, panePerson, panesOn, sharesPerson } from './people';
 import { ISSUES, TEMPORARY_TITLE, copyText, noticeTitle, padsHint, problemTitle } from './report';
 import { barAtBottom, numbered, openPanes, paneLetter, paneText, paneTitle, splitOf, thePane } from './split';
 import { Empty, Joining } from './family/Family';
 import { History } from './History';
+import { HOME, HOME_ICON } from './icons';
 import { Titlebar, thisPlatform, type Platform } from './Titlebar';
 import {
   addApp,
@@ -24,12 +25,14 @@ import {
   growBar,
   navigate,
   openIssueSearch,
+  openStart,
   pageTitle,
   onState,
   paneHistory,
   removeApp,
   setPointer,
   setPerson,
+  starPage,
   showReport,
   switchPerson,
   leavePerson,
@@ -486,6 +489,29 @@ function ReportBar({ problems, split, onClose }: { problems: Problem[]; split: S
   );
 }
 
+/** Whether a child starred this page, and a press to change that, which takes the internet. */
+function Star({ pane, starred, onError }: { pane: PaneName; starred: boolean; onError: (error: string | null) => void }) {
+  const [busy, setBusy] = useState(false);
+  const label = starred ? 'Take away the star' : 'Star this page';
+  return (
+    <button
+      type="button"
+      className="icon"
+      aria-label={label}
+      aria-pressed={starred}
+      title={starred ? 'One of your favorites. Press to take the star away' : 'Star this page, to find it beside your activities'}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        onError(null);
+        void starPage(pane, !starred).catch((e: unknown) => onError(String(e))).finally(() => setBusy(false));
+      }}
+    >
+      {starred ? '★' : '☆'}
+    </button>
+  );
+}
+
 interface AddressBarProps {
   pane: PaneName;
   split: SplitName;
@@ -522,6 +548,11 @@ function AddressBar({ pane, split, state, person, shared, onPrompt, onPeople }: 
       <button type="button" className="icon" title="Back" onClick={() => paneHistory(pane, 'back')}>
         ‹
       </button>
+      {person?.hasHistory && (
+        <button type="button" className="icon" aria-label={HOME} title={HOME} disabled={isStartPage(url)} onClick={() => void openStart(pane).catch((e: unknown) => setError(String(e)))}>
+          <span dangerouslySetInnerHTML={{ __html: HOME_ICON }} />
+        </button>
+      )}
       <button type="button" className="icon" title="Reload" onClick={() => paneHistory(pane, 'reload')}>
         ↻
       </button>
@@ -547,6 +578,7 @@ function AddressBar({ pane, split, state, person, shared, onPrompt, onPeople }: 
           }
         }}
       />
+      {typeof state?.starred === 'boolean' && <Star pane={pane} starred={state.starred} onError={setError} />}
       {state && <TitleChip pane={pane} state={state} onPrompt={onPrompt} />}
       {state && <SaveChip pane={pane} state={state} onPrompt={onPrompt} />}
     </form>

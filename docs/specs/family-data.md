@@ -1,7 +1,7 @@
 # Family data
 
-> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Limits are under `## Future`.
-> - Owns what a family's computers and server store about its people, devices, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
+> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied, and an adult's phone sets them and answers a child who asks. Limits are under `## Future`.
+> - Owns what a family's computers and server store about its people, devices, rules, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
 ## Families
@@ -289,43 +289,26 @@ Source of truth: `ChildHistory` in `server/src/History.tsx`; `History` in `app/s
 
 Source of truth: `HistoryKey` in `server/worker/history-key.ts`.
 
-## Future
+## Playroom and Adventure
 
-**Scope: family-data** — in order. These are the direction, and change as each is designed.
+What each child may open, which any adult sets from their phone. Each child is in one of two modes, which differ only in what happens to a page no rule names:
 
-1. **Playroom and Adventure**: what each child may open, asking for more, and what was blocked.
-2. **Titles on any site**, with the retro player as their first user, and saves kept by site.
-3. **Limits**: time for a day, for candy and for an activity, bedtime, and asking for more time.
-4. **Supervised sessions**, started from an adult's phone.
-5. **A yearly summary** of what each child played, made while its visits last.
-6. **The key to a child's history held by the family**, and not by us ("The family's own key").
-7. **Time zones that change over time**, for a family who travels ("Changing the time zone").
-
-Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
-
-### Changing the time zone
-
-- **Must let an adult say where the family was and when**, as a later step: the list then has more rows.
-
-### Playroom and Adventure
-
-Ready to build. Each child is in one of two modes, which an adult sets on their phone. They differ only in what happens to a page no rule names:
-
-| Mode | A page no rule names | The child's start page |
+| Mode | `person.mode` | A page no rule names |
 |---|---|---|
-| **Playroom** | Is blocked, and the child may ask for it | Their activities |
-| **Adventure** | Opens | Their activities, then their favorites |
+| **Playroom** | 1 | Is blocked |
+| **Adventure** | 2 | Opens |
 
 An **activity** is a tile an adult made, such as "Minecraft": a name, the address it opens, and every place it covers. It is for one child, several, or every child. A **block** is a place a child may not open, with a message from the adult if they wrote one.
 
 - **Must keep a child's activities, blocks and favorites in both modes**, so that changing the mode changes nothing else, and can be undone.
 - **Must put a new child in Adventure unless the adult picks**, since a Playroom with no activities opens nothing.
-- **Must apply a change of mode or rule at the computer's next sync, to the pages already open too.**
-- **Must go on applying the last rules with no internet.**
-- **Never let a rule turn off kid safe**: an activity opens nothing that kid safe blocks.
+- **Must offer, when an adult moves a child to Playroom, their favorites and their most used sites of the last 30 days**, and make an activity of each one the adult keeps, in the same change as the mode: `POST /api/family/children/:id/playroom`.
 - **Never apply a rule to an adult**, or before a computer joins a family.
+- **Must have one implementation of matching**, on the computer. The server and the phone never decide whether a page opens.
 
-#### Places
+Source of truth: `Rules` in `crates/bounce-rules/src/lib.rs`; `ModePage` in `server/src/Rules.tsx`; `startPlayroom` in `server/worker/family.ts`.
+
+### Places
 
 Activities and blocks name **places**. A place covers itself and everything under it:
 
@@ -336,47 +319,35 @@ Activities and blocks name **places**. A place covers itself and everything unde
 | `scratch.mit.edu/projects` | That path and what is under it, on every host the place would cover without it, and not `/projects-old` |
 | `youtube.com/watch?v=abc` | The same, with that parameter, whatever others there are: `m.youtube.com/watch?v=abc` too |
 
-- **Never add wildcards or patterns** (rationale). An adult picks from buttons: this page, everything under this path, or the whole site.
+- **Never add wildcards or patterns** (rationale).
 - **Must ignore `http` or `https`, a leading `www.`, and everything after `#`.** A port other than the usual one is part of the host.
 - **Must let the narrower place win.** A site's own domain is wider than any other host of the site, `youtu.be` included; of two others, the one with more parts is narrower. For the same host the longer path wins, then more parameters. So a page's own address, with its host, path and every parameter, is as narrow as a place gets. Of two rules for the same place, the child's own beats one for every child, and then a block beats an activity.
-- **Must have one implementation of matching**, on the computer. The server and the phone never decide whether a page opens.
-- **Must check every address a pane itself goes to**: typed, linked, redirected to, opened in a new window, gone back to, or changed in place by the page. **Never check what is embedded in a page**: many games are on a domain of their own.
 
-#### Blocked pages
+- **Must let an adult who answers an ask pick a place from buttons**: this page, everything under its path, its host, or the whole site.
 
-- **Must show the child a page that says it is blocked**, with the adult's message, a way back, and in either mode an "Ask" button. Kid safe's own page has no such button.
-- **Must record each blocked page**, kid safe's included: the child, the moment, the page, the activity they were in, and why. The same page again within 10 minutes raises the count of the first. **Never record one because the filter can't be reached.**
-- **Must keep the host of a blocked sign-in page as its URL**, such as `https://accounts.google.com/`, so that an adult can allow that host and not its whole site.
-- **Must keep, seal, send and delete it as a visit is**, without secrets in its URL, and show it in the child's own history as an adult sees it.
-- **Never notify an adult that a page was blocked.** Only asking does.
-- **Must show kid safe's apart from the rest**, and never offer to allow one.
+Source of truth: `Place` in `crates/bounce-rules/src/place.rs`; `placeOf` and `placesFor` in `server/worker/place.ts`, which only spell them.
 
-#### Asking
+### Rules on the server
 
-- **Must email the family's adults when a child asks**, at most once an hour for each child, without naming the page. The phone lists what is waiting, and any adult answers.
-- **Must offer, with the page asked for, what was lately blocked in the same activity**, to allow together: a site that signs in through another needs both.
-- **Must make a yes open the page**, whatever rules cover it. An ask holds every block that covers its page, and not only the one that won. When there are any, the phone names them and offers two answers:
-  - **This page alone**: an activity of the child's own gains it, and a block of the child's own on exactly this page is removed. Nothing is narrower, so it opens.
-  - **Remove the blocks**, all of them, for whoever each is for. In Playroom the place the adult picks is added to an activity too, or no rule would name the page.
-- **Must otherwise add what is allowed to the activity the child was in, for everyone who has it**, and say so on the button. Asked from outside any activity, it makes a new one, for that child unless the adult picks more.
-- **Must show the child the answer**, with the adult's message when it is no.
-- **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing. An unanswered one ends after 7 days.
+| Call | From | What it does |
+|---|---|---|
+| `GET /api/family/rules` | An adult's phone | Every activity and block |
+| `POST /api/family/activities`, `PUT` and `DELETE /api/family/activities/:id` | An adult's phone | Makes, changes or removes an activity |
+| `PUT /api/family/blocks`, `DELETE /api/family/blocks/:id` | An adult's phone | Blocks a place, or changes its message, or removes it |
+| `POST /api/computer/sync` | A computer | Sends its `rulesVersion`, and is given `rules`, or null when that is the family's |
 
-The activity a child is in is the one whose tile they opened, until they open another, or an address that only another one covers.
+- **Must sync rules whole, and only when they changed**: the answer holds everything when the computer's version is another. Only an adult's phone writes them, and any adult may.
+- **Must keep an activity with no child**, so that it can be given again.
+- **Must keep the number of an activity or a block that stays** when a computer takes new rules: what was blocked names it.
+- **Must sync favorites and the week's asks with them**, answers and messages included, under the same version. Each block and answer has its adult's name, so an adult's new name or leaving is a change of the rules too.
 
-#### Favorites and changing modes
-
-- **Must let a child in Adventure star the page they are on**, and unstar it. It needs internet.
-- **Never treat a favorite as allowed**: in Playroom it opens only if an activity covers it. A child could otherwise approve their own.
-- **Must offer, when an adult moves a child to Playroom, their favorites and their most used sites of the last 30 days**, and make an activity of each one the adult keeps.
-
-#### Tables
-
-On the server. A computer has the same, with text in place of what is sealed, no `digest` or `key_id`, and its own numbers for people.
+A computer has the same tables but `rules` and `ask_block`, with text in place of what is sealed, no `digest` or `key_id`, its own numbers for people, and the version in `this_device.rules_version`.
 
 ```sql
--- person gains: mode INTEGER CHECK (mode IN (1, 2)), 1 for Playroom and 2 for
--- Adventure, and CHECK (is_child = (mode IS NOT NULL))
+CREATE TABLE rules (
+  id INTEGER PRIMARY KEY CHECK (id = 1),         -- one row, from the first change
+  version INTEGER NOT NULL
+);
 CREATE TABLE activity (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   key_id INTEGER NOT NULL REFERENCES history_key (id),
@@ -400,16 +371,31 @@ CREATE TABLE block (
   person_id INTEGER REFERENCES person (id) ON DELETE CASCADE, -- NULL: every child
   digest BLOB NOT NULL,                          -- of the place
   key_id INTEGER NOT NULL REFERENCES history_key (id),
-  place BLOB NOT NULL, message BLOB              -- sealed
+  place BLOB NOT NULL, message BLOB,             -- sealed
+  said_by INTEGER REFERENCES person (id) ON DELETE SET NULL  -- the adult who wrote that, or blocked it
 );
 CREATE UNIQUE INDEX block_once ON block (digest, ifnull(person_id, 0));
 CREATE INDEX block_person ON block (person_id);
-CREATE TABLE favorite (
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
-  PRIMARY KEY (person_id, page_id)
-) WITHOUT ROWID;
-CREATE INDEX favorite_page ON favorite (page_id);
+```
+
+Source of truth: `RulesPage` in `server/src/Rules.tsx`; `RuleBook` in `server/worker/rules.ts`; `take_rules` in `crates/bounce-store/src/rules.rs`.
+
+### Blocked pages
+
+- **Must check every address a pane itself goes to**: typed, linked, redirected to, gone back to, or changed in place by the page. **Never check what is embedded in a page**: many games are on a domain of their own.
+- **Must watch the address on a Mac, and cancel nothing there** (rationale): it tells of a frame's navigation as it does of the pane's. Windows tells of the pane's alone, each step of a redirect too, and a blocked one is cancelled. A pane opens no new window on either.
+- **Must apply a change of mode or rule at the computer's next sync, to the pages already open too.** One that was blocked and no longer is opens by itself.
+- **Must go on applying the last rules with no internet.**
+- **Never let a rule turn off kid safe**: an activity opens nothing that kid safe blocks.
+- **Must show the child `app/blocked.html` in its place**, with the adult's message under their name, a way back, and in either mode a button that asks for it, gone while an adult has yet to answer. Kid safe's own reasons have no such button.
+- **Must read what that page is about from the webview's address, and check it against the rules again**, for the message and for an ask: any site can open that page with anything in its address.
+- **Must record each blocked page**, kid safe's included: the child, the moment, the page, the activity they were in, and why. The same page again within 10 minutes raises the count of the first. **Never record one because the filter can't be reached.**
+- **Must keep the host of a blocked sign-in page as its URL**, such as `https://accounts.google.com/`, so that an adult can allow that host and not its whole site.
+- **Must keep, seal, send and delete it as a visit is**, without secrets in its URL. `POST /api/computer/blocked` takes up to 500, each with its number and its count, and never lowers one.
+
+The activity a child is in is the one a pane last had that covers its page: it stays until the pane goes to an address that only another one covers, or closes.
+
+```sql
 CREATE TABLE blocked (
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   blocked_ms INTEGER NOT NULL,                   -- the first time
@@ -425,14 +411,39 @@ CREATE TABLE blocked (
 CREATE INDEX blocked_page ON blocked (page_id);
 CREATE INDEX blocked_activity ON blocked (activity_id);
 CREATE INDEX blocked_block ON blocked (block_id);
+```
+
+- **Must keep a page while a visit, a favorite, a blocked page or an ask names it.**
+- **Must show an adult kid safe's apart from the rest**, and never offer to allow one. `GET /api/family/children/:id/blocked?before` gives both, newest first.
+- **Must show a child what was blocked for them as an adult sees it**, beside their history: `POST /api/computer/blocked/read`, or this computer's own while the server can't be reached.
+- **Never notify an adult that a page was blocked.** Only asking does.
+
+Source of truth: `instead_of` and `apply` in `app/src-tauri/src/blocked.rs`; `open_pane` in `app/src-tauri/src/lib.rs`; `keep_blocked` in `crates/bounce-store/src/blocked.rs`; `takeBlocked` in `server/worker/history.ts`; `showBlocked` in `app/src/blockedview.ts`; `BlockedPage` in `server/src/Rules.tsx`.
+
+### Asks
+
+`POST /api/computer/asks` sends the page, the activity the child is in and every block that covers the page, which the computer works out. An adult's phone lists what is waiting, and any adult answers with `POST /api/family/asks/:id`: the first answer stands.
+
+- **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing, and names the blocks there are now. Each ask is deleted after 7 days, and its page if nothing else names it, by the same alarm as a visit.
+- **Must email every adult of the family when a child asks**, at most once an hour for each child, naming the site, outside the subject and preview line, and never the page (rationale).
+- **Must offer, to a child in Playroom, the hosts lately blocked in the same activity**, to allow with the page: a site that signs in through another needs both.
+- **Must make a yes open the page**, whatever rules cover it. When blocks do, the phone names them all, not only the winner, and offers two answers:
+  - **This page alone**: an activity of the child's own, named after the site, gains it, and their own block on exactly this page is removed. Nothing is narrower, so it opens. **Never offer it for a blocked sign-in page that a block on a path covers**: only its host was kept, which is wider.
+  - **Remove the blocks**, all of them, for whoever each is for. In Playroom the place the adult picks is added to an activity too, or no rule would name the page.
+- **Must answer yes for this page alone when no block an ask met is left**, in Adventure: an ask does not hear of a block made after it, which may cover the page.
+- **Must otherwise put what is allowed in an activity of its own**, named after the site, for that child unless the adult picks every child. Another page of the site, for the same children, joins it while it has room. **May add a place to the activity the child was in** only when the adult picks so (rationale).
+
+```sql
 CREATE TABLE ask (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
   activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,
   asked_ms INTEGER NOT NULL,
+  emailed_ms INTEGER,                                         -- NULL: this one sent no email
   is_allowed INTEGER CHECK (is_allowed IN (0, 1)),            -- NULL: waiting
   key_id INTEGER REFERENCES history_key (id), message BLOB,   -- sealed
+  said_by INTEGER REFERENCES person (id) ON DELETE SET NULL,  -- the adult who answered
   CHECK ((message IS NULL) = (key_id IS NULL))
 );
 CREATE UNIQUE INDEX ask_waiting ON ask (person_id, page_id) WHERE is_allowed IS NULL;
@@ -445,9 +456,45 @@ CREATE TABLE ask_block (                         -- every block that covered the
 CREATE INDEX ask_block_block ON ask_block (block_id);
 ```
 
-- **Must keep a page while a visit, a favorite, a blocked page or an ask names it.**
-- **Must sync rules whole, and only when they changed**: a computer sends the version it has, and the answer holds everything when the family's is another. Only an adult's phone writes them.
-- **Must keep an activity with no child**, so that it can be given again.
+Source of truth: `ask_for_page` in `app/src-tauri/src/family/mod.rs`; `Asks` in `server/worker/asks.ts`; `askEmail` in `server/worker/family-emails.ts`; `AskPage` in `server/src/Rules.tsx`.
+
+### A child's start page
+
+For a child of the family, a pane's start page (`docs/specs/panes.md` -> "Address bar") shows their activities above the controller check, in Adventure their favorites after them, and the last answer to each page they asked for this week. A blocked page shows its own. A **favorite** is a page a child starred.
+
+- **Must work with a pad that is the pane's mouse**: a tile is a button or a link in the pane, and a blocked page has a way to the start page. The star and the way back from any other page are in the toolbar, which no pad reaches.
+- **Must put the child in the activity whose tile they press.**
+- **Must let a child star a page in Adventure alone**, and take the star away, with `POST /api/computer/favorites`. It needs internet: this computer shows a star only once the server has it. A sign-in page has no star, and a child has at most 100.
+- **Never treat a favorite as allowed**: in Playroom it opens only if an activity covers it. A child could otherwise approve their own.
+- **Must show what a sync changed on a page already open.** The app calls `window.__bouncehouseRefresh` on its own pages.
+
+```sql
+CREATE TABLE favorite (
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  PRIMARY KEY (person_id, page_id)
+) WITHOUT ROWID;
+CREATE INDEX favorite_page ON favorite (page_id);
+```
+
+Source of truth: `app/src-tauri/src/start.rs`; `showStart` in `app/src/startview.ts`; `star` in `server/worker/history.ts`.
+
+## Future
+
+**Scope: family-data** — in order. These are the direction, and change as each is designed.
+
+1. **Titles on any site**, with the retro player as their first user, and saves kept by site.
+2. **Limits**: time for a day, for candy and for an activity, bedtime, and asking for more time.
+3. **Supervised sessions**, started from an adult's phone.
+4. **A yearly summary** of what each child played, made while its visits last.
+5. **The key to a child's history held by the family**, and not by us ("The family's own key").
+6. **Time zones that change over time**, for a family who travels ("Changing the time zone").
+
+Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
+
+### Changing the time zone
+
+- **Must let an adult say where the family was and when**, as a later step: the list then has more rows.
 
 ### Titles on any site
 
@@ -481,7 +528,7 @@ Adults look mostly from a phone's browser, where a key is easily lost: Safari [d
 
 ### Limits
 
-Ready to build once Playroom and Adventure are. An adult sets limits on their phone, for every child or for one, and they hold in both modes:
+Ready to build. An adult sets limits on their phone, for every child or for one, and they hold in both modes:
 
 | Limit | Example |
 |---|---|
@@ -512,6 +559,7 @@ What counts is what history counts ("History"), on the family's days ("Time"). A
 ```
 
 - **Must sum `unshared_ms` for the day, `candy_ms` for candy and `activity_ms` for an activity.**
+- **Must count a page toward an activity only if the activity covers it**, and when several do, toward the one the child is in ("Blocked pages"). A child stays in an activity on a page none covers, but that page is candy.
 - **Must begin a new visit when the page's activity or its mark changes.** What was counted stays as it was.
 - **Must share each limit between a child's computers**: the sync answer says what the family's other computers have counted today for each child, toward the day, candy and each activity, and a computer adds its own. Two used at once may pass a limit by about the minute between syncs.
 - **Must go on applying limits with no internet**, with what the others had counted when last heard.
@@ -522,6 +570,7 @@ What counts is what history counts ("History"), on the family's days ("Time"). A
 - **Must cover the pane, and never close or reload its page**: unsaved play is still there when time is given. The page gets no input, makes no sound and counts no time while covered.
 - **Must cover only what is out of time.** Another child's pane plays on, and a child out of candy may leave for veggies. Out of the day's time, or at bedtime, all of their panes are covered, the start page too.
 - **Must say on the cover what ran out and when there is more**, and offer to ask for more time, to go to the start page when something there may still open, and to let someone else play.
+- **Must let a pad that is the pane's mouse press everything on the cover**, which the toolbar does not.
 - **Must apply a changed limit at the next sync**, and uncover a pane that has time again.
 
 #### More time
@@ -533,7 +582,7 @@ An adult gives 15, 30 or 60 minutes, asked or not.
 - **Must go on counting meanwhile**, so that when it ends, a limit that was used up still is.
 - **Must add to extra time that has not ended**, from its end, and take the later moment as when all of it was given: 30 minutes at 7:45 stop for a bedtime at 8:00, and 30 more at 8:05 last until 8:45.
 - **Must email the family's adults when a child asks for more**, each time, up to 3 times a day for each child. One ask waits at a time, and ends with the day.
-- **Must ask the server every 10 seconds while a child waits for an answer**, and show it, with the adult's message when it is no.
+- **Must ask the server every 10 seconds while a child waits for an answer**, and show it, with the adult's message under their name when it is no.
 
 #### Tables of limits
 
@@ -581,6 +630,7 @@ CREATE TABLE time_ask (
   asked_ms INTEGER NOT NULL,
   is_allowed INTEGER CHECK (is_allowed IN (0, 1)),            -- NULL: waiting
   key_id INTEGER REFERENCES history_key (id), message BLOB,   -- sealed
+  said_by INTEGER REFERENCES person (id) ON DELETE SET NULL,  -- the adult who answered
   CHECK ((message IS NULL) = (key_id IS NULL))
 );
 CREATE UNIQUE INDEX time_ask_waiting ON time_ask (person_id) WHERE is_allowed IS NULL;
