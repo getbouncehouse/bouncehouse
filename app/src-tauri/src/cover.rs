@@ -151,6 +151,9 @@ fn next(shared: &Shared, zones: &Zones, now_ms: i64, pane: Pane) -> Result<Optio
         let read = || Ok((store.limits(person)?, store.used(person, zones, now_ms, recorder.not_kept(person))?, store.time_ask(person, zones, now_ms)?));
         read().map_err(|e: bounce_store::Error| e.to_string())?
     };
+    // Also when nothing stops them, or something else does first: a limit
+    // removed and set again warns again.
+    lock(&shared.covers.panes)[pane.index()].warnings.forget_far(person, &limits, zones, now_ms, &used);
     let Some(stop) = limits.stop(zones, now_ms, &used, on) else { return Ok(None) };
     let directory = read(&shared.storage.directory);
     let (Some((mode, rules)), Some(wishes)) = (directory.rules(pane), directory.wishes(pane)) else { return Ok(None) };

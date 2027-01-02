@@ -328,3 +328,22 @@ fn a_child_is_warned_twice_and_again_after_more_time() {
     assert_eq!((due(1, Reason::Bedtime, 20), due(2, candy, 290), due(2, candy, 10)), (Some(1), Some(5), Some(1)));
     assert_eq!(due(2, candy, 0), None);
 }
+
+#[test]
+fn a_limit_removed_and_set_again_warns_again() {
+    let (zones, now) = (la(), jan(4, "15:00"));
+    let mut warnings = Warnings::default();
+    let on = |limits: &Limits, used_ms: i64| limits.stop(&zones, now, &used(used_ms, 0, 0), MATH).unwrap();
+    let hour = limited([all(Kind::Day, Some(HOUR), None)]);
+    assert_eq!(warnings.due(1, on(&hour, 55 * MINUTE), now), Some(5));
+    // Only a bedtime hours away, and then no limit at all: each is a new warning.
+    warnings.forget_far(1, &to_bed(), &zones, now, &used(56 * MINUTE, 0, 0));
+    assert_eq!(warnings.due(1, on(&hour, 56 * MINUTE), now), Some(4));
+    warnings.forget_far(1, &Limits::default(), &zones, now, &used(56 * MINUTE, 0, 0));
+    assert_eq!(warnings.due(1, on(&hour, 56 * MINUTE), now), Some(4));
+    // A limit still near, or another child's, is remembered.
+    warnings.forget_far(1, &hour, &zones, now, &used(57 * MINUTE, 0, 0));
+    warnings.forget_far(2, &Limits::default(), &zones, now, &used(0, 0, 0));
+    assert_eq!(warnings.due(1, on(&hour, 57 * MINUTE), now), None);
+    assert_eq!(warnings.due(1, on(&hour, 59 * MINUTE), now), Some(1));
+}

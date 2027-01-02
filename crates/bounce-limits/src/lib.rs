@@ -160,6 +160,13 @@ impl Warnings {
         self.0.push((person, stop.reason, was.map_or(level, |was| was.min(level))));
         was.is_none_or(|was| level < was).then(|| (left + 59_999) / 60_000)
     }
+
+    /// Forgets what `person` was warned of that no longer stops them within 5
+    /// minutes on any page: a limit an adult removed, or one given more time.
+    pub fn forget_far(&mut self, person: i64, limits: &Limits, zones: &Zones, now_ms: i64, used: &Used) {
+        let near = |reason: Reason| limits.stops_at(zones, now_ms, used, reason).is_some_and(|at_ms| at_ms - now_ms <= WARN_MS[1]);
+        self.0.retain(|(who, reason, _)| *who != person || near(*reason));
+    }
 }
 
 impl Limits {
@@ -173,6 +180,15 @@ impl Limits {
         let limits = kinds.into_iter().flatten().filter_map(|kind| Some(Stop { reason: Reason::Used(kind), at_ms: self.used_up_at(zones, now_ms, used.of(kind), kind)? }));
         // The first of those as early as each other, in this order.
         bedtime.into_iter().chain(limits).min_by_key(|stop| stop.at_ms)
+    }
+
+    /// When `reason` stops play that goes on, on a page it counts on. `None`:
+    /// not within a week.
+    pub fn stops_at(&self, zones: &Zones, now_ms: i64, used: &Used, reason: Reason) -> Option<i64> {
+        match reason {
+            Reason::Bedtime => self.bedtime_at(zones, now_ms),
+            Reason::Used(kind) => self.used_up_at(zones, now_ms, used.of(kind), kind),
+        }
     }
 
     /// When a child who is stopped on such a page may go on there, with no more
