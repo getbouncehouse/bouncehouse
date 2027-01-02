@@ -207,13 +207,14 @@ export class Family {
     });
   }
 
-  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[]; asks: WaitingAsk[]; timeAsks: WaitingTimeAsk[] } & Time {
+  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[]; asks: WaitingAsk[]; timeAsks: WaitingTimeAsk[]; extra: Limits['extra'] } & Time {
     const people = this.people(adults);
     this.sweep();
     return {
       people,
       asks: this.write(() => this.asks.waiting()),
       timeAsks: this.write(() => this.timeAsks.waiting()),
+      extra: this.write(() => this.limitBook.all().extra),
       computers: this.rows('SELECT id, name, seen_ms FROM device WHERE removed_ms IS NULL ORDER BY id').map((row) => ({
         id: row.id as number,
         name: row.name as string,
@@ -406,8 +407,12 @@ export class Family {
 
   // --- How long they may play ---
 
-  limits(): Limits {
-    return this.write(() => this.limitBook.all());
+  /** With what each child has used today, as far as their computers have said. */
+  limits(): Limits & { used: Counted[] } {
+    return this.write(() => {
+      const { timeZones, nowMs } = this.time();
+      return { ...this.limitBook.all(), used: this.history.counted(timeZones, dateAt(timeZones, nowMs), null) };
+    });
   }
   saveLimit(limit: LimitOf, amounts: Amounts | null): 'ok' | 'gone' {
     return this.write(() => this.limitBook.save(limit, amounts));

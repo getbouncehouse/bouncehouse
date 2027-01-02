@@ -2,19 +2,20 @@
 // from the real pages
 // in server/src, with a stand-in for the server.
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
-import { expect, fn, within } from 'storybook/test';
+import { expect, fireEvent, fn, within } from 'storybook/test';
 import { FamilyPages } from '../../server/src/Family';
-import type { Ask, Blocked, Family, Rules } from '../../server/src/api';
+import type { Ask, Blocked, Family, Limits, Rules, TimeAsk } from '../../server/src/api';
 import phoneCss from '../../server/src/index.css?inline';
 import { lastDays, visits, zones } from './familyHistory';
 
 const family: Family = {
   isAdmin: true,
   adults: [{ id: 1, name: 'Dana', avatar: '🦊', color: 0xe2552d, you: true, isAdmin: true, kidSafe: true }],
-  children: [{ id: 2, name: 'Mia', avatar: '🦄', color: 0x9b51e0, cardCode: null, mode: 2 }, { id: 3, name: 'Sam', avatar: '🐸', color: 0x2d7be2, cardCode: 'AAAAAAAAAAAAAAAAAAAAAA', mode: 1 }],
+  children: [{ id: 2, name: 'Mia', avatar: '🦄', color: 0x9b51e0, cardCode: null, mode: 2, extraUntilMs: null }, { id: 3, name: 'Sam', avatar: '🐸', color: 0x2d7be2, cardCode: 'AAAAAAAAAAAAAAAAAAAAAA', mode: 1, extraUntilMs: null }],
   computers: [{ id: 1, name: 'Living room PC', seenMs: Date.now() }],
   timeZones: zones,
   asks: [],
+  timeAsks: [],
   requests: [],
   invitations: [],
 };
@@ -50,13 +51,29 @@ const blocked: Blocked[] = [
   was(2, 50, 'roblox.com', 'https://www.roblox.com/', 2),
   was(1, 1500, 'casino.example', 'https://casino.example/', 3),
 ];
+const HOUR = 60 * MIN;
+/** For every child, and Mia has more candy, no bedtime on weekends, and her own limit on Scratch. */
+const limits: Limits = {
+  limits: [
+    { personId: null, kind: 1, activityId: null, schoolMs: 2 * HOUR, weekendMs: 4 * HOUR },
+    { personId: null, kind: 2, activityId: null, schoolMs: 30 * MIN, weekendMs: 30 * MIN },
+    { personId: 2, kind: 2, activityId: null, schoolMs: HOUR, weekendMs: null },
+    { personId: null, kind: 3, activityId: 1, schoolMs: 45 * MIN, weekendMs: 45 * MIN },
+  ],
+  bedtimes: [{ personId: null, school: { from: 480, until: 1140 }, weekend: { from: 540, until: 1140 } }, { personId: 2, school: { from: 510, until: 1140 }, weekend: null }],
+  weekend: 65,
+  extra: [],
+  used: [{ personId: 2, dayMs: 72 * MIN, candyMs: 40 * MIN, activities: [{ id: 1, ms: 32 * MIN }] }],
+};
+/** Mia waits at the cover over her pane. */
+const miaWaits: TimeAsk = { id: 7, childId: 2, askedMs: now - 2 * MIN };
 /** The plainest yes an adult can send. */
 const yes = { yes: true, alone: false, place: null, also: [], everyone: false, join: false };
 /** Hears each change sent. */
 const sent = fn();
 
 /** Answers the pages' requests. `history`: whether there is any, or the server is down. */
-function answer(history: 'some' | 'none' | 'down', asks: Ask[], holds: boolean) {
+function answer(history: 'some' | 'none' | 'down', holds: boolean, { asks, timeAsks, extraMs }: { asks: Ask[]; timeAsks: TimeAsk[]; extraMs: number }) {
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input), 'https://bouncehou.se');
     if (init?.method && init.method !== 'GET') {
@@ -64,8 +81,12 @@ function answer(history: 'some' | 'none' | 'down', asks: Ask[], holds: boolean) 
       // Held, the page stays on the screen the story is of.
       return holds ? new Promise(() => {}) : Response.json({ ok: true });
     }
-    if (url.pathname === '/api/family') return Response.json({ ...family, asks });
+    // Mia's alone.
+    const extraUntilMs = extraMs ? now + extraMs : null;
+    if (url.pathname === '/api/family')
+      return Response.json({ ...family, asks, timeAsks, children: family.children.map((child) => (child.id === 2 ? { ...child, extraUntilMs } : child)) });
     if (history === 'down') return Response.json({ message: 'Bounce House is having trouble. Try again in a few minutes.' }, { status: 503 });
+    if (url.pathname === '/api/family/limits') return Response.json({ ...limits, extra: extraUntilMs ? [{ personId: 2, givenMs: now, untilMs: extraUntilMs }] : [] });
     if (url.pathname === '/api/family/rules') return Response.json(rules);
     if (url.pathname.endsWith('/favorites'))
       return Response.json([{ site: 'youtube.com', url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', title: 'How volcanoes work' }]);
@@ -89,8 +110,8 @@ const meta = {
   component: FamilyPages,
   args: { errand: null, onErrandDone: () => {}, busy: false, act: async (_, action) => void (await action()) },
   decorators: [onPhone],
-  parameters: { pageCss: phoneCss, history: 'some', asks: [], holds: true },
-  loaders: [({ parameters }) => answer(parameters.history, parameters.asks, parameters.holds)],
+  parameters: { pageCss: phoneCss, history: 'some', asks: [], timeAsks: [], extraMs: 0, holds: true },
+  loaders: [({ parameters }) => answer(parameters.history, parameters.holds, parameters as Parameters<typeof answer>[2])],
 } satisfies Meta<typeof FamilyPages>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -388,5 +409,139 @@ export const NothingWasBlocked: Story = {
   play: async (context) => {
     await press(context, /^Sam/, 'See what Sam couldn’t open');
     await expect(await context.canvas.findByText(/^Nothing here\. When your rules or Kid safe stop Sam/)).toBeVisible();
+  },
+};
+
+/** An activity is candy until an adult says otherwise. */
+export const MarkAsVeggies: Story = {
+  play: async (context) => {
+    sent.mockClear();
+    await press(context, 'Activities and blocks', /^Scratch/);
+    await expect(await context.canvas.findByRole('radio', { name: /^Candy/ })).toBeChecked();
+    await context.userEvent.click(context.canvas.getByRole('radio', { name: /^Veggies/ }));
+    await press(context, 'Save');
+    await expect(sent).toHaveBeenCalledWith('PUT', '/api/family/activities/1', { name: 'Scratch', startUrl: 'https://scratch.mit.edu/', places: ['scratch.mit.edu'], isCandy: false, children: null });
+  },
+};
+
+export const ChildAsksForMoreTime: Story = {
+  parameters: { timeAsks: [miaWaits] },
+  play: async (context) => {
+    sent.mockClear();
+    await expect(await context.canvas.findByRole('region', { name: 'Mia asks for more time' })).toBeVisible();
+    await press(context, 'Give 30 min');
+    await expect(sent).toHaveBeenCalledWith('POST', '/api/family/time-asks/7', { yes: true, minutes: 30 });
+    await press(context, 'Tell Mia no');
+    await expect(sent).toHaveBeenCalledWith('POST', '/api/family/time-asks/7', { yes: false, message: null });
+  },
+};
+
+export const NoMoreTime: Story = {
+  parameters: { timeAsks: [miaWaits] },
+  play: async (context) => {
+    sent.mockClear();
+    await press(context, 'Say no and why');
+    await context.userEvent.type(await context.canvas.findByLabelText(/Tell Mia why/), 'Dinner first.');
+    await press(context, 'Tell Mia no');
+    await expect(sent).toHaveBeenCalledWith('POST', '/api/family/time-asks/7', { yes: false, message: 'Dinner first.' });
+  },
+};
+
+/** The family's page says until when, after a yes too. */
+export const HasMoreTime: Story = {
+  parameters: { extraMs: 30 * MIN },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('button', { name: /^.*Mia.*More time until \d/ })).toBeVisible();
+  },
+};
+
+export const LimitsForEveryChild: Story = {
+  play: async (context) => {
+    const { canvas } = context;
+    await press(context, 'Time limits and bedtime');
+    await expect(await canvas.findByRole('button', { name: /^The whole day.*School days: 2 h · Weekends: 4 h/ })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: /^Candy.*30 min a day/ })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: /^Poki.*No limit/ })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Saturday, Sunday' })).toBeVisible();
+  },
+};
+
+export const SetTheDaysLimit: Story = {
+  play: async (context) => {
+    sent.mockClear();
+    await press(context, 'Time limits and bedtime', /^The whole day/);
+    await context.userEvent.selectOptions(await context.canvas.findByLabelText('School days'), '1 h 30 min');
+    await context.userEvent.selectOptions(context.canvas.getByLabelText('Weekend days'), 'No limit');
+    await press(context, 'Save');
+    await expect(sent).toHaveBeenCalledWith('PUT', '/api/family/limits', { personId: null, kind: 1, activityId: null, amounts: { schoolMs: 90 * MIN, weekendMs: null } });
+  },
+};
+
+/** With what Mia has used today, and what is only hers. */
+export const ChildsLimits: Story = {
+  play: async (context) => {
+    const { canvas } = context;
+    sent.mockClear();
+    await press(context, /^.*Mia/, 'Mia’s time limits and bedtime');
+    await expect(await canvas.findByRole('button', { name: /^The whole day.*1 h 12 min used today/ })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: /^Candy.*Only Mia.*40 min used today/ })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: /^Scratch.*45 min a day.*32 min used today/ })).toBeVisible();
+    // Sam's alone.
+    await expect(canvas.queryByRole('button', { name: /^Poki/ })).toBeNull();
+    await press(context, '30 min');
+    await expect(sent).toHaveBeenCalledWith('POST', '/api/family/children/2/time', { minutes: 30 });
+  },
+};
+
+export const ChildsMoreTime: Story = {
+  parameters: { extraMs: 30 * MIN },
+  play: async (context) => {
+    await press(context, /^.*Mia/, 'Mia’s time limits and bedtime');
+    await expect(await context.canvas.findByRole('status')).toHaveTextContent(/^Mia has more time until \d.*, or until a bedtime/);
+  },
+};
+
+/** A child's own "no limit" is kept, and the same as every child takes theirs away. */
+export const ChildsOwnLimit: Story = {
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    sent.mockClear();
+    await press(context, /^.*Mia/, 'Mia’s time limits and bedtime', /^Candy/);
+    await expect(await canvas.findByRole('radio', { name: 'Only for Mia' })).toBeChecked();
+    await userEvent.selectOptions(canvas.getByLabelText('School days'), 'No limit');
+    await press(context, 'Save');
+    await expect(sent).toHaveBeenCalledWith('PUT', '/api/family/limits', { personId: 2, kind: 2, activityId: null, amounts: { schoolMs: null, weekendMs: null } });
+    await userEvent.click(canvas.getByRole('radio', { name: /^The same as every child.*30 min a day/ }));
+    await press(context, 'Save');
+    await expect(sent).toHaveBeenCalledWith('PUT', '/api/family/limits', { personId: 2, kind: 2, activityId: null, amounts: null });
+    await userEvent.click(canvas.getByRole('radio', { name: 'Only for Mia' }));
+  },
+};
+
+export const SetBedtime: Story = {
+  play: async (context) => {
+    const { canvas } = context;
+    sent.mockClear();
+    await press(context, 'Time limits and bedtime', /^School nights/);
+    const from = await canvas.findAllByLabelText('From');
+    await expect(from[0]).toHaveValue('20:00');
+    fireEvent.change(from[0]!, { target: { value: '07:30' } });
+    await press(context, 'Save');
+    await expect(await canvas.findByRole('alert')).toBeVisible();
+    await expect(sent).not.toHaveBeenCalled();
+    fireEvent.change(from[0]!, { target: { value: '19:30' } });
+    await press(context, 'Save');
+    await expect(sent).toHaveBeenCalledWith('PUT', '/api/family/bedtimes', { personId: null, nights: { school: { from: 450, until: 1140 }, weekend: { from: 540, until: 1140 } } });
+  },
+};
+
+export const SetTheWeekend: Story = {
+  play: async (context) => {
+    sent.mockClear();
+    await press(context, 'Time limits and bedtime', 'Saturday, Sunday');
+    await context.userEvent.click(await context.canvas.findByRole('checkbox', { name: 'Friday' }));
+    await context.userEvent.click(context.canvas.getByRole('checkbox', { name: 'Sunday' }));
+    await press(context, 'Save');
+    await expect(sent).toHaveBeenCalledWith('PUT', '/api/family/weekend', { days: 96 });
   },
 };

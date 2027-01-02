@@ -411,6 +411,16 @@ fieldset ul {
 a.address {
   color: var(--link);
 }
-.group > .link + .link {
-  margin-left: 1.25rem;
+.group > .link:not(:last-child) {
+  margin-right: 1.25rem;
+}
+
+/* How long they may play. */
+.times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+.group > .ranges {
+  margin-top: 0.75rem;
 }

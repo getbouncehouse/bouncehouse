@@ -1,15 +1,23 @@
 import type { Dates } from '../worker/family.ts';
 import type { Zone } from '../worker/family-time.ts';
 import type { Answer, WaitingAsk } from '../worker/asks.ts';
-import type { BlockedKey, BlockedPages, DayHours, Favorite, ReadBlocked, ReadVisit, Sites, VisitKey, VisitsPage } from '../worker/history.ts';
+import type { BlockedKey, BlockedPages, Counted, DayHours, Favorite, ReadBlocked, ReadVisit, Sites, VisitKey, VisitsPage } from '../worker/history.ts';
+import type { Amounts, LimitKind, LimitOf, Limits as KeptLimits, Nights } from '../worker/limits.ts';
 import type { Activity, Mode, NewActivity, NewBlock, Rules } from '../worker/rules.ts';
+import type { TimeAnswer, WaitingTimeAsk } from '../worker/time-asks.ts';
 
 export type { Activity, BlockedKey, DayHours, Mode, NewActivity, Rules, Sites, VisitKey };
+export type { Amounts, Counted, LimitKind, LimitOf, Nights };
 export type Ask = WaitingAsk;
+export type TimeAsk = WaitingTimeAsk;
+export type Limits = KeptLimits & { used: Counted[] };
 export type Blocked = ReadBlocked;
 // The server's numbers for them. Its modules also hold what only it may run.
 export const MODE = { playroom: 1, adventure: 2 } as const;
 export const REASON = { unnamed: 1, block: 2, kidSafe: 3 } as const;
+export const LIMIT = { day: 1, candy: 2, activity: 3 } as const;
+/** Minutes an adult may give. */
+export const GIVEN = [15, 30, 60] as const;
 export type Visit = ReadVisit;
 
 export const providerNames = {
@@ -105,11 +113,13 @@ interface Person {
 export interface Family {
   isAdmin: boolean;
   adults: (Person & { you: boolean; isAdmin: boolean; kidSafe: boolean })[];
-  children: (Person & { cardCode: string | null; mode: Mode })[];
+  children: (Person & { cardCode: string | null; mode: Mode; extraUntilMs: number | null })[];
   computers: { id: number; name: string; seenMs: number }[];
   timeZones: Zone[];
   /** Pages the children wait to hear about. */
   asks: Ask[];
+  /** Children who wait for more time. */
+  timeAsks: TimeAsk[];
   requests: { id: number; name: string; email: string | null; computer: string }[];
   invitations: { name: string; email: string }[];
 }
@@ -147,6 +157,12 @@ export const removeActivity = (id: number) => send('DELETE', `family/activities/
 export const saveBlock = (block: NewBlock) => send('PUT', 'family/blocks', block);
 export const removeBlock = (id: number) => send('DELETE', `family/blocks/${id}`);
 export const answerAsk = (id: number, answer: Answer) => send('POST', `family/asks/${id}`, answer);
+export const getLimits = () => json<Limits>('/api/family/limits');
+export const saveLimit = (limit: LimitOf, amounts: Amounts | null) => send('PUT', 'family/limits', { ...limit, amounts });
+export const saveBedtime = (personId: number | null, nights: Nights | null) => send('PUT', 'family/bedtimes', { personId, nights });
+export const setWeekend = (days: number) => send('PUT', 'family/weekend', { days });
+export const giveTime = (child: number, minutes: number) => send('POST', `family/children/${child}/time`, { minutes });
+export const answerTimeAsk = (id: number, answer: TimeAnswer) => send('POST', `family/time-asks/${id}`, answer);
 export const getFavorites = (child: number) => json<Favorite[]>(`/api/family/children/${child}/favorites`);
 export const getBlocked = (child: number, before: BlockedKey | null) =>
   json<BlockedPages>(`/api/family/children/${child}/blocked${before ? `?before=${before.blockedMs}.${before.deviceId}.${before.blockedId}` : ''}`);

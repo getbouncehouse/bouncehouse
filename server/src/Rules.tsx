@@ -15,7 +15,7 @@ export interface FormProps {
   change: (action: () => Promise<unknown>, after?: () => void) => void;
   back: () => void;
 }
-const submit = (action: () => void) => (event: FormEvent) => {
+export const submit = (action: () => void) => (event: FormEvent) => {
   event.preventDefault();
   action();
 };
@@ -32,7 +32,7 @@ const names = (children: Child[], whose: number[] | null) =>
 const MODES = { [MODE.playroom]: 'Playroom', [MODE.adventure]: 'Adventure' };
 
 /** Loads when it opens, and again after each change. */
-function useLoad<T>(load: () => Promise<T>, again: unknown[] = []) {
+export function useLoad<T>(load: () => Promise<T>, again: unknown[] = []) {
   const [value, setValue] = useState<T>();
   const [failed, setFailed] = useState('');
   const [tries, setTries] = useState(0);
@@ -44,7 +44,7 @@ function useLoad<T>(load: () => Promise<T>, again: unknown[] = []) {
   }, [tries, ...again]);
   return { value, failed, reload: () => setTries((tries) => tries + 1) };
 }
-const Waiting = ({ failed, reload }: { failed: string; reload: () => void }) =>
+export const Waiting = ({ failed, reload }: { failed: string; reload: () => void }) =>
   failed ? (
     <>
       <p className="error" role="alert">{failed}</p>
@@ -84,8 +84,8 @@ const Icon = ({ d }: { d: string }) => (
   <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="8.5" /><path d={d} /></svg>
 );
 /** Only on what allows a page, never on a step toward it. */
-const YesIcon = () => <Icon d="m8 12.3 2.8 2.7L16 9.5" />;
-const NoIcon = () => <Icon d="m6 6 12 12" />;
+export const YesIcon = () => <Icon d="m8 12.3 2.8 2.7L16 9.5" />;
+export const NoIcon = () => <Icon d="m6 6 12 12" />;
 
 /** The yeses that need no more than a press. Each is only for the child, unless its label says otherwise. */
 function quickYeses(ask: Ask, child: Child, children: Child[]): [label: string, answer: Yes][] {
@@ -260,8 +260,8 @@ export function RulesPage({ children, busy, change, back }: FormProps & { childr
       <section className="group" aria-label="Activities">
         <h2>Activities</h2>
         <ul className="rows">
-          {rules.activities.map(({ id, name, children: whose }) => (
-            <li key={id}><button className="row" onClick={() => setView({ on: 'activity', id })}><span>{name}<small>{names(children, whose)}</small></span></button></li>
+          {rules.activities.map(({ id, name, children: whose, isCandy }) => (
+            <li key={id}><button className="row" onClick={() => setView({ on: 'activity', id })}><span>{name}<small>{names(children, whose)}{!isCandy && ' · Veggies'}</small></span></button></li>
           ))}
         </ul>
         <button className="link" onClick={() => setView({ on: 'activity', id: null })}>Make an activity</button>
@@ -284,7 +284,7 @@ export function RulesPage({ children, busy, change, back }: FormProps & { childr
   );
 }
 
-const Back = ({ back }: { back: () => void }) => <div className="actions"><button className="secondary" onClick={back}>Back</button></div>;
+export const Back = ({ back }: { back: () => void }) => <div className="actions"><button className="secondary" onClick={back}>Back</button></div>;
 
 /** `start`: what a new one begins with. */
 export function ActivityForm({ activity, start, children, busy, change, back }: FormProps & { activity?: Activity; start?: NewActivity; children: Child[] }) {
@@ -293,6 +293,7 @@ export function ActivityForm({ activity, start, children, busy, change, back }: 
   const [startUrl, setStartUrl] = useState(begun?.startUrl ?? '');
   const [places, setPlaces] = useState(begun?.places.map(shown).join('\n') ?? '');
   const [whose, setWhose] = useState<number[] | null>(begun ? begun.children : null);
+  const [isCandy, setIsCandy] = useState(begun?.isCandy ?? true);
   const [wrong, setWrong] = useState('');
   const save = () => {
     const begins = addressOf(startUrl);
@@ -302,7 +303,7 @@ export function ActivityForm({ activity, start, children, busy, change, back }: 
     if (bad) return setWrong(`${bad} isn’t an address.`);
     setWrong('');
     // With none written, the whole of where it begins.
-    const saved = { name, startUrl: begins.href, places: lines.length ? lines : [begins.host], isCandy: begun?.isCandy ?? true, children: whose };
+    const saved = { name, startUrl: begins.href, places: lines.length ? lines : [begins.host], isCandy, children: whose };
     change(() => saveActivity(activity?.id ?? null, saved));
   };
   return (
@@ -317,6 +318,19 @@ export function ActivityForm({ activity, start, children, busy, change, back }: 
         <textarea id="places" rows={4} autoCapitalize="none" autoCorrect="off" placeholder={addressOf(startUrl)?.host ?? 'scratch.mit.edu'} value={places} onChange={(event) => setPlaces(event.target.value)} />
         <p>A site, such as poki.com, or a part of one, such as scratch.mit.edu/projects. Left empty, it’s the whole site it opens.</p>
         <Whose children={children} whose={whose} setWhose={setWhose} />
+        <fieldset>
+          <legend>Counts as</legend>
+          <label className="choice">
+            <input type="radio" name="mark" checked={isCandy} onChange={() => setIsCandy(true)} />
+            Candy
+            <small>Its time counts toward the candy limit too.</small>
+          </label>
+          <label className="choice">
+            <input type="radio" name="mark" checked={!isCandy} onChange={() => setIsCandy(false)} />
+            Veggies
+            <small>Open after the candy is gone.</small>
+          </label>
+        </fieldset>
         {wrong && <p className="error" role="alert">{wrong}</p>}
         <button className="primary" disabled={busy}>Save</button>
         {activity && <button type="button" className="secondary danger" disabled={busy} onClick={() => change(() => removeActivity(activity.id))}>Delete {activity.name}</button>}

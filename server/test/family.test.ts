@@ -549,7 +549,8 @@ test('any adult says what the children may open, and the computer hears it once'
   expect(body.rules).toMatchObject({ version: 2, activities: [{ id: made.body.id, places: ['games.example', 'poki.com'], children: [miaId] }], blocks: [{ place: 'roblox.com', personId: null }] });
   expect((await pc.sync(familyId, [], 2)).body.rules).toBeNull();
   // A computer's copy also has the limits, and the children's favorites and asks.
-  const limits = (await phone(dana, 'GET', '/api/family/limits')).body;
+  const { used, ...limits } = (await phone(dana, 'GET', '/api/family/limits')).body;
+  expect(used).toEqual([]);
   expect(body.rules).toEqual({ ...(await phone(dana, 'GET', '/api/family/rules')).body, ...limits, favorites: [], asks: [], timeAsks: [] });
 
   for (const bad of [{ places: [] }, { places: ['a word'] }, { startUrl: 'javascript:alert(1)' }, { name: '' }, { children: 'all' }, { isCandy: 1 }])
@@ -586,6 +587,8 @@ test('any adult limits the children’s time, and a limit that makes no sense is
   expect((await phone(dana, 'PUT', '/api/family/weekend', { days: 128 })).status).toBe(400);
   expect((await phone(dana, 'POST', `/api/family/children/${miaId}/time`, { minutes: 20 })).status).toBe(400);
   expect((await phone(dana, 'POST', `/api/family/children/${danaId}/time`, { minutes: 15 })).status).toBe(404);
+  const more = await phone(dana, 'POST', `/api/family/children/${miaId}/time`, { minutes: 15 });
+  expect((await phone(dana, 'GET', '/api/family')).body.children).toMatchObject([{ id: miaId, extraUntilMs: more.body.untilMs }]);
   expect((await phone(dana, 'PUT', '/api/family/limits', { ...day, amounts: null })).status).toBe(200);
   expect((await phone(dana, 'GET', '/api/family/limits')).body).toMatchObject({ limits: [] });
 });

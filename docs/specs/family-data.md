@@ -1,6 +1,6 @@
 # Family data
 
-> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied, and an adult's phone sets them and answers a child who asks. Limits are kept, synced and counted, and stop a child, who may ask for more time. No page on an adult's phone sets one or answers yet (`## Future` -> "Limits on an adult's phone").
+> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied, and an adult's phone sets them and answers a child who asks. Limits are set on an adult's phone, synced and counted, and stop a child, who may ask for more time.
 > - Owns what a family's computers and server store about its people, devices, rules, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
@@ -582,11 +582,21 @@ A computer has each child's last ask of the day, synced with the rules.
 
 Source of truth: `TimeAsks` in `server/worker/time-asks.ts`; `timeAskEmail` in `server/worker/family-emails.ts`; `ask_for_time` in `app/src-tauri/src/family/mod.rs`.
 
+### Limits on an adult's phone
+
+Any adult sets each limit and bedtime, for every child or for one, and the weekend days, marks an activity, gives more time and answers an ask.
+
+- **Must say until when extra time lasts**, on the family's page and the child's, and that a later bedtime may end it sooner.
+- **Must show whether a child has a limit of their own or every child's**, and let an adult go back to every child's.
+- **Must show what each child has used today** toward each limit, from every computer, as of its last sync.
+
+Source of truth: `LimitsPage` and `TimeAskCard` in `server/src/Limits.tsx`; `ActivityForm` in `server/src/Rules.tsx`.
+
 ### Tables of limits
 
 | Call, from an adult's phone | What it does |
 |---|---|
-| `GET /api/family/limits` | Every limit and bedtime, the weekend days, and each child's last extra time |
+| `GET /api/family/limits` | Every limit and bedtime, the weekend days, each child's last extra time, and what each has used today |
 | `PUT /api/family/limits` | Sets one limit, or with null `amounts` takes it away: a child has the one for every child again |
 | `PUT /api/family/bedtimes` | The same for a bedtime, with `nights` |
 | `PUT /api/family/weekend` | Sets the weekend days |
@@ -638,11 +648,10 @@ Source of truth: `LimitBook` in `server/worker/limits.ts`; `take` in `crates/bou
 **Scope: family-data** — in order. These are the direction, and change as each is designed.
 
 1. **Titles on any site**, with the retro player as their first user, and saves kept by site.
-2. **Limits on a phone**: setting them, and answering a child who asks for more.
-3. **Supervised sessions**, started from an adult's phone.
-4. **A yearly summary** of what each child played, made while its visits last.
-5. **The key to a child's history held by the family**, and not by us ("The family's own key").
-6. **Time zones that change over time**, for a family who travels ("Changing the time zone").
+2. **Supervised sessions**, started from an adult's phone.
+3. **A yearly summary** of what each child played, made while its visits last.
+4. **The key to a child's history held by the family**, and not by us ("The family's own key").
+5. **Time zones that change over time**, for a family who travels ("Changing the time zone").
 
 Each step starts from an empty store (`AGENTS.md` -> "Compatibility").
 
@@ -679,12 +688,6 @@ CREATE TABLE title (
 Adults look mostly from a phone's browser, where a key is easily lost: Safari [deletes a site's data](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days of use without a visit. The goal is that the family's devices hold the key and we cannot read what it seals, likely through a passkey.
 
 - **Must destroy the key when a family deletes its account.**
-
-### Limits on an adult's phone
-
-Ready to build: a page for each limit, bedtime, the weekend days, the mark of an activity, giving time, and answering an ask.
-
-- **Must say on the phone until when extra time lasts.**
 
 ### Undecided
 

@@ -669,7 +669,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const you = await memberOf(c.var.db, user.id);
     if (!you) return c.json(null);
     const adults = await adultsOf(c.var.db, you.familyId);
-    const { people, computers, requests, asks, timeAsks, timeZones } = await c.var.services.family(you.familyId).overview(plain(adults));
+    const { people, computers, requests, asks, timeAsks, extra, timeZones, nowMs } = await c.var.services.family(you.familyId).overview(plain(adults));
     const invitations = you.isAdmin
       ? (await sql<{ name: string; email: string }>`
           SELECT name, email FROM invitation WHERE family_id = ${you.familyId} AND expires_at > now() ORDER BY id`.execute(c.var.db)).rows
@@ -682,7 +682,11 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
         .map(({ id, name, avatar, color, kidSafe, adultId }) => ({ id, name, avatar, color, kidSafe, you: adultId === you.id, isAdmin: admins.has(adultId!) })),
       children: people
         .filter((one) => one.isChild)
-        .map(({ id, name, avatar, color, cardCode, mode }) => ({ id, name, avatar, color, cardCode, mode })),
+        .map(({ id, name, avatar, color, cardCode, mode }) => ({
+          id, name, avatar, color, cardCode, mode,
+          // Until when the child has more time. Null: none was given, or it ended.
+          extraUntilMs: extra.find((one) => one.personId === id && one.untilMs > nowMs)?.untilMs ?? null,
+        })),
       computers,
       timeZones,
       requests: you.isAdmin ? requests : [],
