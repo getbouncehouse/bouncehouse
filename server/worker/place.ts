@@ -2,15 +2,28 @@
  * How a place is written: an address without what a place ignores, so that one
  * place is one text. `null` for what no browser could open. Which pages a place
  * covers is decided on the computer alone, by `crates/bounce-rules`, which
- * reads any spelling.
+ * reads any spelling. A host of one word, such as a router's, is a place: a
+ * computer reports pages on it.
  */
 export function placeOf(text: string): string | null {
+  const url = urlOf(text);
+  return url && placeAt(url);
+}
+
+/** A place as an adult types it, which a word alone is not. */
+export function typedPlaceOf(text: string): string | null {
   const url = addressOf(text);
   return url && placeAt(url);
 }
 
 /** An address as an adult types it, with or without its `https://`. */
 export function addressOf(text: string): URL | null {
+  const url = urlOf(text);
+  // A word alone is a search somebody meant, or a slip.
+  return url && (/[.:]/.test(hostOf(url)) || hostOf(url) === 'localhost') ? url : null;
+}
+
+function urlOf(text: string): URL | null {
   const typed = text.trim();
   let url: URL;
   try {
@@ -19,10 +32,7 @@ export function addressOf(text: string): URL | null {
     return null;
   }
   // With a name before the host, it is an email address.
-  if (!/^https?:$/.test(url.protocol) || url.username) return null;
-  const host = hostOf(url);
-  // A word alone is a search somebody meant, or a slip.
-  return /[.:]/.test(host) || host === 'localhost' ? url : null;
+  return /^https?:$/.test(url.protocol) && !url.username && hostOf(url) ? url : null;
 }
 
 function hostOf(url: URL) {

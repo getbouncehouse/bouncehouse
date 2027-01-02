@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { Family, randomCode } from '../worker/family.ts';
 import { nodeStorage } from '../worker/local-families.ts';
 import { MOST_FAVORITES, REASON } from '../worker/history.ts';
-import { placeOf, placesFor } from '../worker/place.ts';
+import { placeOf, placesFor, typedPlaceOf } from '../worker/place.ts';
 import { MODE, MOST_ACTIVITIES, MOST_PLACES, type NewActivity } from '../worker/rules.ts';
 
 function family() {
@@ -119,7 +119,13 @@ test('one place is written one way', () => {
     ['localhost:3000/x', 'localhost:3000/x'], ['https://a.example:443', 'a.example'], ['a.example:8443', 'a.example:8443'], ['http://[::1]:5/', '[::1]:5'],
     ['bücher.example', 'xn--bcher-kva.example'],
   ] as const) expect(placeOf(typed), typed).toBe(place);
-  for (const typed of ['', 'minecraft', 'two words.example', 'ftp://a.example', 'javascript:alert(1)', 'https://', 'mailto:a@b.example']) expect(placeOf(typed), typed).toBeNull();
+  for (const typed of ['', 'two words.example', 'ftp://a.example', 'javascript:alert(1)', 'https://', 'http://./', 'mailto:a@b.example', 'https://a@b.example']) expect(placeOf(typed), typed).toBeNull();
+  // A page a computer reported may be on a host of one word; an adult who types one meant a search.
+  for (const [typed, place] of [['http://router/admin', 'router/admin'], ['minecraft', 'minecraft']] as const) {
+    expect(placeOf(typed), typed).toBe(place);
+    expect(typedPlaceOf(typed), typed).toBeNull();
+  }
+  for (const typed of ['localhost:3000/x', 'poki.com']) expect(typedPlaceOf(typed), typed).toBe(placeOf(typed));
 });
 
 test('an adult picks from a page’s places, each once', () => {
@@ -217,6 +223,17 @@ test('a yes to this page names it past a block the ask never heard of', () => {
   expect(asks()[0]!.blocks).toEqual([]);
   expect(one.answerAsk(1, { ...yes, alone: true }, 1)).toBe('ok');
   expect(rules()).toEqual({ activities: [{ name: 'a.example', places: ['a.example/x/y?a=1&b=2'], children: [mia] }], blocks: ['a.example/x'] });
+});
+
+test('a page on a host of one word, such as a router’s, is a place an adult can say yes to', () => {
+  for (const alone of [true, false]) {
+    const { one, token, mia, rules } = asked(MODE.playroom, 'nowhere', [['a.example', false]]);
+    expect(one.askForPage(token, { personId: mia, site: 'router', url: 'http://router/admin', activityId: null, blockIds: [] }).state).toBe('ok');
+    const [ask] = one.overview([]).asks.filter((one) => one.site === 'router');
+    expect(placesFor(ask!.url, ask!.site).map(({ place }) => place)).toEqual(['router/admin', 'router']);
+    expect(one.answerAsk(ask!.id, { ...yes, alone }, 1)).toBe('ok');
+    expect(rules().activities).toEqual([{ name: 'router', places: ['router/admin'], children: [mia] }]);
+  }
 });
 
 test('a yes that removes the blocks removes them all, and in Playroom an activity names the place', () => {

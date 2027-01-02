@@ -3,7 +3,7 @@
 // Contract: docs/specs/family-data.md -> "Playroom and Adventure".
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { addDays, dateAt, recentDay, timeOf, type Zone } from '../worker/family-time.ts';
-import { addressOf, placeOf, placesFor, type PlaceChoice } from '../worker/place.ts';
+import { addressOf, placeOf, placesFor, typedPlaceOf, type PlaceChoice } from '../worker/place.ts';
 import {
   answerAsk, getBlocked, getFavorites, getRules, getSites, messageOf, MODE, REASON, removeActivity, removeBlock, saveActivity, saveBlock, setMode, startPlayroom,
   type Activity, type Ask, type Blocked, type BlockedKey, type Family, type NewActivity, type Rules,
@@ -296,10 +296,12 @@ export function ActivityForm({ activity, start, children, busy, change, back }: 
   const [isCandy, setIsCandy] = useState(begun?.isCandy ?? true);
   const [wrong, setWrong] = useState('');
   const save = () => {
-    const begins = addressOf(startUrl);
+    // What it already had stands, though a child's page may be on a host an adult couldn't type.
+    const begins = begun && startUrl === begun.startUrl ? new URL(startUrl) : addressOf(startUrl);
     if (!begins) return setWrong(`${startUrl} isn’t an address.`);
     const lines = places.split('\n').map((line) => line.trim()).filter(Boolean);
-    const bad = lines.find((line) => !placeOf(line));
+    const had = (line: string) => begun?.places.includes(placeOf(line) ?? '');
+    const bad = lines.find((line) => !had(line) && !typedPlaceOf(line));
     if (bad) return setWrong(`${bad} isn’t an address.`);
     setWrong('');
     // With none written, the whole of where it begins.
@@ -366,7 +368,7 @@ function BlockForm({ rules, id, children, busy, change, back }: FormProps & { ru
   const [message, setMessage] = useState(block?.message ?? '');
   const [wrong, setWrong] = useState('');
   const save = () => {
-    if (!block && !placeOf(place)) return setWrong(`${place} isn’t an address.`);
+    if (!block && !typedPlaceOf(place)) return setWrong(`${place} isn’t an address.`);
     const saved = { place: block?.place ?? place, personId: block ? block.personId : personId, message: message.trim() || null };
     change(() => saveBlock(saved));
   };
