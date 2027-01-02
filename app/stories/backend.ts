@@ -4,8 +4,9 @@
 // docs/specs/titles.md says; nothing is counted down.
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { Category, CategoryChoice, HistoryPage, PaneName, PaneState, PersonSummary, Route, SplitName, ToolbarState } from '../src/api';
+import type { Category, CategoryChoice, HistoryBlocked, HistoryPage, PaneName, PaneState, PersonSummary, Route, SplitName, ToolbarState } from '../src/api';
 import { PANES, openPanes } from '../src/split';
+import { START } from './fixtures';
 
 /** What a story's backend starts from, and how it answers what the fixture alone cannot. */
 export interface Backend {
@@ -20,6 +21,8 @@ export interface Backend {
   match?: Omit<Extract<ToolbarState['family'], { step: 'match' }>, 'step' | 'joined'>;
   /** What a child's history answers, page by page. */
   history?: HistoryPage[];
+  /** What they were kept from. */
+  blocked?: HistoryBlocked[];
   /** Hears what Finish sent. */
   finished?: (args: Record<string, unknown>) => void;
 }
@@ -108,6 +111,14 @@ export function mockBackend(backend: Backend) {
           return;
         case 'read_history':
           return backend.history![Number(args.before ?? 0)];
+        case 'read_blocked':
+          return { blocked: backend.blocked ?? [], before: null };
+        case 'star_page':
+          p!.starred = Boolean(args.isStarred);
+          break;
+        case 'open_start':
+          Object.assign(p!, { url: START, starred: null });
+          break;
         case 'leave_person':
           p!.person = null;
           break;

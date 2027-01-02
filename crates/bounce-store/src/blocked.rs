@@ -41,6 +41,18 @@ pub struct BlockedPage {
     pub reason: Reason,
 }
 
+/// A blocked page, for the child to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptBlocked {
+    pub id: i64,
+    pub at_ms: i64,
+    pub page: Page,
+    /// The name of the activity the child was in, if it is still there.
+    pub activity: Option<String>,
+    pub reason: i64,
+    pub times: i64,
+}
+
 /// A blocked page as the server is sent it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnsentBlocked {
@@ -85,6 +97,21 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// What a child was kept from here, newest first, from before the page
+    /// of a moment and number.
+    pub fn blocked(&self, person: i64, before: Option<(i64, i64)>, most: usize) -> Result<Vec<KeptBlocked>> {
+        let (at_ms, id) = before.unwrap_or((i64::MAX, 0));
+        let mut query = self.conn.prepare(
+            "SELECT blocked.id, blocked_ms, domain, url, activity.name, reason, times
+             FROM blocked JOIN page ON page.id = page_id JOIN site ON site.id = site_id LEFT JOIN activity ON activity.id = activity_id
+             WHERE blocked.person_id = ?1 AND (blocked_ms, blocked.id) < (?2, ?3) ORDER BY blocked_ms DESC, blocked.id DESC LIMIT ?4",
+        )?;
+        let rows = query.query_map(params![person, at_ms, id, most as i64], |r| {
+            Ok(KeptBlocked { id: r.get(0)?, at_ms: r.get(1)?, page: Page { site: r.get(2)?, url: r.get(3)? }, activity: r.get(4)?, reason: r.get(5)?, times: r.get(6)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Blocked pages the server has not been sent, or not as many times, oldest first.
@@ -137,7 +164,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let people = vec![person(21, false), person(22, true)];
         store.join(&Joined { membership: Membership { family: 1, device: 1 }, people, keep: vec![], zones: vec![(0, "UTC".into())] }).unwrap();
-        store.take_rules(&FamilyRules { version: 1, activities: vec![], blocks: vec![FamilyBlock { id: 7, person: None, place: "roblox.com".into(), message: None }] }).unwrap();
+        store.take_rules(&FamilyRules { version: 1, activities: vec![], blocks: vec![FamilyBlock { id: 7, person: None, place: "roblox.com".into(), message: None, said_by: None }], ..Default::default() }).unwrap();
         let ids = store.people().unwrap().iter().map(|p| p.id).collect::<Vec<_>>().try_into().unwrap();
         (store, ids)
     }
@@ -180,11 +207,29 @@ mod tests {
         store.sent_blocked(&left).unwrap();
         assert_eq!(store.unsent_blocked(10).unwrap(), []);
         // It outlives its rule, and goes when a visit would.
-        store.take_rules(&FamilyRules { version: 2, activities: vec![], blocks: vec![] }).unwrap();
+        store.take_rules(&FamilyRules { version: 2, activities: vec![], blocks: vec![], ..Default::default() }).unwrap();
         let count = |store: &Store, table: &str| store.conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
         store.forget_visits(1_000).unwrap();
         assert_eq!((count(&store, "blocked"), count(&store, "page")), (1, 1));
         store.forget_visits(1_001).unwrap();
         assert_eq!((count(&store, "blocked"), count(&store, "page"), count(&store, "site")), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_child_reads_what_was_blocked_newest_first_and_none_is_skipped() {
+        let (mut store, [_, mia]) = family();
+        for n in 0..5 {
+            // Two at one moment.
+            store.keep_blocked(&at(mia, (n / 2) * 1_000, &format!("https://roblox.com/{n}"), Reason::Block(7))).unwrap();
+        }
+        let mut read = vec![];
+        let mut before = None;
+        loop {
+            let some = store.blocked(mia, before, 2).unwrap();
+            let Some(last) = some.last() else { break };
+            before = Some((last.at_ms, last.id));
+            read.extend(some.into_iter().map(|b| b.page.url.unwrap()));
+        }
+        assert_eq!(read, [4, 3, 2, 1, 0].map(|n| format!("https://roblox.com/{n}")));
     }
 }

@@ -1,8 +1,8 @@
 import './blocked.css';
 import { invoke } from '@tauri-apps/api/core';
-import { showBlocked } from './blockedview';
+import { showBlocked, type Told } from './blockedview';
 
-showBlocked(document.getElementById('blocked')!, location.search, {
-  message: () => invoke<string | null>('blocked_message'),
+window.__bouncehouseRefresh = showBlocked(document.getElementById('blocked')!, location.search, {
+  read: () => invoke<Told | null>('blocked_page'),
   ask: () => invoke<void>('ask_for_page'),
 });

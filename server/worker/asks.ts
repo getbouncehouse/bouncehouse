@@ -38,6 +38,20 @@ export interface WaitingAsk {
   lately: string[];
 }
 
+/** What a child's computers hear of an ask. */
+export interface SentAsk {
+  id: number;
+  personId: number;
+  site: string;
+  url: string;
+  askedMs: number;
+  /** Null: no adult has answered. */
+  isAllowed: boolean | null;
+  message: string | null;
+  /** What the adult who answered is called now. Null: none has, or they left. */
+  saidBy: string | null;
+}
+
 /** An adult's answer. */
 export type Answer =
   | { yes: false; message: string | null }
@@ -90,6 +104,7 @@ export class Asks {
       notify = !this.rows('SELECT 1 FROM ask WHERE person_id = ? AND emailed_ms > ?', personId, this.now() - HOUR).length;
       if (notify) this.rows('UPDATE ask SET emailed_ms = ? WHERE id = ?', this.now(), id);
     }
+    this.book.changed();
     this.rows('DELETE FROM ask_block WHERE ask_id = ?', id);
     // One may have gone since the computer last heard.
     for (const block of new Set(blockIds)) this.rows('INSERT INTO ask_block (ask_id, block_id) SELECT ?, id FROM block WHERE id = ?', id, block);
@@ -123,6 +138,25 @@ export class Asks {
     }));
   }
 
+  /** Every ask of the last week, answered or not, oldest first. */
+  all(): SentAsk[] {
+    this.keys.clear();
+    this.end();
+    return this.rows(
+      `SELECT a.id, a.person_id, a.asked_ms, a.is_allowed, a.key_id, a.message, n.nickname AS said_by, p.key_id AS page_key, p.url, s.key_id AS site_key, s.domain
+       FROM ask a JOIN page p ON p.id = a.page_id JOIN site s ON s.id = p.site_id LEFT JOIN person n ON n.id = a.said_by ORDER BY a.id`,
+    ).map((row) => ({
+      id: row.id as number,
+      personId: row.person_id as number,
+      site: this.keys.opened('domain', row.site_key, row.domain)!,
+      url: this.keys.opened('url', row.page_key, row.url)!,
+      askedMs: row.asked_ms as number,
+      isAllowed: row.is_allowed === null ? null : row.is_allowed === 1,
+      message: row.message === null ? null : this.keys.opened('message', row.key_id, row.message),
+      saidBy: row.said_by as string | null,
+    }));
+  }
+
   private lately(ask: Record<string, unknown>): string[] {
     const near = this.rows(
       `SELECT DISTINCT p.key_id, p.url FROM blocked b JOIN page p ON p.id = b.page_id
@@ -133,8 +167,8 @@ export class Asks {
     return [...new Set(hosts)].slice(0, 5);
   }
 
-  /** The first adult's answer stands. `crowded`: the activity to join has no room for more places. */
-  answer(id: number, answer: Answer): 'ok' | 'gone' | 'full' | 'crowded' {
+  /** The first adult's answer stands. `by`: that adult. `crowded`: the activity to join has no room for more places. */
+  answer(id: number, answer: Answer, by: number | null): 'ok' | 'gone' | 'full' | 'crowded' {
     this.keys.clear();
     this.end();
     const [ask] = this.rows(
@@ -145,7 +179,8 @@ export class Asks {
     if (!answer.yes) {
       const { id: keyId, key } = this.keys.newest();
       const [sealedBy, message] = answer.message === null ? [null, null] : [keyId, Uint8Array.from(key.seal('message', answer.message)).buffer];
-      this.rows('UPDATE ask SET is_allowed = 0, key_id = ?, message = ? WHERE id = ?', sealedBy, message, id);
+      this.rows('UPDATE ask SET is_allowed = 0, key_id = ?, message = ?, said_by = ? WHERE id = ?', sealedBy, message, by, id);
+      this.book.changed();
       return 'ok';
     }
     const [child, activity] = [ask.person_id as number, ask.activity_id as number | null];
@@ -169,7 +204,8 @@ export class Asks {
       }
       for (const { block_id } of this.rows('SELECT block_id FROM ask_block WHERE ask_id = ?', id)) this.book.removeBlock(block_id as number);
     }
-    this.rows('UPDATE ask SET is_allowed = 1 WHERE id = ?', id);
+    this.rows('UPDATE ask SET is_allowed = 1, said_by = ? WHERE id = ?', by, id);
+    this.book.changed();
     return 'ok';
   }
 

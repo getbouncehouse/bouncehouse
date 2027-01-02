@@ -34,7 +34,8 @@ CREATE TABLE block (
   person_id INTEGER REFERENCES person (id) ON DELETE CASCADE, -- NULL: every child
   digest BLOB NOT NULL, -- of the place
   key_id INTEGER NOT NULL REFERENCES history_key (id),
-  place BLOB NOT NULL, message BLOB -- sealed
+  place BLOB NOT NULL, message BLOB, -- sealed
+  said_by INTEGER REFERENCES person (id) ON DELETE SET NULL -- the adult whose message it is, or who blocked it
 );
 CREATE UNIQUE INDEX block_once ON block (digest, ifnull(person_id, 0));
 CREATE INDEX block_person ON block (person_id);
@@ -68,6 +69,7 @@ CREATE TABLE ask (
   is_allowed INTEGER CHECK (is_allowed IN (0, 1)), -- NULL: waiting
   emailed_ms INTEGER, -- NULL: no email was sent for it
   key_id INTEGER REFERENCES history_key (id), message BLOB, -- sealed
+  said_by INTEGER REFERENCES person (id) ON DELETE SET NULL, -- the adult who answered
   CHECK ((message IS NULL) = (key_id IS NULL))
 );
 CREATE UNIQUE INDEX ask_waiting ON ask (person_id, page_id) WHERE is_allowed IS NULL;
@@ -110,6 +112,8 @@ export interface NewBlock {
 }
 export interface Block extends NewBlock {
   id: number;
+  /** What the adult who wrote it is called now. Null: they left. */
+  saidBy: string | null;
 }
 export interface Rules {
   version: number;
@@ -157,11 +161,12 @@ export class RuleBook {
           children: children.has(id) ? children.get(id)! : [],
         };
       }),
-      blocks: this.rows('SELECT * FROM block ORDER BY id').map((row) => ({
+      blocks: this.rows('SELECT b.*, n.nickname AS said_by FROM block b LEFT JOIN person n ON n.id = b.said_by ORDER BY b.id').map((row) => ({
         id: row.id as number,
         personId: row.person_id as number | null,
         place: this.keys.opened('place', row.key_id, row.place)!,
         message: this.keys.opened('message', row.key_id, row.message),
+        saidBy: row.said_by as string | null,
       })),
     };
   }
@@ -218,18 +223,22 @@ export class RuleBook {
     return this.removed(this.rows('DELETE FROM activity WHERE id = ? RETURNING id', id));
   }
 
-  /** Blocks a place, or changes the message of the block it has for that child already. */
-  saveBlock({ personId, place, message }: NewBlock): number | 'gone' | 'full' {
+  /**
+   * Blocks a place, or changes the message of the block it has for that child
+   * already. `by`: the adult, whose the words are unless they were there.
+   */
+  saveBlock({ personId, place, message }: NewBlock, by: number | null): number | 'gone' | 'full' {
     this.keys.clear();
     if (personId !== null && !this.isChild(personId)) return 'gone';
     const { id: keyId, key } = this.keys.newest();
     const digest = blob(key.digest('place', place));
     const sealed = [keyId, blob(key.seal('place', place)), message === null ? null : blob(key.seal('message', message))] as const;
-    const [known] = this.rows('SELECT id FROM block WHERE digest = ? AND person_id IS ?', digest, personId);
+    const [known] = this.rows('SELECT id, key_id, message, said_by FROM block WHERE digest = ? AND person_id IS ?', digest, personId);
     if (!known && this.count('block') >= MOST_BLOCKS) return 'full';
+    const saidBy = known && this.keys.opened('message', known.key_id, known.message) === message ? (known.said_by as number | null) : by;
     const row = known
-      ? this.rows('UPDATE block SET key_id = ?, place = ?, message = ? WHERE id = ? RETURNING id', ...sealed, known.id as number)[0]!
-      : this.rows('INSERT INTO block (key_id, place, message, digest, person_id) VALUES (?, ?, ?, ?, ?) RETURNING id', ...sealed, digest, personId)[0]!;
+      ? this.rows('UPDATE block SET key_id = ?, place = ?, message = ?, said_by = ? WHERE id = ? RETURNING id', ...sealed, saidBy, known.id as number)[0]!
+      : this.rows('INSERT INTO block (key_id, place, message, said_by, digest, person_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id', ...sealed, saidBy, digest, personId)[0]!;
     this.changed();
     return row.id as number;
   }
@@ -243,7 +252,8 @@ export class RuleBook {
     if (rows.length) this.changed();
     return rows.length > 0;
   }
-  private changed() {
+  /** Makes every computer take the rules again, with the favorites and the asks. */
+  changed() {
     this.rows('INSERT INTO rules (id, version) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET version = version + 1');
   }
   private count(table: 'activity' | 'block') {

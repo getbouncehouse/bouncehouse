@@ -13,7 +13,7 @@ import { MOST_PEOPLE, randomCode, type Adult, type Dates, type NewPerson, type S
 import { DAY_MS } from './family-time.ts';
 import { askEmail, invitationEmail, requestEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
-import { REASON, type SentBlocked, type SentVisit, type VisitKey } from './history.ts';
+import { MOST_FAVORITES, REASON, type SentBlocked, type SentVisit, type VisitKey } from './history.ts';
 import { placeOf } from './place.ts';
 import { MODE, MOST_ACTIVITIES, MOST_BLOCKS, MOST_PLACES, type Mode, type NewActivity, type NewBlock } from './rules.ts';
 
@@ -504,7 +504,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       blockIds: list(input.blockIds, MOST_BLOCKS, (id) => number(id)),
     }));
     if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
-    if (answer.state === 'full') throw new Refused(429, `You’ve asked for ${MOST_WAITING} pages. Wait for an adult to answer.`);
+    if (answer.state === 'full') throw new Refused(429, `You’ve asked for ${MOST_WAITING} pages. Wait for a grown-up to answer.`);
     // The ask stands without its email: an adult sees it on their page.
     if (answer.notify) {
       const { services } = c.var;
@@ -514,6 +514,27 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       );
     }
     return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/favorites', async (c) => {
+    const { token, input, family } = await computer(c);
+    if (typeof input.isStarred !== 'boolean') throw bad();
+    const page = { personId: number(input.personId), site: siteOf(input.site), url: urlOf(input.url), title: maybe(input.title, (title) => text(title, 1024)) };
+    const { state } = joined(await family.star(token, page, input.isStarred));
+    if (state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
+    if (state === 'full') throw new Refused(409, `You have ${MOST_FAVORITES} favorites. Take a star away first.`);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/computer/blocked/read', async (c) => {
+    const { token, input, family } = await computer(c);
+    const before = maybe(input.before, (value) => {
+      const one = object(value);
+      return { blockedMs: moment(one.blockedMs), deviceId: number(one.deviceId), blockedId: moment(one.blockedId) };
+    });
+    const answer = joined(await family.readBlocked(token, number(input.personId), before));
+    if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
+    return c.json({ blocked: answer.blocked, before: answer.before });
   });
 
   app.post('/api/computer/history/read', async (c) => {
@@ -684,12 +705,15 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
   app.post('/api/family/activities', async (c) => saved(c, await familyOf(c, await member(c)).saveActivity(null, activity(await body(c)))));
   app.put('/api/family/activities/:id', async (c) => saved(c, await familyOf(c, await member(c)).saveActivity(id(c), activity(await body(c)))));
   app.delete('/api/family/activities/:id', async (c) => done(c, await familyOf(c, await member(c)).removeActivity(id(c))));
-  app.put('/api/family/blocks', async (c) => saved(c, await familyOf(c, await member(c)).saveBlock(block(await body(c)))));
+  app.put('/api/family/blocks', async (c) => {
+    const you = await member(c);
+    return saved(c, await familyOf(c, you).saveBlock(block(await body(c)), you.id));
+  });
   app.delete('/api/family/blocks/:id', async (c) => done(c, await familyOf(c, await member(c)).removeBlock(id(c))));
 
   app.post('/api/family/asks/:id', async (c) => {
-    const family = familyOf(c, await member(c));
-    const answer = await family.answerAsk(id(c), askAnswer(await body(c)));
+    const you = await member(c);
+    const answer = await familyOf(c, you).answerAsk(id(c), askAnswer(await body(c)), you.id);
     if (answer === 'gone') throw new Refused(409, 'That has been answered, or it ended.', 'gone');
     if (answer === 'crowded') throw new Refused(409, 'That activity has as many places as it can. Put this in one of its own.', 'full');
     if (answer === 'full') throw new Refused(409, 'That’s as many activities as a family can have. Remove one first.', 'full');

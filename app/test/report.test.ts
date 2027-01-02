@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import type { PadSummary, PaneState, Problem, ToolbarState } from '../src/api';
 import { copyText, noticeTitle, padsHint, problemTitle } from '../src/report';
 
-const pane: PaneState = { url: '', person: 1, opening: null, app: null, offered: false, origin: null, temporary: false, category: null, request: null, playing: null };
+const pane: PaneState = { url: '', person: 1, opening: null, app: null, offered: false, origin: null, temporary: false, starred: null, category: null, request: null, playing: null };
 const problem = (code: string, title: string): Problem => ({ code, pane: null, title, body: '', details: `Code: ${code}`, search: '' });
 const state = (pads: PadSummary[], problems: Problem[]): ToolbarState => ({ pads, people: [], left: pane, right: pane, third: pane, fourth: pane, split: 'cols2', screens: false, saving: true, problems, update: null, family: { joined: false, step: 'none' }, categories: { default: 'candy', limits: { candy: null, veggies: null } } });
 const pad: PadSummary = { id: 0, name: 'Pad', route: 'left', pointer: false };

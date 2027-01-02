@@ -99,6 +99,8 @@ export interface BlockedPages {
   blocked: ReadBlocked[];
   before: BlockedKey | null;
 }
+/** Pages one child may star. */
+export const MOST_FAVORITES = 100;
 /** A page a child starred. */
 export interface Favorite {
   site: string;
@@ -252,6 +254,24 @@ export class History {
       url: this.keys.opened('url', row.page_key, row.url)!,
       title: this.keys.opened('title', row.page_key, row.title),
     }));
+  }
+
+  /** Stars a page for a child, or takes its star away. */
+  star(page: Favorite & { personId: number }, isStarred: boolean): 'ok' | 'full' {
+    this.keys.clear();
+    const id = this.page(page);
+    if (isStarred) {
+      const starred = this.rows('SELECT page_id FROM favorite WHERE person_id = ?', page.personId);
+      if (starred.length >= MOST_FAVORITES && !starred.some((one) => one.page_id === id)) {
+        this.sweep();
+        return 'full';
+      }
+      this.rows('INSERT INTO favorite (person_id, page_id) VALUES (?, ?) ON CONFLICT DO NOTHING', page.personId, id);
+    } else {
+      this.rows('DELETE FROM favorite WHERE person_id = ? AND page_id = ?', page.personId, id);
+      this.sweep();
+    }
+    return 'ok';
   }
 
   /** Time on each site over the family's dates, both included, most first. */

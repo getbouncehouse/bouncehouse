@@ -1,6 +1,9 @@
+import { invoke } from '@tauri-apps/api/core';
 import { padHtml } from './padview';
 import { updateAvatar, type Paint } from './liveAvatar';
+import { showStart, type Start } from './startview';
 import './padtest.css';
+import './start.css';
 
 const root = document.getElementById('padtest')!;
 const log: string[] = [];
@@ -9,13 +12,22 @@ let dirty = true;
 let previous: Gamepad[] = [];
 
 declare global {
-  interface Window { __bouncehouseAppearance?: (styles: Paint[]) => void }
+  interface Window {
+    __bouncehouseAppearance?: (styles: Paint[]) => void;
+    /** The app calls it when what one of its own pages shows may have changed. */
+    __bouncehouseRefresh?: () => void;
+  }
 }
 window.__bouncehouseAppearance = (styles) => {
   if (JSON.stringify(paint) === JSON.stringify(styles)) return;
   paint = styles;
   dirty = true;
 };
+
+window.__bouncehouseRefresh = showStart(document.getElementById('start')!, {
+  read: () => invoke<Start | null>('start_page'),
+  open: (id) => invoke<void>('open_activity', { id }),
+});
 
 function note(line: string) {
   log.unshift(new Date().toLocaleTimeString() + '  ' + line);

@@ -23,9 +23,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub use categories::{Category, Choice};
 pub use family::{FamilyLook, FamilyPerson, Hint, Joined, Membership};
-pub use blocked::{BlockedPage, Reason, UnsentBlocked};
+pub use blocked::{BlockedPage, KeptBlocked, Reason, UnsentBlocked};
 pub use history::{KeptVisit, UnsentVisit};
-pub use rules::{FamilyActivity, FamilyBlock, FamilyRules};
+pub use rules::{Ask, FamilyActivity, FamilyBlock, FamilyRules, Favorite};
 pub use scope::{UrlScope, resolve};
 pub use titles::{MAX_TITLE_ID_BYTES, MAX_TITLE_NAME_CHARS, Title, check_title_id, normalize_title_name};
 
@@ -430,7 +430,8 @@ CREATE INDEX activity_for_person ON activity_for (person_id);
 CREATE TABLE block (
   id INTEGER PRIMARY KEY,                 -- the family's number for it
   person_id INTEGER REFERENCES person (id) ON DELETE CASCADE,  -- NULL: every child
-  place TEXT NOT NULL, message TEXT
+  place TEXT NOT NULL, message TEXT,
+  said_by TEXT                            -- what the adult who blocked it is called
 );
 CREATE INDEX block_person ON block (person_id);
 CREATE TABLE favorite (
@@ -459,24 +460,17 @@ CREATE TABLE ask (
   id INTEGER PRIMARY KEY,                 -- the family's number for it
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
-  activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,
   asked_ms INTEGER NOT NULL,
   is_allowed INTEGER CHECK (is_allowed IN (0, 1)),  -- NULL: waiting
-  message TEXT
+  message TEXT,
+  said_by TEXT                            -- what the adult who answered is called
 );
 CREATE INDEX ask_person ON ask (person_id);
 CREATE INDEX ask_page ON ask (page_id);
-CREATE INDEX ask_activity ON ask (activity_id);
-CREATE TABLE ask_block (                                   -- every block that covered the page
-  ask_id INTEGER NOT NULL REFERENCES ask (id) ON DELETE CASCADE,
-  block_id INTEGER NOT NULL REFERENCES block (id) ON DELETE CASCADE,
-  PRIMARY KEY (ask_id, block_id)
-) WITHOUT ROWID;
-CREATE INDEX ask_block_block ON ask_block (block_id);
 ";
 /// What `user_version` says of a store with these tables. Until 1.0 a store
 /// of any other version is not opened, and none is migrated.
-const VERSION: i64 = 4;
+const VERSION: i64 = 6;
 /// How many panes there are, numbered from 1 in the store.
 const PANES: i64 = 4;
 
@@ -1103,8 +1097,8 @@ mod tests {
     fn a_store_another_version_made_is_left_as_it_was() {
         let dir = temp_dir();
         let path = dir.join("store.sqlite3");
-        Connection::open(&path).unwrap().execute_batch("CREATE TABLE household (id TEXT); PRAGMA user_version = 5;").unwrap();
-        assert!(matches!(Store::open(&path, "Den PC"), Err(Error::OtherVersion(5))));
+        Connection::open(&path).unwrap().execute_batch("CREATE TABLE household (id TEXT); PRAGMA user_version = 99;").unwrap();
+        assert!(matches!(Store::open(&path, "Den PC"), Err(Error::OtherVersion(99))));
         let tables: i64 = Connection::open(&path).unwrap().query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0)).unwrap();
         assert_eq!(tables, 1);
         std::fs::remove_dir_all(&dir).unwrap();

@@ -3,14 +3,14 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent } from 'storybook/test';
 import blockedCss from '../src/blocked.css?inline';
 import { useEffect, useRef } from 'react';
-import { showBlocked } from '../src/blockedview';
+import { showBlocked, type Told } from '../src/blockedview';
 
-function Blocked({ why, to, message = null, refused }: { why: string; to: string; message?: string | null; refused?: string }) {
+function Blocked({ why, to, message = null, saidBy = 'Mommy', asked = null, refused }: { why: string; to: string; refused?: string } & Partial<Told>) {
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     const ask = () => (refused ? Promise.reject(refused) : Promise.resolve());
-    showBlocked(root.current!, `?${new URLSearchParams({ why, to })}`, { message: () => Promise.resolve(message), ask });
-  }, [why, to, message, refused]);
+    showBlocked(root.current!, `?${new URLSearchParams({ why, to })}`, { read: () => Promise.resolve({ message, saidBy, asked }), ask });
+  }, [why, to, message, saidBy, asked, refused]);
   return <main id="blocked" ref={root} />;
 }
 
@@ -29,7 +29,7 @@ export const ByTheFilter: Story = {
     await expect(await canvas.findByRole('heading', { name: 'example.com is blocked' })).toBeVisible();
     await expect(canvas.queryByRole('link')).toBeNull();
     // An adult's yes opens nothing that kid safe blocks.
-    await expect(canvas.queryByRole('button', { name: 'Ask' })).toBeNull();
+    await expect(canvas.queryByRole('button', { name: 'Ask a grown-up' })).toBeNull();
   },
 };
 
@@ -37,9 +37,9 @@ export const ByTheFilter: Story = {
 export const NotInAnActivity: Story = {
   args: { why: 'unnamed', to: 'https://www.nationalgeographic.com/animals' },
   play: async ({ canvas }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Ask' }));
-    await expect(await canvas.findByRole('button', { name: 'Asked' })).toBeDisabled();
-    await expect(canvas.getByRole('status')).toHaveTextContent('answer on their phone');
+    await userEvent.click(await canvas.findByRole('button', { name: 'Ask a grown-up' }));
+    await expect(await canvas.findByRole('heading', { name: 'You asked for nationalgeographic.com' })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: /^Ask/ })).toBeNull();
   },
 };
 
@@ -49,15 +49,56 @@ export const ByAnAdultWithAMessage: Story = {
   args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights. Ask me on Saturday.' },
   play: async ({ canvas }) => {
     await expect(await canvas.findByText('Not on school nights. Ask me on Saturday.')).toBeVisible();
+    await expect(canvas.getByText('Mommy said')).toBeVisible();
+  },
+};
+
+/** Whoever wrote it has left the family. */
+export const ByAnAdultWhoLeft: Story = {
+  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights.', saidBy: null },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('A grown-up said')).toBeVisible();
+  },
+};
+
+/** Opened again before an adult answers. */
+export const StillAsked: Story = {
+  args: { why: 'unnamed', to: 'https://poki.com/', asked: { isAllowed: null, message: null, saidBy: null } },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('heading', { name: 'You asked for poki.com' })).toBeVisible();
+  },
+};
+
+/** Blocked with a message, which stays while the ask waits. */
+export const AskedPastABlock: Story = {
+  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights.' },
+  play: async ({ canvas }) => {
+    await canvas.findByText('Not on school nights.');
+    await userEvent.click(canvas.getByRole('button', { name: 'Ask a grown-up' }));
+    await expect(await canvas.findByRole('heading', { name: 'You asked for roblox.com' })).toBeVisible();
+    await expect(canvas.getByText('Mommy blocked it and said')).toBeVisible();
+    await expect(canvas.getByText('Not on school nights.')).toBeVisible();
+  },
+};
+
+export const AnAdultSaidNo: Story = {
+  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights.', saidBy: 'Dad', asked: { isAllowed: false, message: 'After homework.', saidBy: 'Mommy' } },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('heading', { name: 'Mommy said no to roblox.com' })).toBeVisible();
+    await expect(canvas.getByText('After homework.')).toBeVisible();
+    await expect(canvas.getByText('Dad blocked it and said')).toBeVisible();
+    await expect(canvas.getByText('Not on school nights.')).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Ask again' })).toBeEnabled();
+    await expect(canvas.getByRole('link', { name: 'Pick something else' })).toBeVisible();
   },
 };
 
 export const AskedForTooMany: Story = {
-  args: { why: 'unnamed', to: 'https://poki.com/', refused: 'You’ve asked for 10 pages. Wait for an adult to answer.' },
+  args: { why: 'unnamed', to: 'https://poki.com/', refused: 'You’ve asked for 10 pages. Wait for a grown-up to answer.' },
   play: async ({ canvas }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Ask' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Ask a grown-up' }));
     await expect(await canvas.findByText(/^You’ve asked for 10 pages/)).toBeVisible();
-    await expect(canvas.getByRole('button', { name: 'Ask' })).toBeEnabled();
+    await expect(canvas.getByRole('button', { name: 'Ask a grown-up' })).toBeEnabled();
   },
 };
 
