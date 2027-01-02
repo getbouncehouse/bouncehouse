@@ -6,7 +6,7 @@ import type { SqlValue } from './family.ts';
 import type { Keys } from './history-key.ts';
 
 export const RULES_SCHEMA = `
--- Counts each change of an activity or a block.
+-- Counts each change of an activity, a block or a limit.
 CREATE TABLE rules (
   id INTEGER PRIMARY KEY CHECK (id = 1), -- one row, from the first change
   version INTEGER NOT NULL
@@ -14,7 +14,8 @@ CREATE TABLE rules (
 CREATE TABLE activity (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   key_id INTEGER NOT NULL REFERENCES history_key (id),
-  name BLOB NOT NULL, start_url BLOB NOT NULL -- sealed
+  name BLOB NOT NULL, start_url BLOB NOT NULL, -- sealed
+  is_candy INTEGER NOT NULL CHECK (is_candy IN (0, 1))
 );
 CREATE TABLE activity_place (
   activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
@@ -98,6 +99,8 @@ export interface NewActivity {
   startUrl: string;
   /** Each as `placeOf` spells it. */
   places: string[];
+  /** What time on it counts as: candy, or veggies. */
+  isCandy: boolean;
   /** The children who have it, or none of them. Null: every child. */
   children: number[] | null;
 }
@@ -157,6 +160,7 @@ export class RuleBook {
           name: this.keys.opened('activity', row.key_id, row.name)!,
           startUrl: this.keys.opened('url', row.key_id, row.start_url)!,
           places: (places.get(id) ?? []).sort(),
+          isCandy: row.is_candy === 1,
           // Kept when its last child is gone, so that it can be given again.
           children: children.has(id) ? children.get(id)! : [],
         };
@@ -180,11 +184,11 @@ export class RuleBook {
     this.keys.clear();
     if (activity.children?.some((child) => !this.isChild(child))) return 'gone';
     const { id: keyId, key } = this.keys.newest();
-    const sealed = [keyId, blob(key.seal('activity', activity.name)), blob(key.seal('url', activity.startUrl))] as const;
+    const values = [keyId, blob(key.seal('activity', activity.name)), blob(key.seal('url', activity.startUrl)), Number(activity.isCandy)] as const;
     if (id === null) {
       if (!this.hasRoom(1)) return 'full';
-      id = this.rows('INSERT INTO activity (key_id, name, start_url) VALUES (?, ?, ?) RETURNING id', ...sealed)[0]!.id as number;
-    } else if (!this.rows('UPDATE activity SET key_id = ?, name = ?, start_url = ? WHERE id = ? RETURNING id', ...sealed, id).length) return 'gone';
+      id = this.rows('INSERT INTO activity (key_id, name, start_url, is_candy) VALUES (?, ?, ?, ?) RETURNING id', ...values)[0]!.id as number;
+    } else if (!this.rows('UPDATE activity SET key_id = ?, name = ?, start_url = ?, is_candy = ? WHERE id = ? RETURNING id', ...values, id).length) return 'gone';
     this.rows('DELETE FROM activity_place WHERE activity_id = ?', id);
     for (const place of new Set(activity.places))
       this.rows(

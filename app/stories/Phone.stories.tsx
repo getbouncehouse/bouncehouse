@@ -21,9 +21,9 @@ const family: Family = {
 const rules: Rules = {
   version: 3,
   activities: [
-    { id: 1, name: 'Scratch', startUrl: 'https://scratch.mit.edu/', places: ['scratch.mit.edu'], children: null },
-    { id: 2, name: 'Poki', startUrl: 'https://poki.com/en', places: ['poki.com', 'games.example'], children: [3] },
-    { id: 3, name: 'Minecraft', startUrl: 'https://classic.minecraft.net/', places: ['classic.minecraft.net'], children: [] },
+    { id: 1, name: 'Scratch', startUrl: 'https://scratch.mit.edu/', places: ['scratch.mit.edu'], isCandy: true, children: null },
+    { id: 2, name: 'Poki', startUrl: 'https://poki.com/en', places: ['poki.com', 'games.example'], isCandy: true, children: [3] },
+    { id: 3, name: 'Minecraft', startUrl: 'https://classic.minecraft.net/', places: ['classic.minecraft.net'], isCandy: true, children: [] },
   ],
   blocks: [
     { id: 1, place: 'roblox.com', personId: null, message: 'Ask me first.', saidBy: 'Dana' },
@@ -312,7 +312,7 @@ export const MakeAnActivity: Story = {
     await userEvent.click(canvas.getByRole('checkbox', { name: /Every child/ }));
     await userEvent.click(canvas.getByRole('checkbox', { name: 'Sam' }));
     await press(context, 'Save');
-    await expect(sent).toHaveBeenCalledWith('POST', '/api/family/activities', { name: 'Chess', startUrl: 'https://lichess.org/training', places: ['lichess.org'], children: [2] });
+    await expect(sent).toHaveBeenCalledWith('POST', '/api/family/activities', { name: 'Chess', startUrl: 'https://lichess.org/training', places: ['lichess.org'], isCandy: true, children: [2] });
   },
 };
 
@@ -368,7 +368,7 @@ export const MoveToPlayroom: Story = {
     await expect(canvas.queryByRole('checkbox', { name: /scratch/ })).toBeNull();
     await press(context, 'Start Playroom');
     await expect(sent).toHaveBeenCalledWith('POST', '/api/family/children/2/playroom', {
-      activities: [{ name: 'How volcanoes work', startUrl: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', places: ['youtube.com/watch?v=aqz-KE-bpKQ'], children: [2] }],
+      activities: [{ name: 'How volcanoes work', startUrl: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', places: ['youtube.com/watch?v=aqz-KE-bpKQ'], isCandy: true, children: [2] }],
     });
   },
 };

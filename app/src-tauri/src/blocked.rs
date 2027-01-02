@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bounce_core::Pane;
-use bounce_history::Page;
+use bounce_history::{Page, Toward};
 use bounce_rules::Answer;
 use bounce_store::{BlockedPage, Reason};
 use serde::Serialize;
@@ -118,6 +118,14 @@ pub fn shows(shared: &Shared, pane: Pane, url: &Url) {
     let directory = read(&shared.storage.directory);
     let activity = &mut panes[pane.index()].activity;
     *activity = directory.rules(pane).and_then(|(_, rules)| rules.activity_at(*activity, url));
+}
+
+/// What the time of the child in a pane counts toward on a page.
+pub fn toward(shared: &Shared, pane: Pane, url: &Url) -> Option<Toward> {
+    let activity = lock(&shared.blocking.panes)[pane.index()].activity;
+    let directory = read(&shared.storage.directory);
+    let (_, rules) = directory.rules(pane)?;
+    Some(rules.toward(rules.activity_at(activity, url), url))
 }
 
 /// The child in a pane opens one of their activities.

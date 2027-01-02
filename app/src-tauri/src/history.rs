@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bounce_core::Pane;
-use bounce_history::{Page, Recorder, Signals, title_kept};
+use bounce_history::{Page, Recorder, Signals, Toward, title_kept};
 use tauri::{AppHandle, Manager, Runtime, Url};
 
 use crate::problems::{Code, Problem, forced, lock, log, panic_message, read};
@@ -43,12 +43,13 @@ impl History {
     }
 }
 
-/// The child of the family in a pane, and the page it shows them, if that is one to record.
-fn shown(shared: &Shared, pane: Pane) -> Option<(i64, Option<Page>)> {
+/// The child of the family in a pane, and the page it shows them with what its
+/// time counts toward, if that is one to record.
+fn shown(shared: &Shared, pane: Pane) -> Option<(i64, Option<(Page, Toward)>)> {
     let child = read(&shared.storage.directory).person(pane).filter(|p| p.is_child && p.family_id.is_some())?.id;
     let url = lock(&shared.urls)[pane.index()].clone();
-    let page = Url::parse(&url).ok().filter(|url| !shared.history.is_own(url)).and_then(|url| Page::at(&url));
-    Some((child, page))
+    let url = Url::parse(&url).ok().filter(|url| !shared.history.is_own(url));
+    Some((child, url.and_then(|url| Some((Page::at(&url)?, crate::blocked::toward(shared, pane, &url)?)))))
 }
 
 /// A pane may show another page, or another person: counts up to now as it was.

@@ -1,6 +1,6 @@
 # Family data
 
-> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied, and an adult's phone sets them and answers a child who asks. Limits are under `## Future`.
+> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied, and an adult's phone sets them and answers a child who asks. Limits are kept, synced and counted, and nothing stops a child or sets one from a phone's page yet (`## Future` -> "When time runs out", "Limits on an adult's phone").
 > - Owns what a family's computers and server store about its people, devices, rules, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
@@ -151,7 +151,7 @@ Only a child of a family has history. A **visit** is a child on one page, from w
 - **Must take the address and title from the webview**, never from a script in the page, and only of an `http` or `https` page.
 - **Must remove secrets from a URL before storing it**: everything after `#`, sign-in parameters and tracking tags. Searches and video IDs stay. Of a sign-in page, only the site is kept, and no title.
 - **Must count time while a page is on screen, and pause after 1 minute with no input and no sound.** While another window has focus, only sound counts. A stick resting off center is not input. An address that changes by itself is not either, but someone new in a pane, and the toolbar's address and arrows, are.
-- **Must end a visit** when no pane shows its page to that child any more, the day ends, the computer sleeps, or nothing has counted for 10 minutes. It ends at the moment it last counted, even if the app learns of the sleep only on waking. One under a second is not kept.
+- **Must end a visit** when no pane shows its page to that child any more, what its time counts toward changes ("Counting toward a limit"), the day ends, the computer sleeps, or nothing has counted for 10 minutes. It ends at the moment it last counted, even if the app learns of the sleep only on waking. One under a second is not kept.
 - **Must begin a new visit when time next counts on a page whose visit has ended**, not when the computer wakes: a lid opened and left alone is no visit.
 - **Must count a child in two panes once.** A child may take both, one for a friend, each with a controller. An hour of that is an hour:
 
@@ -184,13 +184,19 @@ CREATE TABLE visit (
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   started_ms INTEGER NOT NULL,
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,  -- NULL: none covers it
   last_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL, unshared_ms INTEGER NOT NULL,
+  candy_ms INTEGER NOT NULL,                     -- 0 for veggies
+  activity_ms INTEGER NOT NULL,                  -- 0 in no activity
   sent_ms INTEGER NOT NULL DEFAULT 0,            -- the active_ms the server has
   CHECK (unshared_ms BETWEEN 0 AND active_ms),
+  CHECK (candy_ms BETWEEN 0 AND active_ms),
+  CHECK (activity_ms BETWEEN 0 AND active_ms),
   CHECK (active_ms <= last_ms - started_ms)
 );
 CREATE INDEX visit_time ON visit (person_id, started_ms);
 CREATE INDEX visit_page ON visit (page_id);
+CREATE INDEX visit_activity ON visit (activity_id);
 CREATE INDEX visit_unsent ON visit (id) WHERE active_ms > sent_ms;
 ```
 
@@ -206,7 +212,7 @@ The computer keeps raising a visit's time, and the server keeps the larger.
 
 | Call | What it does |
 |---|---|
-| `POST /api/computer/history` | Sends up to 500 visits whose time has grown, each with its number, person, site, URL and title. A computer does so with its timed sync |
+| `POST /api/computer/history` | Sends up to 500 visits whose time has grown, each with its number, person, site, URL, title and activity. A computer does so with its timed sync |
 
 - **Must let the sync answer say whether the server keeps this family's history.** A computer records either way, and once it does sends everything it has.
 - **Must make sending safe to repeat.** A computer marks as sent only the time it sent, and the server never lowers one.
@@ -245,14 +251,20 @@ CREATE TABLE visit (
   device_id INTEGER NOT NULL REFERENCES device (id),
   device_visit_id INTEGER NOT NULL,              -- that computer's own number for it
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,  -- NULL: none covered it
   last_ms INTEGER NOT NULL,                      -- when it last counted
   active_ms INTEGER NOT NULL,                    -- the time that counted
   unshared_ms INTEGER NOT NULL,                  -- the part no other pane was already counting
+  candy_ms INTEGER NOT NULL,                     -- the part none was already counting toward candy
+  activity_ms INTEGER NOT NULL,                  -- the part none was already counting toward the activity
   PRIMARY KEY (person_id, started_ms, device_id, device_visit_id),
   CHECK (unshared_ms BETWEEN 0 AND active_ms),
+  CHECK (candy_ms BETWEEN 0 AND active_ms),
+  CHECK (activity_ms BETWEEN 0 AND active_ms),
   CHECK (active_ms <= last_ms - started_ms)
 ) WITHOUT ROWID;
 CREATE INDEX visit_page ON visit (page_id);
+CREATE INDEX visit_activity ON visit (activity_id);
 ```
 
 A page keeps the site it was first sent with.
@@ -298,7 +310,7 @@ What each child may open, which any adult sets from their phone. Each child is i
 | **Playroom** | 1 | Is blocked |
 | **Adventure** | 2 | Opens |
 
-An **activity** is a tile an adult made, such as "Minecraft": a name, the address it opens, and every place it covers. It is for one child, several, or every child. A **block** is a place a child may not open, with a message from the adult if they wrote one.
+An **activity** is a tile an adult made, such as "Minecraft": a name, the address it opens, every place it covers, and whether its time is candy or veggies ("Limits"). It is for one child, several, or every child. A **block** is a place a child may not open, with a message from the adult if they wrote one.
 
 - **Must keep a child's activities, blocks and favorites in both modes**, so that changing the mode changes nothing else, and can be undone.
 - **Must put a new child in Adventure unless the adult picks**, since a Playroom with no activities opens nothing.
@@ -339,7 +351,7 @@ Source of truth: `Place` in `crates/bounce-rules/src/place.rs`; `placeOf` and `p
 - **Must sync rules whole, and only when they changed**: the answer holds everything when the computer's version is another. Only an adult's phone writes them, and any adult may.
 - **Must keep an activity with no child**, so that it can be given again.
 - **Must keep the number of an activity or a block that stays** when a computer takes new rules: what was blocked names it.
-- **Must sync favorites and the week's asks with them**, answers and messages included, under the same version. Each block and answer has its adult's name, so an adult's new name or leaving is a change of the rules too.
+- **Must sync limits, favorites and the week's asks with them**, answers and messages included, under the same version. Each block and answer has its adult's name, so an adult's new name or leaving is a change of the rules too.
 
 A computer has the same tables but `rules` and `ask_block`, with text in place of what is sealed, no `digest` or `key_id`, its own numbers for people, and the version in `this_device.rules_version`.
 
@@ -351,7 +363,8 @@ CREATE TABLE rules (
 CREATE TABLE activity (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   key_id INTEGER NOT NULL REFERENCES history_key (id),
-  name BLOB NOT NULL, start_url BLOB NOT NULL    -- sealed
+  name BLOB NOT NULL, start_url BLOB NOT NULL,   -- sealed
+  is_candy INTEGER NOT NULL CHECK (is_candy IN (0, 1))
 );
 CREATE TABLE activity_place (
   activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
@@ -479,12 +492,110 @@ CREATE INDEX favorite_page ON favorite (page_id);
 
 Source of truth: `app/src-tauri/src/start.rs`; `showStart` in `app/src/startview.ts`; `star` in `server/worker/history.ts`.
 
+## Limits
+
+How long each child may play, which any adult sets, for every child or for one. Limits hold in both modes:
+
+| Limit | Example |
+|---|---|
+| **The day** | 2 hours a day |
+| **Candy** | 1 hour of candy |
+| **An activity** | 30 minutes of Minecraft |
+| **Bedtime** | Nothing from 8 in the evening to 7 in the morning |
+
+Each has an amount for school days and one for weekends. An activity is **candy** or **veggies**, as the adult marks it, and candy until they do. A page in no activity is candy.
+
+- **Must stop play at whichever limit is reached first.** Veggies count toward the day too: an adult who wants them unlimited limits candy alone.
+- **Must let a child's own limit replace the one for every child**, of the same kind and activity, "no limit" included.
+- **Must have one set of weekend days for a family**, Saturday and Sunday until an adult changes it.
+- **Must take a night's bedtime from the day it ends on**: with the usual weekend, Friday and Saturday nights are weekend nights, and Sunday's is a school night.
+- **Must read a bedtime on the family's clock**, so that 8 in the evening stays 8 when the clocks change.
+- **Never limit an adult**, or anyone before a computer joins a family.
+- **Must have one implementation of when a child stops**, on the computer, as with matching.
+
+Source of truth: `Limits` in `crates/bounce-limits/src/lib.rs`, and its tests, which run each rule on the family's clock.
+
+### Counting toward a limit
+
+What counts is what history counts ("History"), on the family's days ("Time"). A child in two panes counts once toward each limit, and the two may be in one activity, or both be candy, on two sites. So each visit says how much of its time was not already counted toward each.
+
+- **Must sum `unshared_ms` for the day, `candy_ms` for candy and `activity_ms` for an activity.**
+- **Must count a page toward an activity only if the activity covers it**, and when several do, toward the one the child is in ("Blocked pages"). A child stays in an activity on a page none covers, but that page is candy.
+- **Must begin a new visit when the page's activity or its mark changes.** What was counted stays as it was.
+- **Must share each limit between a child's computers**: the sync answer's `counted` says what the family's other computers have counted today for each child, toward the day, candy and each activity, and a computer adds its own visits. Two used at once may pass a limit by about the minute between syncs.
+- **Never count a computer's own visits in its `counted`**, and take it as of the day it was at the answer's `nowMs`. So nothing is counted twice when an answer is lost, the app restarts, or midnight passes.
+- **Must go on applying limits with no internet**, with what the others had counted when last heard, that day.
+
+Source of truth: `toward` in `crates/bounce-rules/src/lib.rs`; `Recorder` in `crates/bounce-history/src/recorder.rs`; `used` and `take_elsewhere` in `crates/bounce-store/src/limits.rs`; `counted` in `server/worker/history.ts`.
+
+### More time
+
+An adult gives 15, 30 or 60 minutes.
+
+- **Must measure extra time by the clock**, from when it is given (rationale).
+- **Must let nothing but a later bedtime stop the child until then**: not the day's limit, candy's or an activity's, nor a bedtime that had begun when it was given.
+- **Must go on counting meanwhile**, so that when it ends, a limit that was used up still is.
+- **Must add to extra time that has not ended**, from its end, and take the later moment as when all of it was given: 30 minutes at 7:45 stop for a bedtime at 8:00, and 30 more at 8:05 last until 8:45.
+
+Source of truth: `give` in `server/worker/limits.ts`; `Limits` in `crates/bounce-limits/src/lib.rs`.
+
+### Tables of limits
+
+| Call, from an adult's phone | What it does |
+|---|---|
+| `GET /api/family/limits` | Every limit and bedtime, the weekend days, and each child's last extra time |
+| `PUT /api/family/limits` | Sets one limit, or with null `amounts` takes it away: a child has the one for every child again |
+| `PUT /api/family/bedtimes` | The same for a bedtime, with `nights` |
+| `PUT /api/family/weekend` | Sets the weekend days |
+| `POST /api/family/children/:id/time` | Gives a child more time, and answers until when |
+
+They sync with the other rules ("Rules on the server"). A computer has the same tables, and `elsewhere`, the last `counted` it heard.
+
+```sql
+-- In both, a NULL person is every child.
+CREATE TABLE time_limit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE,
+  kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),            -- the day, candy, an activity
+  activity_id INTEGER REFERENCES activity (id) ON DELETE CASCADE,
+  school_ms INTEGER CHECK (school_ms >= 0),                   -- NULL: no limit
+  weekend_ms INTEGER CHECK (weekend_ms >= 0),
+  CHECK ((kind = 3) = (activity_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX time_limit_once ON time_limit (kind, ifnull(activity_id, 0), ifnull(person_id, 0));
+CREATE INDEX time_limit_person ON time_limit (person_id);
+CREATE INDEX time_limit_activity ON time_limit (activity_id);
+CREATE TABLE bedtime (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER UNIQUE REFERENCES person (id) ON DELETE CASCADE,
+  -- Minutes after noon, until the next noon: 480 is 8 in the evening. Both NULL: none.
+  school_from INTEGER, school_until INTEGER,
+  weekend_from INTEGER, weekend_until INTEGER,
+  CHECK ((school_from IS NULL) = (school_until IS NULL)),
+  CHECK ((weekend_from IS NULL) = (weekend_until IS NULL)),
+  CHECK (school_from IS NULL OR (0 <= school_from AND school_from < school_until AND school_until <= 1440)),
+  CHECK (weekend_from IS NULL OR (0 <= weekend_from AND weekend_from < weekend_until AND weekend_until <= 1440))
+);
+CREATE UNIQUE INDEX bedtime_shared ON bedtime (1) WHERE person_id IS NULL;
+CREATE TABLE week (                              -- one row, from the first change
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  weekend INTEGER NOT NULL CHECK (weekend BETWEEN 0 AND 127)  -- 1 for Sunday, 2 for Monday, to 64
+);
+CREATE TABLE extra_time (
+  person_id INTEGER PRIMARY KEY REFERENCES person (id) ON DELETE CASCADE,
+  given_ms INTEGER NOT NULL, until_ms INTEGER NOT NULL,       -- moments; given is the last time any was
+  CHECK (given_ms < until_ms)
+);
+```
+
+Source of truth: `LimitBook` in `server/worker/limits.ts`; `take` in `crates/bounce-store/src/limits.rs`.
+
 ## Future
 
 **Scope: family-data** — in order. These are the direction, and change as each is designed.
 
 1. **Titles on any site**, with the retro player as their first user, and saves kept by site.
-2. **Limits**: time for a day, for candy and for an activity, bedtime, and asking for more time.
+2. **Limits**: stopping a child when time runs out, asking for more, and setting limits on a phone.
 3. **Supervised sessions**, started from an adult's phone.
 4. **A yearly summary** of what each child played, made while its visits last.
 5. **The key to a child's history held by the family**, and not by us ("The family's own key").
@@ -526,43 +637,11 @@ Adults look mostly from a phone's browser, where a key is easily lost: Safari [d
 
 - **Must destroy the key when a family deletes its account.**
 
-### Limits
+### Limits that stop a child
 
-Ready to build. An adult sets limits on their phone, for every child or for one, and they hold in both modes:
+Ready to build. Until it is, limits are counted and nothing stops a child.
 
-| Limit | Example |
-|---|---|
-| **The day** | 2 hours a day |
-| **Candy** | 1 hour of candy |
-| **An activity** | 30 minutes of Minecraft |
-| **Bedtime** | Nothing from 8 in the evening to 7 in the morning |
-
-Each has an amount for school days and one for weekends. An activity is **candy** or **veggies**, as the adult marks it, and candy until they do. A page in no activity is candy.
-
-- **Must stop play at whichever limit is reached first.** Veggies count toward the day too: an adult who wants them unlimited limits candy alone.
-- **Must let a child's own limit replace the one for every child**, of the same kind and activity, "no limit" included.
-- **Must have one set of weekend days for a family**, Saturday and Sunday until an adult changes it.
-- **Must take a night's bedtime from the day it ends on**: with the usual weekend, Friday and Saturday nights are weekend nights, and Sunday's is a school night.
-- **Never limit an adult**, or anyone before a computer joins a family.
 - **Must let an app's own titles keep their limits on that computer** (`docs/specs/titles.md`) until "Titles on any site" is built. The stricter applies.
-
-#### Counting toward a limit
-
-What counts is what history counts ("History"), on the family's days ("Time"). A child in two panes counts once toward each limit, and the two may be in one activity, or both be candy, on two sites. So each visit says how much of its time was not already counted toward each:
-
-```sql
--- visit gains, on the server and on each computer:
---   activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,
---   candy_ms INTEGER NOT NULL,       -- 0 for veggies
---   activity_ms INTEGER NOT NULL,    -- 0 in no activity
---   CHECK (candy_ms BETWEEN 0 AND active_ms), CHECK (activity_ms BETWEEN 0 AND active_ms)
-```
-
-- **Must sum `unshared_ms` for the day, `candy_ms` for candy and `activity_ms` for an activity.**
-- **Must count a page toward an activity only if the activity covers it**, and when several do, toward the one the child is in ("Blocked pages"). A child stays in an activity on a page none covers, but that page is candy.
-- **Must begin a new visit when the page's activity or its mark changes.** What was counted stays as it was.
-- **Must share each limit between a child's computers**: the sync answer says what the family's other computers have counted today for each child, toward the day, candy and each activity, and a computer adds its own. Two used at once may pass a limit by about the minute between syncs.
-- **Must go on applying limits with no internet**, with what the others had counted when last heard.
 
 #### When time runs out
 
@@ -573,57 +652,12 @@ What counts is what history counts ("History"), on the family's days ("Time"). A
 - **Must let a pad that is the pane's mouse press everything on the cover**, which the toolbar does not.
 - **Must apply a changed limit at the next sync**, and uncover a pane that has time again.
 
-#### More time
+#### Asking for more time
 
-An adult gives 15, 30 or 60 minutes, asked or not.
-
-- **Must measure extra time by the clock**, from when it is given, and say on the phone until when (rationale).
-- **Must let nothing but a later bedtime stop the child until then**: not the day's limit, candy's or an activity's, nor a bedtime that had begun when it was given.
-- **Must go on counting meanwhile**, so that when it ends, a limit that was used up still is.
-- **Must add to extra time that has not ended**, from its end, and take the later moment as when all of it was given: 30 minutes at 7:45 stop for a bedtime at 8:00, and 30 more at 8:05 last until 8:45.
 - **Must email the family's adults when a child asks for more**, each time, up to 3 times a day for each child. One ask waits at a time, and ends with the day.
 - **Must ask the server every 10 seconds while a child waits for an answer**, and show it, with the adult's message under their name when it is no.
 
-#### Tables of limits
-
-On the server, and on a computer as the other rules are. They sync with them.
-
 ```sql
--- activity gains: is_candy INTEGER NOT NULL DEFAULT 1 CHECK (is_candy IN (0, 1))
--- In both, a NULL person is every child.
-CREATE TABLE time_limit (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE,
-  kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),            -- the day, candy, an activity
-  activity_id INTEGER REFERENCES activity (id) ON DELETE CASCADE,
-  school_ms INTEGER CHECK (school_ms >= 0),                   -- NULL: no limit
-  weekend_ms INTEGER CHECK (weekend_ms >= 0),
-  CHECK ((kind = 3) = (activity_id IS NOT NULL))
-);
-CREATE UNIQUE INDEX time_limit_once ON time_limit (kind, ifnull(activity_id, 0), ifnull(person_id, 0));
-CREATE INDEX time_limit_person ON time_limit (person_id);
-CREATE INDEX time_limit_activity ON time_limit (activity_id);
-CREATE TABLE bedtime (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  person_id INTEGER UNIQUE REFERENCES person (id) ON DELETE CASCADE,
-  -- Minutes after noon, until the next noon: 480 is 8 in the evening. Both NULL: none.
-  school_from INTEGER, school_until INTEGER,
-  weekend_from INTEGER, weekend_until INTEGER,
-  CHECK ((school_from IS NULL) = (school_until IS NULL)),
-  CHECK ((weekend_from IS NULL) = (weekend_until IS NULL)),
-  CHECK (school_from IS NULL OR (0 <= school_from AND school_from < school_until AND school_until <= 1440)),
-  CHECK (weekend_from IS NULL OR (0 <= weekend_from AND weekend_from < weekend_until AND weekend_until <= 1440))
-);
-CREATE UNIQUE INDEX bedtime_shared ON bedtime (1) WHERE person_id IS NULL;
-CREATE TABLE week (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  weekend INTEGER NOT NULL DEFAULT 65 CHECK (weekend BETWEEN 0 AND 127)  -- 1 for Sunday, 2 for Monday, to 64
-);
-CREATE TABLE extra_time (
-  person_id INTEGER PRIMARY KEY REFERENCES person (id) ON DELETE CASCADE,
-  given_ms INTEGER NOT NULL, until_ms INTEGER NOT NULL,       -- moments; given is the last time any was
-  CHECK (given_ms < until_ms)
-);
 CREATE TABLE time_ask (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
@@ -636,7 +670,11 @@ CREATE TABLE time_ask (
 CREATE UNIQUE INDEX time_ask_waiting ON time_ask (person_id) WHERE is_allowed IS NULL;
 ```
 
-- **Must read a bedtime on the family's clock**, so that 8 in the evening stays 8 when the clocks change.
+### Limits on an adult's phone
+
+Ready to build: a page for each limit, bedtime, the weekend days, the mark of an activity, and giving time.
+
+- **Must say on the phone until when extra time lasts.**
 
 ### Undecided
 

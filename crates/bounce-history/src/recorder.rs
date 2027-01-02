@@ -42,11 +42,21 @@ pub struct Signals {
     pub sound: [bool; Pane::COUNT],
 }
 
+/// What time on a page counts toward, besides the day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Toward {
+    /// The activity that covers the page, by the family's number for it.
+    pub activity: Option<i64>,
+    /// That activity is candy, or there is none.
+    pub is_candy: bool,
+}
+
 /// A child on one page, as far as it has counted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Visit {
     pub person: i64,
     pub page: Page,
+    pub toward: Toward,
     pub title: Option<String>,
     pub started_ms: i64,
     /// When it last counted: its start, and the length since.
@@ -55,6 +65,28 @@ pub struct Visit {
     pub active_ms: i64,
     /// The part of that no other visit of theirs was already counting.
     pub unshared_ms: i64,
+    /// The part none was already counting toward candy. 0 for veggies.
+    pub candy_ms: i64,
+    /// The part none was already counting toward its activity. 0 in none.
+    pub activity_ms: i64,
+}
+
+impl Visit {
+    fn is_of(&self, person: i64, page: &Page, toward: Toward) -> bool {
+        self.person == person && self.toward == toward && self.page == *page
+    }
+
+    fn counted(&self) -> Counted {
+        Counted { day_ms: self.unshared_ms, candy_ms: self.candy_ms, activity_ms: self.activity_ms }
+    }
+}
+
+/// What a visit adds to the day, to candy and to its activity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counted {
+    pub day_ms: i64,
+    pub candy_ms: i64,
+    pub activity_ms: i64,
 }
 
 /// A visit that may still count.
@@ -68,12 +100,14 @@ struct Open {
     since: i64,
     /// Changed since it was last kept.
     news: bool,
+    /// What the store has of it.
+    kept: Counted,
 }
 
 #[derive(Clone, Default)]
 struct Shown {
     person: i64,
-    page: Option<Page>,
+    page: Option<(Page, Toward)>,
     title: Option<String>,
     /// When it was last used, by the awake timer, and the order of that among all panes.
     used: Option<i64>,
@@ -97,7 +131,7 @@ pub struct Recorder {
 impl Recorder {
     /// A pane shows this to this child from now on. `None`: no child is there,
     /// or the pane is closed. With no page it shows one that is never recorded.
-    pub fn shows(&mut self, now: Now, zones: &Zones, pane: Pane, shown: Option<(i64, Option<Page>)>) {
+    pub fn shows(&mut self, now: Now, zones: &Zones, pane: Pane, shown: Option<(i64, Option<(Page, Toward)>)>) {
         self.settle(now, zones);
         let slot = &mut self.panes[pane.index()];
         match (shown, slot.as_mut()) {
@@ -106,10 +140,14 @@ impl Recorder {
                 if was.page == page {
                     return;
                 }
+                let (before, after) = (was.page.as_ref().map(|(page, _)| page), page.as_ref().map(|(page, _)| page));
                 // Sound goes on from page to page of one site, as in a player.
-                was.sound &= was.page.as_ref().map(|p| &p.site) == page.as_ref().map(|p| &p.site);
+                was.sound &= before.map(|p| &p.site) == after.map(|p| &p.site);
+                // The same page may only count toward something else.
+                if before != after {
+                    was.title = None;
+                }
                 was.page = page;
-                was.title = None;
             }
             // Someone has just put them there.
             (Some((person, page)), _) => {
@@ -118,14 +156,14 @@ impl Recorder {
             }
         }
         let Recorder { panes, open, ended, .. } = self;
-        let gone = |o: &mut Open| !panes.iter().flatten().any(|p| p.person == o.visit.person && p.page.as_ref() == Some(&o.visit.page));
+        let gone = |o: &mut Open| !panes.iter().flatten().any(|p| p.page.as_ref().is_some_and(|(page, toward)| o.visit.is_of(p.person, page, *toward)));
         ended.extend(open.extract_if(.., gone));
     }
 
     /// The title of the page a pane shows. A sign-in page's is not kept.
     pub fn titled(&mut self, pane: Pane, title: Option<String>) {
         let Some(shown) = &mut self.panes[pane.index()] else { return };
-        let Some(page) = shown.page.as_ref().filter(|page| page.url.is_some()) else { return };
+        let Some((page, _)) = shown.page.as_ref().filter(|(page, _)| page.url.is_some()) else { return };
         if title.is_none() || shown.title == title {
             return;
         }
@@ -174,9 +212,23 @@ impl Recorder {
             open.number = keep(&open.visit, open.number);
         }
         for open in self.open.iter_mut().filter(|o| o.news && o.visit.active_ms >= LEAST_MS) {
-            open.number = keep(&open.visit, open.number).or(open.number);
+            let number = keep(&open.visit, open.number);
+            if number.is_some() {
+                (open.number, open.kept) = (number, open.visit.counted());
+            }
             open.news = false;
         }
+    }
+
+    /// What a child's visits have counted past what the store has of them,
+    /// each with its start and its activity. One too short to keep yet is not
+    /// among them: if it ends so, its time was never counted.
+    pub fn not_kept(&self, person: i64) -> impl Iterator<Item = (i64, Option<i64>, Counted)> {
+        self.open.iter().chain(&self.ended).filter(move |o| o.visit.person == person && o.visit.active_ms >= LEAST_MS).map(|o| {
+            let (all, kept) = (o.visit.counted(), o.kept);
+            let more = Counted { day_ms: all.day_ms - kept.day_ms, candy_ms: all.candy_ms - kept.candy_ms, activity_ms: all.activity_ms - kept.activity_ms };
+            (o.visit.started_ms, o.visit.toward.activity, more)
+        })
     }
 
     /// Counts the time since it was last settled, as the panes have been.
@@ -215,10 +267,10 @@ impl Recorder {
             zones.day(o.visit.started_ms) != day || from - o.counted >= END_MS || off.abs() > CORRECTED_MS
         });
         let to = from + length;
-        for (person, page, title) in self.counting(to) {
-            let at = self.open.iter().position(|o| o.visit.person == person && o.visit.page == page).unwrap_or_else(|| {
-                let visit = Visit { person, page, title, started_ms: from_ms, last_ms: from_ms, active_ms: 0, unshared_ms: 0 };
-                self.open.push(Open { visit, number: None, began: from, counted: from, since: from, news: true });
+        for (person, page, toward, title) in self.counting(to) {
+            let at = self.open.iter().position(|o| o.visit.is_of(person, &page, toward)).unwrap_or_else(|| {
+                let visit = Visit { person, page, toward, title, started_ms: from_ms, last_ms: from_ms, active_ms: 0, unshared_ms: 0, candy_ms: 0, activity_ms: 0 };
+                self.open.push(Open { visit, number: None, began: from, counted: from, since: from, news: true, kept: Counted::default() });
                 self.open.len() - 1
             });
             let open = &mut self.open[at];
@@ -230,28 +282,36 @@ impl Recorder {
             open.visit.last_ms = open.visit.started_ms + (to - open.began);
             open.visit.active_ms += length;
         }
-        // Of those of one child counting at once, the first to begin was already counting.
         for at in 0..self.open.len() {
-            let Open { visit: Visit { person, .. }, counted, since, .. } = self.open[at];
-            let first = |(other, o): (usize, &Open)| other == at || o.visit.person != person || o.counted != to || (since, at) <= (o.since, other);
-            if counted == to && self.open.iter().enumerate().all(first) {
-                self.open[at].visit.unshared_ms += length;
+            let Open { visit: Visit { person, toward, .. }, counted, since, .. } = self.open[at];
+            if counted != to {
+                continue;
             }
+            // Of those of one child counting at once toward one thing, the first to begin was already counting.
+            let is_first = |counts: &dyn Fn(Toward) -> bool| {
+                let later = |(other, o): (usize, &Open)| other == at || o.visit.person != person || o.counted != to || !counts(o.visit.toward) || (since, at) <= (o.since, other);
+                counts(toward) && self.open.iter().enumerate().all(later)
+            };
+            let [day, candy, activity] = [is_first(&|_| true), is_first(&|t| t.is_candy), is_first(&|t| t.activity.is_some() && t.activity == toward.activity)];
+            let visit = &mut self.open[at].visit;
+            visit.unshared_ms += if day { length } else { 0 };
+            visit.candy_ms += if candy { length } else { 0 };
+            visit.activity_ms += if activity { length } else { 0 };
         }
         self.end(|o| to - o.counted >= END_MS);
     }
 
     /// Who counts until `to`, on which page: of each child's pages on one site,
     /// only the one in the pane used last.
-    fn counting(&self, to: i64) -> Vec<(i64, Page, Option<String>)> {
+    fn counting(&self, to: i64) -> Vec<(i64, Page, Toward, Option<String>)> {
         let counts = |p: &&Shown| p.sound || (self.front && p.used.is_some_and(|used| to - used <= PAUSE_MS));
         let mut panes: Vec<_> = self.panes.iter().flatten().filter(counts).filter_map(|p| Some((p, p.page.as_ref()?))).collect();
         // The sort is stable, so the first pane wins where none was used.
         panes.sort_by_key(|(p, _)| std::cmp::Reverse(p.order));
-        let mut all: Vec<(i64, Page, Option<String>)> = Vec::new();
-        for (shown, page) in panes {
-            if !all.iter().any(|(person, other, _)| *person == shown.person && other.site == page.site) {
-                all.push((shown.person, page.clone(), shown.title.clone()));
+        let mut all: Vec<(i64, Page, Toward, Option<String>)> = Vec::new();
+        for (shown, (page, toward)) in panes {
+            if !all.iter().any(|(person, other, ..)| *person == shown.person && other.site == page.site) {
+                all.push((shown.person, page.clone(), *toward, shown.title.clone()));
             }
         }
         all

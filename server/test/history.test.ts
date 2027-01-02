@@ -24,7 +24,7 @@ function family(secret: string | undefined = SECRET) {
   const { tokenHash, you } = join([]);
   const [mia, leo] = [one.addChild('Mia')!, one.addChild('Leo')!];
   const visit = (id: number, change: Partial<SentVisit> = {}): SentVisit => ({
-    id, personId: mia, startedMs: clock.ms - 60_000, lastMs: clock.ms, activeMs: 50_000, unsharedMs: 40_000,
+    id, personId: mia, startedMs: clock.ms - 60_000, lastMs: clock.ms, activeMs: 50_000, unsharedMs: 40_000, activityId: null, candyMs: 0, activityMs: 0,
     site: 'poki.com', url: `https://poki.com/${id}`, title: `Game ${id}`, ...change,
   });
   const read = (personId = mia, before: VisitKey | null = null, site: number | null = null, token = tokenHash) => {

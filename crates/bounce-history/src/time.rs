@@ -1,7 +1,7 @@
 //! The family's clock, which is the server's, and its days, by the time zones
 //! it was in.
 
-use chrono::{DateTime, Days, NaiveDate, NaiveTime, TimeDelta, TimeZone};
+use chrono::{DateTime, NaiveDate, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
 
 /// An answer that took longer than this says too little of when it was given.
@@ -62,6 +62,21 @@ impl Zones {
         self.date(ms).signed_duration_since(NaiveDate::default()).num_days()
     }
 
+    /// From when until when the family's clock is between two times of the night
+    /// that ends on `day`, in minutes after the noon before, 1440 at most. In
+    /// parts, or never, if they moved that night.
+    pub fn night(&self, day: i64, from: i64, until: i64) -> Vec<(i64, i64)> {
+        const NOON: i64 = 12 * 60;
+        let eve = NaiveDate::default() + TimeDelta::days(day - 1);
+        let part = |(place, (moved, zone)): (usize, &(i64, Tz))| {
+            let begins = reads(*zone, eve, NOON + from)?.0;
+            let ends = reads(*zone, eve, NOON + until)?.1;
+            let left = self.0.get(place + 1).map_or(i64::MAX, |(left, _)| *left);
+            Some((if place == 0 { begins } else { begins.max(*moved) }, ends.min(left)))
+        };
+        self.0.iter().enumerate().filter_map(part).filter(|(begins, ends)| begins < ends).collect()
+    }
+
     /// The first moment after `ms` with another date.
     pub fn day_ends(&self, ms: i64) -> i64 {
         let today = self.date(ms);
@@ -86,10 +101,24 @@ impl Zones {
 /// When the day after `today` begins in a zone, which is not always at 0:00:
 /// clocks may go forward then.
 fn next_midnight(zone: Tz, today: NaiveDate, from: i64) -> i64 {
-    let midnight = (today + Days::new(1)).and_time(NaiveTime::MIN);
-    (0..200)
-        .find_map(|quarters| zone.from_local_datetime(&(midnight + TimeDelta::minutes(15 * quarters))).earliest())
-        .map_or(from + 86_400_000, |at| at.timestamp_millis().max(from + 1))
+    reads(zone, today, 24 * 60).map_or(from + 86_400_000, |(first, _)| first.max(from + 1))
+}
+
+/// The first and last moment a zone's clock reads so many minutes after a
+/// date's midnight: two when the clocks go back. For a time they skip, the next
+/// one they have.
+fn reads(zone: Tz, date: NaiveDate, minutes: i64) -> Option<(i64, i64)> {
+    let time = date.and_time(NaiveTime::MIN) + TimeDelta::minutes(minutes);
+    // A zone may even skip a whole day.
+    (0..50 * 60).find_map(|later| {
+        let at = zone.from_local_datetime(&(time + TimeDelta::minutes(later)));
+        Some((at.earliest()?.timestamp_millis(), at.latest()?.timestamp_millis()))
+    })
+}
+
+/// The day of the week of a day as `Zones::day` numbers it: 0 for Sunday, to 6.
+pub fn weekday(day: i64) -> u32 {
+    (day + 4).rem_euclid(7) as u32
 }
 
 #[cfg(test)]
@@ -148,6 +177,40 @@ mod tests {
         assert_eq!(east.day_ends(noon - HOUR), ms("2026-07-05T00:00:00-04:00"));
         assert_eq!(Zones::new([]), None);
         assert_eq!(zone("Mars/Olympus"), zone("UTC"));
+    }
+
+    #[test]
+    fn a_night_is_read_on_the_familys_clock_whatever_the_clocks_do() {
+        let la = zone("America/Los_Angeles");
+        let day = |text: &str| la.day(ms(text));
+        let eight_to_seven = |text: &str| la.night(day(text), 8 * 60, 19 * 60);
+        assert_eq!(eight_to_seven("2027-01-02T12:00:00-08:00"), [(ms("2027-01-01T20:00:00-08:00"), ms("2027-01-02T07:00:00-08:00"))]);
+        // An hour shorter in March, and longer in November, and still from 8 to 7.
+        assert_eq!(eight_to_seven("2027-03-14T12:00:00-07:00"), [(ms("2027-03-13T20:00:00-08:00"), ms("2027-03-14T07:00:00-07:00"))]);
+        assert_eq!(eight_to_seven("2027-11-07T12:00:00-08:00"), [(ms("2027-11-06T20:00:00-07:00"), ms("2027-11-07T07:00:00-08:00"))]);
+        // Until 2:30, which is skipped, and from 1:30 to 1:45, which come twice.
+        assert_eq!(la.night(day("2027-03-14T12:00:00-07:00"), 0, 14 * 60 + 30)[0].1, ms("2027-03-14T03:00:00-07:00"));
+        assert_eq!(la.night(day("2027-11-07T12:00:00-08:00"), 13 * 60 + 30, 13 * 60 + 45), [(ms("2027-11-07T01:30:00-07:00"), ms("2027-11-07T01:45:00-08:00"))]);
+        // From noon to noon is a whole day.
+        assert_eq!(la.night(day("2027-01-02T12:00:00-08:00"), 0, 1440), [(ms("2027-01-01T12:00:00-08:00"), ms("2027-01-02T12:00:00-08:00"))]);
+    }
+
+    #[test]
+    fn a_family_that_travels_overnight_has_each_part_where_it_is() {
+        // At 23:00 in Los Angeles they are in New York, where it is 2:00.
+        let moved = ms("2027-01-01T23:00:00-08:00");
+        let east = Zones::new([(0, "America/Los_Angeles"), (moved, "America/New_York")]).unwrap();
+        let day = east.day(moved);
+        assert_eq!(east.night(day, 8 * 60, 19 * 60), [(ms("2027-01-01T20:00:00-08:00"), moved), (moved, ms("2027-01-02T07:00:00-05:00"))]);
+        assert_eq!(east.night(day, 8 * 60, 9 * 60), [(ms("2027-01-01T20:00:00-08:00"), ms("2027-01-01T21:00:00-08:00"))]);
+    }
+
+    #[test]
+    fn a_day_of_the_week_follows_from_its_number() {
+        let la = zone("America/Los_Angeles");
+        let of = |text: &str| weekday(la.day(ms(text)));
+        // A Friday evening, when it is Saturday in UTC, and the Sunday after.
+        assert_eq!((of("2027-01-01T20:00:00-08:00"), of("2027-01-03T00:00:00-08:00"), weekday(0), weekday(-4)), (5, 0, 4, 0));
     }
 
     #[test]

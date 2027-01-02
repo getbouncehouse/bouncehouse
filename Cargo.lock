@@ -315,6 +315,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bounce-limits"
+version = "0.1.0"
+dependencies = [
+ "bounce-history",
+ "chrono",
+]
+
+[[package]]
 name = "bounce-rules"
 version = "0.1.0"
 dependencies = [
@@ -327,7 +335,9 @@ dependencies = [
 name = "bounce-store"
 version = "0.1.0"
 dependencies = [
+ "bounce-core",
  "bounce-history",
+ "bounce-limits",
  "bounce-rules",
  "rusqlite",
  "sha2",
@@ -346,6 +356,7 @@ dependencies = [
  "bounce-history",
  "bounce-input",
  "bounce-kidsafe",
+ "bounce-limits",
  "bounce-rules",
  "bounce-store",
  "chrono",

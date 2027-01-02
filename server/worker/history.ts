@@ -33,14 +33,20 @@ CREATE TABLE visit (
   device_id INTEGER NOT NULL REFERENCES device (id),
   device_visit_id INTEGER NOT NULL, -- that computer's own number for it
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL, -- NULL: none covered it
   last_ms INTEGER NOT NULL,
   active_ms INTEGER NOT NULL,
   unshared_ms INTEGER NOT NULL,
+  candy_ms INTEGER NOT NULL, -- 0 for veggies
+  activity_ms INTEGER NOT NULL, -- 0 in no activity
   PRIMARY KEY (person_id, started_ms, device_id, device_visit_id),
   CHECK (unshared_ms BETWEEN 0 AND active_ms),
+  CHECK (candy_ms BETWEEN 0 AND active_ms),
+  CHECK (activity_ms BETWEEN 0 AND active_ms),
   CHECK (active_ms <= last_ms - started_ms)
 ) WITHOUT ROWID;
 CREATE INDEX visit_page ON visit (page_id);
+CREATE INDEX visit_activity ON visit (activity_id);
 `;
 
 const DAY = 24 * 60 * 60_000;
@@ -58,6 +64,11 @@ export interface SentVisit {
   lastMs: number;
   activeMs: number;
   unsharedMs: number;
+  /** The activity that covered the page. Null: none. */
+  activityId: number | null;
+  /** What of it counted toward candy, and toward the activity. */
+  candyMs: number;
+  activityMs: number;
   site: string;
   /** Null: the site's sign-in pages. */
   url: string | null;
@@ -138,6 +149,13 @@ export interface Sites {
   totalMs: number;
   sites: SiteTime[];
 }
+/** What some visits of one child count toward each of their limits. */
+export interface Counted {
+  personId: number;
+  dayMs: number;
+  candyMs: number;
+  activities: { id: number; ms: number }[];
+}
 /** A day with any time, and the time in each of its hours, 0 to 23. */
 export interface DayHours {
   date: string;
@@ -162,11 +180,14 @@ export class History {
     for (const visit of visits) {
       if (!keeps(visit.personId, visit.startedMs)) continue;
       const page = this.page(visit);
+      // The activity may have gone while the computer was away.
       this.rows(
-        `INSERT INTO visit (person_id, started_ms, device_id, device_visit_id, page_id, last_ms, active_ms, unshared_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT DO UPDATE SET last_ms = max(last_ms, excluded.last_ms), active_ms = excluded.active_ms, unshared_ms = max(unshared_ms, excluded.unshared_ms)
+        `INSERT INTO visit (person_id, started_ms, device_id, device_visit_id, page_id, activity_id, last_ms, active_ms, unshared_ms, candy_ms, activity_ms)
+         VALUES (?, ?, ?, ?, ?, (SELECT id FROM activity WHERE id = ?), ?, ?, ?, ?, ?)
+         ON CONFLICT DO UPDATE SET last_ms = max(last_ms, excluded.last_ms), active_ms = excluded.active_ms, unshared_ms = max(unshared_ms, excluded.unshared_ms),
+           candy_ms = max(candy_ms, excluded.candy_ms), activity_ms = max(activity_ms, excluded.activity_ms)
          WHERE excluded.active_ms > active_ms`,
-        visit.personId, visit.startedMs, deviceId, visit.id, page, visit.lastMs, visit.activeMs, visit.unsharedMs,
+        visit.personId, visit.startedMs, deviceId, visit.id, page, visit.activityId, visit.lastMs, visit.activeMs, visit.unsharedMs, visit.candyMs, visit.activityMs,
       );
     }
   }
@@ -294,6 +315,32 @@ export class History {
         found.set(id, site);
       }
     return { totalMs, sites: [...found.values()].sort((a, b) => b.activeMs - a.activeMs || a.id - b.id) };
+  }
+
+  /**
+   * What each child has counted on one of the family's dates, on every
+   * computer but `deviceId`, which adds its own. A child with none is left out.
+   */
+  counted(zones: Zone[], date: string, deviceId: number | null): Counted[] {
+    const days = spans(zones, date, date);
+    return this.rows('SELECT id FROM person WHERE is_child = 1 ORDER BY id').flatMap(({ id }) => {
+      const personId = id as number;
+      const all: Counted = { personId, dayMs: 0, candyMs: 0, activities: [] };
+      for (const [start, end] of days)
+        for (const row of this.rows(
+          `SELECT activity_id, sum(unshared_ms) AS day, sum(candy_ms) AS candy, sum(activity_ms) AS activity FROM visit
+           WHERE person_id = ? AND started_ms >= ? AND started_ms < ? AND device_id IS NOT ? GROUP BY activity_id`,
+          personId, start, end, deviceId,
+        )) {
+          all.dayMs += row.day as number;
+          all.candyMs += row.candy as number;
+          const [activityId, ms] = [row.activity_id as number | null, row.activity as number];
+          const known = all.activities.find((one) => one.id === activityId);
+          if (known) known.ms += ms;
+          else if (activityId !== null && ms) all.activities.push({ id: activityId, ms });
+        }
+      return all.dayMs || all.candyMs || all.activities.length ? [all] : [];
+    });
   }
 
   /** Time in each hour of each of the family's dates that has any, both included, oldest first. */

@@ -8,6 +8,7 @@ mod categories;
 mod family;
 mod history;
 mod json;
+mod limits;
 mod rules;
 mod scope;
 mod titles;
@@ -25,6 +26,7 @@ pub use categories::{Category, Choice};
 pub use family::{FamilyLook, FamilyPerson, Hint, Joined, Membership};
 pub use blocked::{BlockedPage, KeptBlocked, Reason, UnsentBlocked};
 pub use history::{KeptVisit, UnsentVisit};
+pub use limits::{FamilyBedtime, FamilyLimit};
 pub use rules::{Ask, FamilyActivity, FamilyBlock, FamilyRules, Favorite};
 pub use scope::{UrlScope, resolve};
 pub use titles::{MAX_TITLE_ID_BYTES, MAX_TITLE_NAME_CHARS, Title, check_title_id, normalize_title_name};
@@ -298,6 +300,7 @@ CREATE TABLE this_device (
   joining TEXT,                           -- what an adult chose, until the server has answered
   clock_ahead_ms INTEGER NOT NULL DEFAULT 0,  -- the server's clock past this computer's, when last heard
   rules_version INTEGER NOT NULL DEFAULT 0,   -- the server's, of the activities and blocks here
+  elsewhere_ms INTEGER NOT NULL DEFAULT 0,    -- a moment of the day that `elsewhere` is of
   CHECK ((family_id IS NULL) = (device_id IS NULL))
 );
 CREATE TABLE person (                     -- the same person on every computer of a family
@@ -404,17 +407,24 @@ CREATE TABLE visit (
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   started_ms INTEGER NOT NULL,
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
+  activity_id INTEGER REFERENCES activity (id) ON DELETE SET NULL,  -- NULL: none covers it
   last_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL, unshared_ms INTEGER NOT NULL,
+  candy_ms INTEGER NOT NULL,              -- 0 for veggies
+  activity_ms INTEGER NOT NULL,           -- 0 in no activity
   sent_ms INTEGER NOT NULL DEFAULT 0,     -- the active_ms the server has
   CHECK (unshared_ms BETWEEN 0 AND active_ms),
+  CHECK (candy_ms BETWEEN 0 AND active_ms),
+  CHECK (activity_ms BETWEEN 0 AND active_ms),
   CHECK (active_ms <= last_ms - started_ms)
 );
 CREATE INDEX visit_time ON visit (person_id, started_ms);
 CREATE INDEX visit_page ON visit (page_id);
+CREATE INDEX visit_activity ON visit (activity_id);
 CREATE INDEX visit_unsent ON visit (id) WHERE active_ms > sent_ms;
 CREATE TABLE activity (
   id INTEGER PRIMARY KEY,                 -- the family's number for it
-  name TEXT NOT NULL, start_url TEXT NOT NULL
+  name TEXT NOT NULL, start_url TEXT NOT NULL,
+  is_candy INTEGER NOT NULL CHECK (is_candy IN (0, 1))
 );
 CREATE TABLE activity_place (
   activity_id INTEGER NOT NULL REFERENCES activity (id) ON DELETE CASCADE,
@@ -467,10 +477,49 @@ CREATE TABLE ask (
 );
 CREATE INDEX ask_person ON ask (person_id);
 CREATE INDEX ask_page ON ask (page_id);
+CREATE TABLE time_limit (
+  id INTEGER PRIMARY KEY,
+  person_id INTEGER REFERENCES person (id) ON DELETE CASCADE,  -- NULL: every child
+  kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),  -- the day, candy, an activity
+  activity_id INTEGER REFERENCES activity (id) ON DELETE CASCADE,
+  school_ms INTEGER CHECK (school_ms >= 0),  -- NULL: no limit
+  weekend_ms INTEGER CHECK (weekend_ms >= 0),
+  CHECK ((kind = 3) = (activity_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX time_limit_once ON time_limit (kind, ifnull(activity_id, 0), ifnull(person_id, 0));
+CREATE INDEX time_limit_person ON time_limit (person_id);
+CREATE INDEX time_limit_activity ON time_limit (activity_id);
+CREATE TABLE bedtime (                    -- minutes after noon, until the next noon; both NULL: none
+  id INTEGER PRIMARY KEY,
+  person_id INTEGER UNIQUE REFERENCES person (id) ON DELETE CASCADE,  -- NULL: every child
+  school_from INTEGER, school_until INTEGER,
+  weekend_from INTEGER, weekend_until INTEGER,
+  CHECK ((school_from IS NULL) = (school_until IS NULL)),
+  CHECK ((weekend_from IS NULL) = (weekend_until IS NULL)),
+  CHECK (school_from IS NULL OR (0 <= school_from AND school_from < school_until AND school_until <= 1440)),
+  CHECK (weekend_from IS NULL OR (0 <= weekend_from AND weekend_from < weekend_until AND weekend_until <= 1440))
+);
+CREATE UNIQUE INDEX bedtime_shared ON bedtime (1) WHERE person_id IS NULL;
+CREATE TABLE week (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  weekend INTEGER NOT NULL CHECK (weekend BETWEEN 0 AND 127)  -- 1 for Sunday, 2 for Monday, to 64
+);
+CREATE TABLE extra_time (
+  person_id INTEGER PRIMARY KEY REFERENCES person (id) ON DELETE CASCADE,
+  given_ms INTEGER NOT NULL, until_ms INTEGER NOT NULL,
+  CHECK (given_ms < until_ms)
+);
+CREATE TABLE elsewhere (                  -- what the family's other computers counted in one day
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),  -- as of a time_limit
+  activity_id INTEGER,                    -- the family's, which may not be here yet
+  ms INTEGER NOT NULL
+);
+CREATE INDEX elsewhere_person ON elsewhere (person_id);
 ";
 /// What `user_version` says of a store with these tables. Until 1.0 a store
 /// of any other version is not opened, and none is migrated.
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
 /// How many panes there are, numbered from 1 in the store.
 const PANES: i64 = 4;
 

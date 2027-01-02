@@ -481,7 +481,7 @@ test('a computer sends a child’s visits and reads them back, and one that make
   const lastMs = Date.now();
   // As long as a URL and a title get, in the largest batch.
   const visits = Array.from({ length: 499 }, (_, n) => ({
-    id: n + 1, personId: miaId, startedMs: lastMs - 60_000, lastMs, activeMs: 50_000, unsharedMs: 50_000,
+    id: n + 1, personId: miaId, startedMs: lastMs - 60_000, lastMs, activeMs: 50_000, unsharedMs: 50_000, activityId: null, candyMs: 0, activityMs: 0,
     site: 'poki.com', url: `https://poki.com/${n}?${'x'.repeat(2000)}`, title: '🦊'.repeat(300),
   }));
   const wrong = { ...visits[0], id: 600, activeMs: 70_000 };
@@ -502,7 +502,7 @@ test('any adult of the family reads a child’s history and sets the time zone, 
   const { dana, pc, familyId, miaId, danaId } = await family(server);
   const lastMs = Date.now();
   const visit = (id: number) => ({
-    id, personId: miaId, startedMs: lastMs - 60_000, lastMs, activeMs: 50_000, unsharedMs: 50_000, site: 'poki.com', url: 'https://poki.com/t', title: 'Tetris',
+    id, personId: miaId, startedMs: lastMs - 60_000, lastMs, activeMs: 50_000, unsharedMs: 50_000, activityId: null, candyMs: 0, activityMs: 0, site: 'poki.com', url: 'https://poki.com/t', title: 'Tetris',
   });
   await pc.send('POST', 'history', { familyId, visits: Array.from({ length: 101 }, (_, n) => visit(n + 1)) });
   const get = (browser: Browser, what: string, of = miaId) => phone(browser, 'GET', `/api/family/children/${of}/${what}`);
@@ -539,7 +539,7 @@ test('any adult says what the children may open, and the computer hears it once'
   const alex = await signedIn(server, 'alex@example.test');
   const { TextBody } = server.mails.findLast((mail) => mail.TextBody.includes('/invitation#'))!;
   expect((await phone(alex, 'POST', '/api/invitation/accept', { code: linkIn(TextBody) })).status).toBe(200);
-  const activity = { name: 'Poki', startUrl: 'https://poki.com/en', places: ['https://www.poki.com/', 'games.example'], children: [miaId] };
+  const activity = { name: 'Poki', startUrl: 'https://poki.com/en', places: ['https://www.poki.com/', 'games.example'], isCandy: true, children: [miaId] };
   const made = await phone(alex, 'POST', '/api/family/activities', activity);
   expect(made.status).toBe(200);
   expect((await phone(alex, 'PUT', '/api/family/blocks', { personId: null, place: 'roblox.com', message: 'Ask me first.' })).status).toBe(200);
@@ -548,16 +548,46 @@ test('any adult says what the children may open, and the computer hears it once'
   expect((body.people as { id: number; mode: number | null }[]).find((one) => one.id === miaId)!.mode).toBe(1);
   expect(body.rules).toMatchObject({ version: 2, activities: [{ id: made.body.id, places: ['games.example', 'poki.com'], children: [miaId] }], blocks: [{ place: 'roblox.com', personId: null }] });
   expect((await pc.sync(familyId, [], 2)).body.rules).toBeNull();
-  // A computer's copy also has the children's favorites and asks.
-  expect(body.rules).toEqual({ ...(await phone(dana, 'GET', '/api/family/rules')).body, favorites: [], asks: [] });
+  // A computer's copy also has the limits, and the children's favorites and asks.
+  const limits = (await phone(dana, 'GET', '/api/family/limits')).body;
+  expect(body.rules).toEqual({ ...(await phone(dana, 'GET', '/api/family/rules')).body, ...limits, favorites: [], asks: [] });
 
-  for (const bad of [{ places: [] }, { places: ['a word'] }, { startUrl: 'javascript:alert(1)' }, { name: '' }, { children: 'all' }])
+  for (const bad of [{ places: [] }, { places: ['a word'] }, { startUrl: 'javascript:alert(1)' }, { name: '' }, { children: 'all' }, { isCandy: 1 }])
     expect((await phone(dana, 'PUT', `/api/family/activities/${made.body.id}`, { ...activity, ...bad })).status).toBe(400);
   expect((await phone(dana, 'PUT', '/api/family/blocks', { personId: danaId, place: 'x.example', message: null })).status).toBe(404);
   expect((await phone(dana, 'PATCH', `/api/family/people/${miaId}`, { mode: 3 })).status).toBe(400);
   expect((await phone(dana, 'DELETE', `/api/family/activities/${made.body.id}`)).status).toBe(200);
   expect((await phone(dana, 'DELETE', `/api/family/blocks/${body.rules.blocks[0].id}`)).status).toBe(200);
   expect((await phone(dana, 'GET', '/api/family/rules')).body).toEqual({ version: 4, activities: [], blocks: [] });
+});
+
+test('any adult limits the children’s time, and a limit that makes no sense is refused', async () => {
+  const server = await start();
+  const { dana, pc, familyId, danaId, miaId } = await family(server);
+  const day = { personId: null, kind: 1, activityId: null, amounts: { schoolMs: 3_600_000, weekendMs: null } };
+  const night = { from: 480, until: 1140 };
+  const bedtime = { personId: miaId, nights: { school: night, weekend: null } };
+  expect((await phone(dana, 'PUT', '/api/family/limits', day)).status).toBe(200);
+  expect((await phone(dana, 'PUT', '/api/family/bedtimes', bedtime)).status).toBe(200);
+  expect((await phone(dana, 'PUT', '/api/family/weekend', { days: 96 })).status).toBe(200);
+  const given = await phone(dana, 'POST', `/api/family/children/${miaId}/time`, { minutes: 15 });
+  expect(given.status).toBe(200);
+  expect((await pc.sync(familyId)).body).toMatchObject({
+    counted: [],
+    rules: {
+      limits: [{ personId: null, kind: 1, activityId: null, schoolMs: 3_600_000, weekendMs: null }], bedtimes: [{ personId: miaId, school: night, weekend: null }],
+      weekend: 96, extra: [{ personId: miaId, untilMs: given.body.untilMs }],
+    },
+  });
+  for (const bad of [{ kind: 4 }, { kind: 3 }, { activityId: 1 }, { amounts: {} }, { amounts: { schoolMs: -1, weekendMs: null } }, { personId: undefined }])
+    expect((await phone(dana, 'PUT', '/api/family/limits', { ...day, ...bad })).status).toBe(400);
+  for (const school of [{ from: 480, until: 480 }, { from: 0, until: 1441 }, 480])
+    expect((await phone(dana, 'PUT', '/api/family/bedtimes', { ...bedtime, nights: { school, weekend: null } })).status).toBe(400);
+  expect((await phone(dana, 'PUT', '/api/family/weekend', { days: 128 })).status).toBe(400);
+  expect((await phone(dana, 'POST', `/api/family/children/${miaId}/time`, { minutes: 20 })).status).toBe(400);
+  expect((await phone(dana, 'POST', `/api/family/children/${danaId}/time`, { minutes: 15 })).status).toBe(404);
+  expect((await phone(dana, 'PUT', '/api/family/limits', { ...day, amounts: null })).status).toBe(200);
+  expect((await phone(dana, 'GET', '/api/family/limits')).body).toMatchObject({ limits: [] });
 });
 
 test('a computer sends what it blocked and what a child asks for, and one that makes no sense holds up nothing', async () => {
@@ -623,7 +653,7 @@ test('an adult reads what was blocked, and moves a child to Playroom with what t
   const eve = await signedIn(server, 'eve@example.test');
   for (const part of ['blocked', 'favorites']) expect((await phone(eve, 'GET', `${path}/${part}`)).status).toBe(404);
 
-  const activities = [{ name: 'Poki', startUrl: 'https://poki.com/', places: ['poki.com'], children: [miaId] }];
+  const activities = [{ name: 'Poki', startUrl: 'https://poki.com/', places: ['poki.com'], isCandy: true, children: [miaId] }];
   expect((await phone(dana, 'POST', `/api/family/children/${danaId}/playroom`, { activities })).status).toBe(404);
   expect((await phone(dana, 'POST', `${path}/playroom`, { activities })).status).toBe(200);
   const { body } = await pc.sync(familyId);

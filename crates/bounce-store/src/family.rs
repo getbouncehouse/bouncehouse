@@ -171,10 +171,11 @@ impl Store {
     /// disk.
     pub fn leave(&mut self) -> Result<()> {
         let tx = self.conn.transaction()?;
-        // With each person go their entries, their play time, their tally, their visits and what was blocked.
+        // With each person go their entries, their play time, their tally, their visits, what was blocked and their own limits.
         tx.execute_batch(
             "DELETE FROM person; DELETE FROM app; DELETE FROM category_limit; DELETE FROM site; DELETE FROM time_zone; DELETE FROM activity; DELETE FROM block;
-             UPDATE this_device SET family_id = NULL, device_id = NULL, joining = NULL, default_category = 1, clock_ahead_ms = 0, rules_version = 0;",
+             DELETE FROM time_limit; DELETE FROM bedtime; DELETE FROM week;
+             UPDATE this_device SET family_id = NULL, device_id = NULL, joining = NULL, default_category = 1, clock_ahead_ms = 0, rules_version = 0, elsewhere_ms = 0;",
         )?;
         tx.execute("UPDATE this_device SET name = ?1", [&self.system_name])?;
         let pilot = insert_person(&tx, random_key())?;

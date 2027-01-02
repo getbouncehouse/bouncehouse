@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/bounce-core", "crates/bounce-history", "crates/bounce-input", "crates/bounce-kidsafe", "crates/bounce-rules", "crates/bounce-store", "app/src-tauri"]
+members = ["crates/bounce-core", "crates/bounce-history", "crates/bounce-input", "crates/bounce-kidsafe", "crates/bounce-limits", "crates/bounce-rules", "crates/bounce-store", "app/src-tauri"]
 
 [workspace.package]
 edition = "2024"
@@ -13,6 +13,7 @@ bounce-core = { path = "crates/bounce-core" }
 bounce-history = { path = "crates/bounce-history" }
 bounce-input = { path = "crates/bounce-input" }
 bounce-kidsafe = { path = "crates/bounce-kidsafe" }
+bounce-limits = { path = "crates/bounce-limits" }
 bounce-rules = { path = "crates/bounce-rules" }
 bounce-store = { path = "crates/bounce-store" }
 serde = { version = "1", features = ["derive"] }

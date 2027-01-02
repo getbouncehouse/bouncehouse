@@ -37,7 +37,7 @@ test('history is sealed, read back and planned to be forgotten in workerd', asyn
     expect(await call('planned')).toBeNull();
     const now = Date.now();
     const visit = (id: number, startedMs: number) => ({
-      id, personId, startedMs, lastMs: startedMs + 5_000, activeMs: 4_000, unsharedMs: 4_000, site: 'poki.com', url: 'https://poki.com/', title: 'Tetris',
+      id, personId, startedMs, lastMs: startedMs + 5_000, activeMs: 4_000, unsharedMs: 4_000, activityId: null, candyMs: 0, activityMs: 0, site: 'poki.com', url: 'https://poki.com/', title: 'Tetris',
     });
     expect(await call('takeVisits', tokenHash, [visit(1, now)])).toEqual({ state: 'ok' });
     expect(await call('planned')).toBe(now + KEPT_MS);

@@ -6,8 +6,11 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
 use bounce_history::Page;
+use bounce_limits::{Extra, Kind, Night, Used};
 use bounce_rules::Mode;
-use bounce_store::{Ask, FamilyActivity, FamilyBlock, FamilyLook, FamilyPerson, FamilyRules, Favorite, Membership, UnsentBlocked, UnsentVisit};
+use bounce_store::{
+    Ask, FamilyActivity, FamilyBedtime, FamilyBlock, FamilyLimit, FamilyLook, FamilyPerson, FamilyRules, Favorite, Membership, UnsentBlocked, UnsentVisit,
+};
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -187,6 +190,9 @@ pub struct Synced {
     pub keeps_history: bool,
     /// Every rule, if they are not the ones this computer has.
     pub rules: Option<FamilyRules>,
+    /// What the family's other computers counted for each child, by the
+    /// family's number, on the day it is at the server's time.
+    pub counted: Vec<(i64, Used)>,
     pub zones: Vec<(i64, String)>,
     pub heard: Heard,
 }
@@ -199,6 +205,64 @@ struct WireRules {
     blocks: Vec<WireBlock>,
     favorites: Vec<WireFavorite>,
     asks: Vec<WireAsk>,
+    limits: Vec<WireLimit>,
+    bedtimes: Vec<WireBedtime>,
+    weekend: u8,
+    extra: Vec<WireExtra>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireLimit {
+    person_id: Option<i64>,
+    kind: i64,
+    activity_id: Option<i64>,
+    school_ms: Option<i64>,
+    weekend_ms: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct WireNight {
+    from: i64,
+    until: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireBedtime {
+    person_id: Option<i64>,
+    school: Option<WireNight>,
+    weekend: Option<WireNight>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireExtra {
+    person_id: i64,
+    given_ms: i64,
+    until_ms: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireCounted {
+    person_id: i64,
+    day_ms: i64,
+    candy_ms: i64,
+    activities: Vec<WireCountedActivity>,
+}
+
+#[derive(Deserialize)]
+struct WireCountedActivity {
+    id: i64,
+    ms: i64,
+}
+
+impl From<WireCounted> for (i64, Used) {
+    fn from(wire: WireCounted) -> (i64, Used) {
+        let activities = wire.activities.into_iter().map(|activity| (activity.id, activity.ms)).collect();
+        (wire.person_id, Used { day_ms: wire.day_ms, candy_ms: wire.candy_ms, activities })
+    }
 }
 
 #[derive(Deserialize)]
@@ -230,6 +294,7 @@ struct WireActivity {
     name: String,
     start_url: String,
     places: Vec<String>,
+    is_candy: bool,
     children: Option<Vec<i64>>,
 }
 
@@ -245,16 +310,24 @@ struct WireBlock {
 
 impl From<WireRules> for FamilyRules {
     fn from(wire: WireRules) -> FamilyRules {
-        let activity = |WireActivity { id, name, start_url, places, children }| FamilyActivity { id, name, start_url, places, children };
+        let activity = |WireActivity { id, name, start_url, places, is_candy, children }| FamilyActivity { id, name, start_url, places, is_candy, children };
         let block = |WireBlock { id, person_id, place, message, said_by }| FamilyBlock { id, person: person_id, place, message, said_by };
         let favorite = |WireFavorite { person_id, site, url, title }| (person_id, Favorite { page: Page { site, url: Some(url) }, title });
         let ask = |WireAsk { id, person_id, site, url, asked_ms, is_allowed, message, said_by }| (person_id, Ask { id, page: Page { site, url: Some(url) }, asked_ms, is_allowed, message, said_by });
+        let limit = |WireLimit { person_id, kind, activity_id, school_ms, weekend_ms }| Some(FamilyLimit { person: person_id, kind: Kind::from_number(kind, activity_id)?, school_ms, weekend_ms });
+        let night = |WireNight { from, until }| Night { from, until };
+        let bedtime = |WireBedtime { person_id, school, weekend }| FamilyBedtime { person: person_id, school: school.map(night), weekend: weekend.map(night) };
+        let extra = |WireExtra { person_id, given_ms, until_ms }| (person_id, Extra { given_ms, until_ms });
         FamilyRules {
             version: wire.version,
             activities: wire.activities.into_iter().map(activity).collect(),
             blocks: wire.blocks.into_iter().map(block).collect(),
             favorites: wire.favorites.into_iter().map(favorite).collect(),
             asks: wire.asks.into_iter().map(ask).collect(),
+            limits: wire.limits.into_iter().filter_map(limit).collect(),
+            bedtimes: wire.bedtimes.into_iter().map(bedtime).collect(),
+            weekend: wire.weekend,
+            extra: wire.extra.into_iter().map(extra).collect(),
         }
     }
 }
@@ -376,6 +449,7 @@ impl Server {
             people: people(field(&answer, "people")?)?,
             keeps_history: field(&answer, "keepsHistory")?,
             rules: field::<Option<WireRules>>(&answer, "rules")?.map(Into::into),
+            counted: field::<Vec<WireCounted>>(&answer, "counted")?.into_iter().map(Into::into).collect(),
             zones,
             heard,
         })
@@ -470,7 +544,7 @@ pub struct Reading {
 fn wire_visit(v: &UnsentVisit) -> Value {
     json!({
         "id": v.id, "personId": v.person, "startedMs": v.started_ms, "lastMs": v.last_ms, "activeMs": v.active_ms, "unsharedMs": v.unshared_ms,
-        "site": v.site, "url": v.url, "title": v.title,
+        "activityId": v.activity, "candyMs": v.candy_ms, "activityMs": v.activity_ms, "site": v.site, "url": v.url, "title": v.title,
     })
 }
 

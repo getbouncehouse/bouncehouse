@@ -6,6 +6,7 @@
 
 mod place;
 
+use bounce_history::Toward;
 use url::Url;
 
 pub use place::Place;
@@ -42,6 +43,8 @@ pub struct Activity {
     /// Where its tile goes.
     pub start_url: String,
     pub places: Vec<Place>,
+    /// What time on it counts as: candy, or veggies.
+    pub is_candy: bool,
     /// Given to this child by name, and not to every child.
     pub is_own: bool,
 }
@@ -112,6 +115,15 @@ impl Rules {
         }
         covering().max_by_key(|(_, narrowness)| *narrowness).map(|(id, _)| id).or(current)
     }
+
+    /// What time on the page at `url` counts toward for a child in `current`:
+    /// not that activity, unless it covers the page.
+    pub fn toward(&self, current: Option<i64>, url: &Url) -> Toward {
+        let address = Place::at(url);
+        let covers = |activity: &&Activity| Some(activity.id) == current && address.as_ref().is_some_and(|at| activity.places.iter().any(|place| place.covers(at)));
+        let activity = self.activities.iter().find(covers);
+        Toward { activity: activity.map(|activity| activity.id), is_candy: activity.is_none_or(|activity| activity.is_candy) }
+    }
 }
 
 #[cfg(test)]
@@ -127,7 +139,7 @@ mod tests {
     }
 
     fn activity(id: i64, is_own: bool, places: &[&str]) -> Activity {
-        Activity { id, name: format!("A{id}"), start_url: format!("https://{}", places[0]), places: places.iter().map(|text| place(text)).collect(), is_own }
+        Activity { id, name: format!("A{id}"), start_url: format!("https://{}", places[0]), places: places.iter().map(|text| place(text)).collect(), is_candy: true, is_own }
     }
 
     fn block(id: i64, text: &str, is_own: bool) -> Block {
@@ -274,6 +286,28 @@ mod tests {
         assert_eq!(at(Some(1), "about:blank"), Some(1));
         // An adult deleted it.
         assert_eq!(at(Some(9), "https://example.com/"), None);
+    }
+
+    #[test]
+    fn a_page_counts_toward_the_activity_a_child_is_in_only_if_that_covers_it() {
+        let math = Activity { is_candy: false, ..activity(2, false, &["khanacademy.org", "shared.example/x"]) };
+        let rules = Rules { activities: vec![activity(1, false, &["poki.com", "shared.example"]), math], blocks: vec![] };
+        // As a pane goes from page to page.
+        let mut current = None;
+        for (page, wanted) in [
+            ("https://example.com/", (None, true)),
+            ("https://khanacademy.org/", (Some(2), false)),
+            // Still in it, and this page is candy.
+            ("https://example.com/", (None, true)),
+            ("https://shared.example/x", (Some(2), false)),
+            ("https://shared.example/y", (Some(1), true)),
+            ("https://shared.example/x", (Some(1), true)),
+            ("about:blank", (None, true)),
+        ] {
+            current = rules.activity_at(current, &url(page));
+            let Toward { activity, is_candy } = rules.toward(current, &url(page));
+            assert_eq!((activity, is_candy), wanted, "{page}");
+        }
     }
 
     #[test]

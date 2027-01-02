@@ -8,6 +8,6 @@ mod site;
 mod time;
 
 pub use page::{Page, title_kept};
-pub use recorder::{Now, Recorder, Signals, Visit};
+pub use recorder::{Counted, Now, Recorder, Signals, Toward, Visit};
 pub use site::{site_of, site_of_host};
-pub use time::{Clock, Zones};
+pub use time::{Clock, Zones, weekday};

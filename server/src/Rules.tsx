@@ -302,7 +302,7 @@ export function ActivityForm({ activity, start, children, busy, change, back }: 
     if (bad) return setWrong(`${bad} isn’t an address.`);
     setWrong('');
     // With none written, the whole of where it begins.
-    const saved = { name, startUrl: begins.href, places: lines.length ? lines : [begins.host], children: whose };
+    const saved = { name, startUrl: begins.href, places: lines.length ? lines : [begins.host], isCandy: begun?.isCandy ?? true, children: whose };
     change(() => saveActivity(activity?.id ?? null, saved));
   };
   return (
@@ -427,7 +427,7 @@ function PlayroomOffer({ child, zones, busy, change, back }: FormProps & { child
   });
   const [kept, setKept] = useState<string[]>([]);
   if (!offers || failed) return <><h1>{child.name} in Playroom</h1><Waiting failed={failed} reload={reload} /><Back back={back} /></>;
-  const activities = offers.offers.filter(({ place }) => kept.includes(place)).map(({ name, startUrl, place }) => ({ name: [...name].slice(0, 40).join(''), startUrl, places: [place], children: [child.id] }));
+  const activities = offers.offers.filter(({ place }) => kept.includes(place)).map(({ name, startUrl, place }) => ({ name: [...name].slice(0, 40).join(''), startUrl, places: [place], isCandy: true, children: [child.id] }));
   return (
     <>
       <h1>{child.name} in Playroom</h1>
@@ -462,7 +462,7 @@ export function BlockedPage({ child, zones, children, busy, change, back }: Form
     return (
       <ActivityForm
         busy={busy} change={(action) => change(action, () => setMaking(null))} back={() => setMaking(null)} children={children}
-        start={{ name: making.site, startUrl: making.url!, places: [placeOf(new URL(making.url!).host)!], children: [child.id] }}
+        start={{ name: making.site, startUrl: making.url!, places: [placeOf(new URL(making.url!).host)!], isCandy: true, children: [child.id] }}
       />
     );
   const today = dateAt(zones, Date.now());

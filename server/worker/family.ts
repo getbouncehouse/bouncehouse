@@ -4,10 +4,11 @@
 //
 // Bytes cross its boundary as base64url. Each method is one synchronous step,
 // so nothing comes between its reads and its writes.
-import type { Zone } from './family-time.ts';
+import { dateAt, type Zone } from './family-time.ts';
 import { Keys } from './history-key.ts';
 import { Asks, type Answer, type NewAsk, type SentAsk, type WaitingAsk } from './asks.ts';
-import { History, HISTORY_SCHEMA, type BlockedKey, type BlockedPages, type DayHours, type Favorite, type SentBlocked, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
+import { History, HISTORY_SCHEMA, type BlockedKey, type BlockedPages, type Counted, type DayHours, type Favorite, type SentBlocked, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
+import { LimitBook, LIMITS_SCHEMA, type Amounts, type LimitOf, type Limits, type Nights } from './limits.ts';
 import { MODE, RuleBook, RULES_SCHEMA, type Mode, type NewActivity, type NewBlock, type Rules } from './rules.ts';
 
 export type SqlValue = string | number | null | ArrayBuffer;
@@ -70,7 +71,7 @@ CREATE TABLE email_day (
 CREATE TABLE time_zone (
   from_ms INTEGER PRIMARY KEY, -- the first is 0
   name TEXT NOT NULL
-);${HISTORY_SCHEMA}${RULES_SCHEMA}`;
+);${HISTORY_SCHEMA}${RULES_SCHEMA}${LIMITS_SCHEMA}`;
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -158,7 +159,7 @@ export interface Dates {
   to: string;
 }
 /** What every computer keeps of the rules, and of what its children starred and asked for. */
-export interface SentRules extends Rules {
+export interface SentRules extends Rules, Limits {
   favorites: (Favorite & { personId: number })[];
   asks: SentAsk[];
 }
@@ -173,6 +174,7 @@ export class Family {
   private exists: boolean;
   private readonly history: History;
   private readonly book: RuleBook;
+  private readonly limitBook: LimitBook;
   private readonly asks: Asks;
 
   constructor(
@@ -185,6 +187,7 @@ export class Family {
     const keys = new Keys(rows, now, secret);
     this.history = new History(rows, now, keys);
     this.book = new RuleBook(rows, keys);
+    this.limitBook = new LimitBook(rows, now, () => this.book.changed());
     this.asks = new Asks(rows, now, keys, this.history, this.book);
     this.exists = this.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'person'").length > 0;
   }
@@ -254,8 +257,11 @@ export class Family {
     });
   }
 
-  /** `rules`: every activity and block, when the computer's are not these. */
-  sync(tokenHash: string, sync: Sync): ({ state: 'ok'; name: string; people: Person[]; keepsHistory: boolean; rules: SentRules | null } & Time) | NotJoined {
+  /**
+   * `rules`: every one, when the computer's are not these. `counted`: what the
+   * family's other computers counted for each child, on the day it is at `nowMs`.
+   */
+  sync(tokenHash: string, sync: Sync): ({ state: 'ok'; name: string; people: Person[]; keepsHistory: boolean; rules: SentRules | null; counted: Counted[] } & Time) | NotJoined {
     return this.asDevice(tokenHash, (device) => {
       this.rows(
         `UPDATE device SET os = ?1, app_version = ?2, seen_ms = ?3
@@ -270,10 +276,13 @@ export class Family {
       const children = this.everyone().filter((person) => person.isChild);
       const rules = this.book.version() === sync.rulesVersion ? null : {
         ...this.book.all(),
+        ...this.limitBook.all(),
         favorites: children.flatMap(({ id }) => this.history.favorites(id).map((favorite) => ({ personId: id, ...favorite }))),
         asks: this.asks.all(),
       };
-      return { state: 'ok', name: device.name, people: this.everyone(), keepsHistory: this.keepsHistory(), rules, ...this.time() };
+      const time = this.time();
+      const counted = this.history.counted(time.timeZones, dateAt(time.timeZones, time.nowMs), device.id);
+      return { state: 'ok', name: device.name, people: this.everyone(), keepsHistory: this.keepsHistory(), rules, counted, ...time };
     });
   }
 
@@ -378,6 +387,24 @@ export class Family {
   }
   removeBlock(id: number): boolean {
     return this.write(() => this.book.removeBlock(id));
+  }
+
+  // --- How long they may play ---
+
+  limits(): Limits {
+    return this.write(() => this.limitBook.all());
+  }
+  saveLimit(limit: LimitOf, amounts: Amounts | null): 'ok' | 'gone' {
+    return this.write(() => this.limitBook.save(limit, amounts));
+  }
+  saveBedtime(personId: number | null, nights: Nights | null): 'ok' | 'gone' {
+    return this.write(() => this.limitBook.saveBedtime(personId, nights));
+  }
+  setWeekend(days: number): void {
+    this.write(() => this.limitBook.setWeekend(days));
+  }
+  giveTime(personId: number, minutes: number): { untilMs: number } | 'gone' {
+    return this.write(() => this.limitBook.give(personId, minutes));
   }
 
   answerAsk(id: number, answer: Answer, adultId: number): 'ok' | 'gone' | 'full' | 'crowded' {
