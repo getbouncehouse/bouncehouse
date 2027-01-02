@@ -175,3 +175,15 @@ test('what an adult says to a child is sealed', () => {
   const [row] = storage.sql.exec('SELECT message FROM time_ask').toArray();
   expect(Buffer.from(row!.message as ArrayBuffer).toString('latin1')).not.toContain('Dinner');
 });
+
+test('an adult sees what each child has used today, on every computer', () => {
+  const { one, clock, den, attic, mia, leo, poki, visit } = family();
+  one.takeVisits(den, [visit(1, 20, { activityId: poki, activityMs: 20 * MINUTE })]);
+  one.takeVisits(attic, [visit(1, 10), visit(2, 5, { personId: leo, candyMs: 0 })]);
+  expect(one.limits().used).toEqual([
+    { personId: mia, dayMs: 30 * MINUTE, candyMs: 30 * MINUTE, activities: [{ id: poki, ms: 20 * MINUTE }] },
+    { personId: leo, dayMs: 5 * MINUTE, candyMs: 0, activities: [] },
+  ]);
+  clock.ms += 24 * HOUR;
+  expect(one.limits().used).toEqual([]);
+});
