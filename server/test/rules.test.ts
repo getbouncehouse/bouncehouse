@@ -248,6 +248,14 @@ test('a no changes no rule, and an ask comes with what else no activity has', ()
   expect(one.childBlocked(mia, { blockedMs: now, deviceId: 1, blockedId: 2 })!.blocked.map((row) => row.blockedId)).toEqual([1, 4]);
 });
 
+test("what was blocked around an ask leaves out the asked page's own host", () => {
+  const { one, token, mia, asks } = asked(MODE.playroom, 'nowhere', []);
+  const now = 1_000_000_000_000;
+  const blocked = (id: number, url: string) => ({ id, personId: mia, blockedMs: now, site: 'a.example', url, activityId: null, reason: REASON.unnamed, blockId: null, times: 1 });
+  one.takeBlocked(token, [blocked(1, 'https://a.example/other'), blocked(2, 'https://www.a.example/'), blocked(3, 'https://b.example/')]);
+  expect(asks()[0]!.lately).toEqual(['b.example']);
+});
+
 test('a child moves to Playroom with the activities an adult kept, or stays as they were', () => {
   const { one, sync, mia, dana } = family();
   expect(one.startPlayroom(dana, [poki])).toBe('gone');

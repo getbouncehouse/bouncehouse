@@ -34,7 +34,7 @@ export interface WaitingAsk {
   activity: { name: string; isOwn: boolean } | null;
   /** Every block that covers the page. A null `personId`: for every child. */
   blocks: { place: string; personId: number | null }[];
-  /** Hosts no activity has that were blocked in the same activity a little before or since. */
+  /** Hosts other than the page's own, with no activity, that were blocked in the same activity a little before or since. */
   lately: string[];
 }
 
@@ -134,7 +134,7 @@ export class Asks {
         place: this.keys.opened('place', block.key_id, block.place)!,
         personId: block.person_id as number | null,
       })),
-      lately: this.lately(row),
+      lately: this.lately(row, this.keys.opened('url', row.page_key, row.url)!),
     }));
   }
 
@@ -157,14 +157,15 @@ export class Asks {
     }));
   }
 
-  private lately(ask: Record<string, unknown>): string[] {
+  private lately(ask: Record<string, unknown>, url: string): string[] {
     const near = this.rows(
       `SELECT DISTINCT p.key_id, p.url FROM blocked b JOIN page p ON p.id = b.page_id
        WHERE b.person_id = ? AND b.activity_id IS ? AND b.reason = ? AND b.page_id <> ? AND b.blocked_ms > ? ORDER BY b.blocked_ms DESC LIMIT 20`,
       ask.person_id as number, ask.activity_id as number | null, REASON.unnamed, ask.page_id as number, (ask.asked_ms as number) - HOUR,
     );
     const hosts = near.flatMap((page) => placeOf(new URL(this.keys.opened('url', page.key_id, page.url)!).host) ?? []);
-    return [...new Set(hosts)].slice(0, 5);
+    const own = placeOf(new URL(url).host);
+    return [...new Set(hosts)].filter((host) => host !== own).slice(0, 5);
   }
 
   /** The first adult's answer stands. `by`: that adult. `crowded`: the activity to join has no room for more places. */
