@@ -545,7 +545,7 @@ A **cover** is a page of the app's own over a pane whose child is out of time. W
 
 - **Must warn in the child's own panes 5 minutes and 1 minute before**, for a bedtime too, and never take the keyboard from the page to do it.
 - **Must cover the pane, and never close or reload its page**: unsaved play is still there when time is given. While covered the page gets no input, controllers included (`docs/specs/gamepad-routing.md` -> "Pointer mode"), makes no sound and counts no time, toward its titles' limits too.
-- **Must freeze a covered page on Windows**, and silence it first, as a page may refuse to freeze (rationale). A video it was playing stays paused, where it was, until the child plays it.
+- **Must freeze a covered page on Windows**, and silence it first (rationale). A video it was playing stays paused, where it was, until the child plays it.
 - **Must cover only what is out of time.** Another child's pane plays on, and a child out of candy may leave for veggies. Out of the day's time, or at bedtime, all of their panes are covered, the start page too.
 - **Must leave the toolbar working**, and decide again at once when the pane's address changes.
 - **Must say on the cover what ran out and when there is more**, and offer to ask for more time, to go to the start page when something there may still open, and to let someone else play.

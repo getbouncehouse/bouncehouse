@@ -190,6 +190,15 @@ mod tests {
     }
 
     #[test]
+    fn a_blocked_sign_in_page_keeps_its_host() {
+        let blocked = |url: &str| Page::blocked_at(&Url::parse(url).unwrap()).unwrap().url;
+        assert_eq!(blocked("https://accounts.google.com/v3/signin/identifier?continue=x").as_deref(), Some("https://accounts.google.com/"));
+        assert_eq!(blocked("http://a.example:8080/login").as_deref(), Some("http://a.example:8080/"));
+        // Any other page as it would be kept.
+        assert_eq!(blocked("https://a.example/play?level=3&token=s").as_deref(), Some("https://a.example/play?level=3"));
+    }
+
+    #[test]
     fn an_address_or_a_title_without_end_is_cut() {
         let long = "x".repeat(MAX_URL);
         assert_eq!(kept(&format!("https://a.example/play?q={long}")).unwrap(), "https://a.example/play");
