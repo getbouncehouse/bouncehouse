@@ -13,7 +13,7 @@ The app always starts: each failure costs the least it can, and the rest runs. E
 | `BH-PANE-OPEN` | A pane's webview, on its profile and on a temporary one | Everything but that pane |
 | `BH-PADS` | The controller reader, at start or later | Every pane, by mouse and keyboard |
 | `BH-PLAY-TIME` | The play-time counter, at start or later | Every pane, with daily limits off |
-| `BH-HISTORY` | The history recorder, at start or later | Every pane, with no history recorded |
+| `BH-HISTORY` | The history recorder, at start or later | Every pane, with no history recorded and no child's limits applied |
 | `BH-KID-SAFE` | A profile's proxy (`docs/specs/kid-safe.md`); on Windows, every profile's | Everything but web pages, in panes on that profile: they open only the controller check |
 | `BH-UPDATE` | Installing an update (`docs/specs/release.md` -> "Updating an installed app") | Everything, at the version it was |
 | `BH-TOOLBAR` | The toolbar's webview | Every pane, pads on their default routes |

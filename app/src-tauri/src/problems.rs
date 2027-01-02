@@ -102,8 +102,8 @@ impl Code {
                 "Bounce House stopped counting play time, so games aren't stopped when their time is up until it is opened again. Games still play, and progress still saves.",
             ),
             Code::History => (
-                "Children's history isn't being kept.".into(),
-                "Bounce House stopped keeping the sites children visit, until it is opened again. What was kept before is still there, and everything else still works.",
+                "Children's history and time limits are off.".into(),
+                "Bounce House stopped keeping the sites children visit, and their time limits and bedtimes are off, until it is opened again. What was kept before is still there, and everything else still works.",
             ),
             Code::KidSafe => (
                 "Web pages can't open.".into(),

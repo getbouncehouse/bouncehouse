@@ -11,7 +11,7 @@ use bounce_rules::{Activity, Block, Place, Rules};
 use rusqlite::params;
 
 use crate::history::{page_of, sweep};
-use crate::limits::{self, FamilyBedtime, FamilyLimit};
+use crate::limits::{self, FamilyBedtime, FamilyLimit, TimeAsk};
 use crate::{Result, Store};
 
 /// Every rule of the family, as the server gives them.
@@ -23,6 +23,8 @@ pub struct FamilyRules {
     /// By the family's number for the child.
     pub favorites: Vec<(i64, Favorite)>,
     pub asks: Vec<(i64, Ask)>,
+    /// Each child's last ask for more time today.
+    pub time_asks: Vec<(i64, TimeAsk)>,
     pub limits: Vec<FamilyLimit>,
     pub bedtimes: Vec<FamilyBedtime>,
     /// The weekend days: 1 for Sunday, 2 for Monday, to 64.

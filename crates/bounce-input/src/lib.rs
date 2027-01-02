@@ -197,6 +197,11 @@ impl Pad {
         used
     }
 
+    /// The buttons that are down, one bit each.
+    fn down(&self) -> u32 {
+        (0..BUTTONS).filter(|b| self.pressed(*b)).fold(0, |bits, b| bits | (1 << b))
+    }
+
     fn pressed(&self, button: usize) -> bool {
         self.buttons[button] > PRESSED_THRESHOLD
     }
@@ -224,7 +229,7 @@ impl Pad {
     fn change(&mut self, change: impl FnOnce(&mut Pad)) -> bool {
         let (was, pointed) = (self.visible(), self.pointing());
         change(self);
-        let down = (0..BUTTONS).filter(|b| self.pressed(*b)).fold(0, |bits, b| bits | (1 << b));
+        let down = self.down();
         self.spent = if pointed && !self.pointing() { down } else { self.spent & down };
         let changed = self.visible() != was;
         self.seq += u64::from(changed);
@@ -246,12 +251,17 @@ pub struct Router {
     open: usize,
     /// The panes someone used a pad in, since that was last asked, the last one at the end.
     used: Vec<Pane>,
+    /// Panes whose page sees every pad at rest.
+    resting: [bool; Pane::COUNT],
+    /// Per pane, each pad's buttons, one bit each, that were down when its page
+    /// last stopped seeing them at rest: it sees them up until they are let go.
+    rested: [BTreeMap<PadId, u32>; Pane::COUNT],
 }
 
 impl Default for Router {
     /// Every pane open.
     fn default() -> Router {
-        Router { pads: BTreeMap::new(), order: Vec::new(), remembered: HashMap::new(), slots: Default::default(), open: Pane::COUNT, used: Vec::new() }
+        Router { pads: BTreeMap::new(), order: Vec::new(), remembered: HashMap::new(), slots: Default::default(), open: Pane::COUNT, used: Vec::new(), resting: Default::default(), rested: Default::default() }
     }
 }
 
@@ -320,6 +330,9 @@ impl Router {
                 };
                 let changed = self.set_route(pad, Route::Off);
                 self.pads.remove(&pad);
+                self.rested.iter_mut().for_each(|rested| {
+                    rested.remove(&pad);
+                });
                 self.order.retain(|p| *p != pad);
                 self.remembered.insert(pad, was);
                 changed
@@ -342,6 +355,12 @@ impl Router {
                         p.holding = value > if p.holding { HOLD_ENDS } else { HOLD_STARTS };
                     }
                 });
+                let down = p.down();
+                for rested in &mut self.rested {
+                    if let Some(buttons) = rested.get_mut(&pad) {
+                        *buttons &= down;
+                    }
+                }
                 if shows {
                     changed.mark(p.seen());
                 }
@@ -433,6 +452,23 @@ impl Router {
         })
     }
 
+    /// Shows `pane`'s page every pad at rest, or what they do again. A button
+    /// still down then was not pressed for the page, which sees it once it is
+    /// pressed again. A pad there is a mouse as before.
+    pub fn set_resting(&mut self, pane: Pane, resting: bool) -> Changed {
+        let index = pane.index();
+        if std::mem::replace(&mut self.resting[index], resting) == resting {
+            return Changed::NONE;
+        }
+        self.rested[index] = if resting { BTreeMap::new() } else { self.pads.iter().map(|(id, p)| (*id, p.down())).collect() };
+        for id in self.slots[index].keys() {
+            if let Some(p) = self.pads.get_mut(id) {
+                p.seq += 1;
+            }
+        }
+        Changed::only(pane)
+    }
+
     /// What the pads being a mouse in `pane` ask of its pointer; None if none
     /// is, or if `pane` is closed.
     pub fn pointer_input(&self, pane: Pane) -> Option<PointerInput> {
@@ -498,7 +534,12 @@ impl Router {
             .iter()
             .filter_map(|(id, index)| {
                 let p = self.pads.get(id)?;
-                let (buttons, axes) = p.visible();
+                let (mut buttons, mut axes) = p.visible();
+                if self.resting[pane.index()] {
+                    (buttons, axes) = ([0.0; BUTTONS], [0.0; AXES]);
+                }
+                let rested = self.rested[pane.index()].get(id).copied().unwrap_or(0);
+                buttons.iter_mut().enumerate().filter(|(i, _)| rested & (1 << i) != 0).for_each(|(_, value)| *value = 0.0);
                 let pressed = buttons
                     .iter()
                     .enumerate()
@@ -580,6 +621,42 @@ mod tests {
         r.set_route(A, Route::Off);
         r.apply(axis(A, 0.9));
         assert!(r.take_used().is_empty());
+    }
+
+    #[test]
+    fn a_resting_pane_sees_its_pads_at_rest_and_no_press_from_meanwhile() {
+        let mut r = two();
+        r.apply(connect(A));
+        r.set_route(A, Route::All);
+        let button = |index, value| InputEvent::Button { pad: A, index, value };
+        let sees = |r: &Router, pane| {
+            let pad = &r.snapshot(pane).pads[0];
+            (pad.pressed, pad.axes[0])
+        };
+        r.apply(button(0, 1.0));
+        r.apply(InputEvent::Axis { pad: A, index: 0, value: 1.0 });
+        let seq = r.snapshot(Pane::Left).pads[0].seq;
+        assert_eq!(r.set_resting(Pane::Left, true), Changed::only(Pane::Left));
+        assert_eq!(r.set_resting(Pane::Left, true), Changed::NONE);
+        assert!(r.snapshot(Pane::Left).pads[0].seq > seq);
+        // Connected still, and only that pane's page is told nothing.
+        r.apply(button(1, 1.0));
+        assert_eq!((sees(&r, Pane::Left), sees(&r, Pane::Right)), ((0, 0.0), (0b11, 1.0)));
+        // The pad is a mouse there as anywhere.
+        r.apply(button(POINTER_HOLD, 1.0));
+        assert!(r.pointer_input(Pane::Left).is_some_and(|input| input.held && input.moving()));
+        r.apply(button(POINTER_HOLD, 0.0));
+        r.apply(button(0, 0.0));
+        r.apply(button(0, 1.0));
+        r.set_resting(Pane::Left, false);
+        // What was down meanwhile reaches the page once it is pressed again.
+        assert_eq!(sees(&r, Pane::Left), (0, 1.0));
+        r.apply(button(0, 0.0));
+        r.apply(button(0, 1.0));
+        assert_eq!(sees(&r, Pane::Left), (0b1, 1.0));
+        r.apply(button(1, 0.0));
+        r.apply(button(1, 1.0));
+        assert_eq!(sees(&r, Pane::Left), (0b11, 1.0));
     }
 
     #[test]

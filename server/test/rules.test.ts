@@ -51,6 +51,7 @@ test('a computer gets every rule when its version is another, and none when it i
     blocks: [{ id: block, personId: null, place: 'roblox.com', message: 'Ask me first.', saidBy: 'Dana' }],
     favorites: [],
     asks: [],
+    timeAsks: [],
     limits: [],
     bedtimes: [],
     weekend: 65,

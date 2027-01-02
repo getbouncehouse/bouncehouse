@@ -58,6 +58,20 @@ export const askEmail = (t: { from: string; origin: string; to: string; child: s
     ignore: 'It stays blocked until an adult says yes, and the ask ends by itself after 7 days.',
   });
 
+/** To every adult, when a child asks for more time. What ran out is on the computer alone. */
+export const timeAskEmail = (t: { from: string; origin: string; to: string; child: string; computer: string }) =>
+  message({
+    from: t.from,
+    to: [t.to],
+    subject: `A child asked for more time on ${APP}`,
+    heading: `${t.child} asked for more time`,
+    how: `They asked on ${t.computer}. Give them 15, 30 or 60 minutes, or say no.`,
+    link: `${t.origin}/`,
+    label: 'Answer',
+    unasked: 'Not now?',
+    ignore: 'Nothing changes until an adult says yes, and the ask ends by itself at midnight.',
+  });
+
 /** To the family's admins, when someone at one of its computers asks for a profile. */
 export const requestEmail = (t: { from: string; origin: string; to: string; name: string; email: string | null; computer: string }) =>
   message({

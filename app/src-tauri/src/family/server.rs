@@ -9,7 +9,7 @@ use bounce_history::Page;
 use bounce_limits::{Extra, Kind, Night, Used};
 use bounce_rules::Mode;
 use bounce_store::{
-    Ask, FamilyActivity, FamilyBedtime, FamilyBlock, FamilyLimit, FamilyLook, FamilyPerson, FamilyRules, Favorite, Membership, UnsentBlocked, UnsentVisit,
+    Ask, FamilyActivity, FamilyBedtime, FamilyBlock, FamilyLimit, FamilyLook, FamilyPerson, FamilyRules, Favorite, Membership, TimeAsk, UnsentBlocked, UnsentVisit,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -199,12 +199,14 @@ pub struct Synced {
 
 /// The family's rules, in the server's words.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct WireRules {
     version: i64,
     activities: Vec<WireActivity>,
     blocks: Vec<WireBlock>,
     favorites: Vec<WireFavorite>,
     asks: Vec<WireAsk>,
+    time_asks: Vec<WireTimeAsk>,
     limits: Vec<WireLimit>,
     bedtimes: Vec<WireBedtime>,
     weekend: u8,
@@ -289,6 +291,16 @@ struct WireAsk {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct WireTimeAsk {
+    person_id: i64,
+    asked_ms: i64,
+    is_allowed: Option<bool>,
+    message: Option<String>,
+    said_by: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct WireActivity {
     id: i64,
     name: String,
@@ -314,6 +326,7 @@ impl From<WireRules> for FamilyRules {
         let block = |WireBlock { id, person_id, place, message, said_by }| FamilyBlock { id, person: person_id, place, message, said_by };
         let favorite = |WireFavorite { person_id, site, url, title }| (person_id, Favorite { page: Page { site, url: Some(url) }, title });
         let ask = |WireAsk { id, person_id, site, url, asked_ms, is_allowed, message, said_by }| (person_id, Ask { id, page: Page { site, url: Some(url) }, asked_ms, is_allowed, message, said_by });
+        let time_ask = |WireTimeAsk { person_id, asked_ms, is_allowed, message, said_by }| (person_id, TimeAsk { asked_ms, is_allowed, message, said_by });
         let limit = |WireLimit { person_id, kind, activity_id, school_ms, weekend_ms }| Some(FamilyLimit { person: person_id, kind: Kind::from_number(kind, activity_id)?, school_ms, weekend_ms });
         let night = |WireNight { from, until }| Night { from, until };
         let bedtime = |WireBedtime { person_id, school, weekend }| FamilyBedtime { person: person_id, school: school.map(night), weekend: weekend.map(night) };
@@ -324,6 +337,7 @@ impl From<WireRules> for FamilyRules {
             blocks: wire.blocks.into_iter().map(block).collect(),
             favorites: wire.favorites.into_iter().map(favorite).collect(),
             asks: wire.asks.into_iter().map(ask).collect(),
+            time_asks: wire.time_asks.into_iter().map(time_ask).collect(),
             limits: wire.limits.into_iter().filter_map(limit).collect(),
             bedtimes: wire.bedtimes.into_iter().map(bedtime).collect(),
             weekend: wire.weekend,
@@ -487,6 +501,11 @@ impl Server {
         let Asked { person, page, activity, blocks } = asked;
         let body = json!({ "familyId": family, "personId": person, "site": page.site, "url": page.url, "activityId": activity, "blockIds": blocks });
         self.ask(Method::POST, "asks", token, Some(body)).await.map(drop)
+    }
+
+    /// Asks the family's adults to give a child more time.
+    pub async fn ask_for_time(&self, token: &Token, family: i64, person: i64) -> Answer<()> {
+        self.ask(Method::POST, "time-asks", token, Some(json!({ "familyId": family, "personId": person }))).await.map(drop)
     }
 
     /// Stars a page for a child, or takes its star away.

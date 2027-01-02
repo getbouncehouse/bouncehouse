@@ -38,18 +38,27 @@ impl History {
         let _ = self.own.set(own);
     }
 
+    pub(crate) fn recorder(&self) -> std::sync::MutexGuard<'_, Recorder> {
+        lock(&self.recorder)
+    }
+
     fn is_own(&self, url: &Url) -> bool {
         self.own.get().and_then(Option::as_ref).is_some_and(|own| own.origin() == url.origin())
     }
 }
 
-/// The child of the family in a pane, and the page it shows them with what its
+/// The child of the family in a pane, and the page open there with what its
 /// time counts toward, if that is one to record.
-fn shown(shared: &Shared, pane: Pane) -> Option<(i64, Option<(Page, Toward)>)> {
+pub(crate) fn in_pane(shared: &Shared, pane: Pane) -> Option<(i64, Option<(Page, Toward)>)> {
     let child = read(&shared.storage.directory).person(pane).filter(|p| p.is_child && p.family_id.is_some())?.id;
     let url = lock(&shared.urls)[pane.index()].clone();
     let url = Url::parse(&url).ok().filter(|url| !shared.history.is_own(url));
     Some((child, url.and_then(|url| Some((Page::at(&url)?, crate::blocked::toward(shared, pane, &url)?)))))
+}
+
+/// The same, with no page while a cover is over it: nobody sees it then.
+fn shown(shared: &Shared, pane: Pane) -> Option<(i64, Option<(Page, Toward)>)> {
+    in_pane(shared, pane).map(|(child, page)| (child, page.filter(|_| !shared.covers.is_on(pane))))
 }
 
 /// A pane may show another page, or another person: counts up to now as it was.
@@ -101,13 +110,20 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
         let stopped = loop {
             std::thread::sleep(TICK);
             let ticked = forced("history").and_then(|()| {
-                std::panic::catch_unwind(AssertUnwindSafe(|| tick(app, shared, &mut since))).map_err(|panic| panic_message(&*panic))
+                std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    tick(app, shared, &mut since);
+                    crate::cover::check(app, shared);
+                }))
+                .map_err(|panic| panic_message(&*panic))
             });
             if let Err(e) = ticked {
                 break e;
             }
         };
-        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| stop(shared)));
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            stop(shared);
+            crate::cover::stop(app, shared);
+        }));
         crate::report(app, shared, Problem::new(Code::History, None, &format!("the recorder stopped: {stopped}")));
     });
     if let Err(e) = spawned {
@@ -129,7 +145,7 @@ fn tick<R: Runtime>(app: &AppHandle<R>, shared: &Shared, since: &mut Since) {
     let awake = time::awake_ms();
     let passed = awake - std::mem::replace(&mut since.ticked, awake);
     let Some(zones) = shared.storage.time.zones() else { return };
-    let children: Vec<Pane> = Pane::ALL.into_iter().filter(|pane| shown(shared, *pane).is_some()).collect();
+    let children: Vec<Pane> = Pane::ALL.into_iter().filter(|pane| shown(shared, *pane).is_some() && !shared.covers.is_on(*pane)).collect();
     let front = app.get_window(crate::WINDOW).is_some_and(|window| native::in_front(&window));
     let mut signals = Signals { front, used, ..Signals::default() };
     for pane in &children {

@@ -63,6 +63,8 @@ pub struct Titles {
     /// Set for the rest of the run once the play-time counter stopped: no
     /// limit applies and no time is counted.
     stopped: AtomicBool,
+    /// Each pane whose page is covered: it counts no time, and is not stopped.
+    paused: [AtomicBool; Pane::COUNT],
 }
 
 fn minutes(ms: Option<u32>) -> Option<i64> {
@@ -76,14 +78,18 @@ pub fn parse_category(category: &str) -> Result<Category, String> {
 /// Counts the time since each session was last counted. A person playing in
 /// several panes is counted once: a pane's time does not count toward a title,
 /// or a category, that an earlier pane's session already counts it toward.
-fn count(sessions: &mut [Option<Session>; Pane::COUNT]) {
+/// A paused one counts nothing.
+fn count(sessions: &mut [Option<Session>; Pane::COUNT], paused: &[AtomicBool; Pane::COUNT]) {
     let now = Instant::now();
     for i in 0..sessions.len() {
         let (earlier, rest) = sessions.split_at_mut(i);
         let Some(s) = rest[0].as_mut() else { continue };
         let ms = now.duration_since(s.counted).as_millis() as i64;
         s.counted = now;
-        let twins = || earlier.iter().flatten().filter(|e| e.person == s.person);
+        if paused[i].load(Ordering::SeqCst) {
+            continue;
+        }
+        let twins = || earlier.iter().zip(paused).filter(|(_, paused)| !paused.load(Ordering::SeqCst)).filter_map(|(e, _)| e.as_ref()).filter(|e| e.person == s.person);
         let (title, category) = (twins().any(|e| e.app == s.app && e.id == s.id), twins().any(|e| e.category == s.category));
         if !title {
             s.title_ms += ms;
@@ -157,7 +163,7 @@ impl Titles {
     fn counted(&self) -> MutexGuard<'_, [Option<Session>; Pane::COUNT]> {
         let mut sessions = lock(&self.sessions);
         if !self.stopped.load(Ordering::SeqCst) {
-            count(&mut sessions);
+            count(&mut sessions, &self.paused);
         }
         sessions
     }
@@ -165,7 +171,14 @@ impl Titles {
     /// Takes the stops whose grace is up at `now`, by pane.
     fn due_stops(&self, now: Instant) -> Vec<Pane> {
         let mut stops = lock(&self.stops);
-        Pane::ALL.into_iter().filter(|pane| stops[pane.index()].take_if(|deadline| now >= *deadline).is_some()).collect()
+        Pane::ALL.into_iter().filter(|pane| !self.paused[pane.index()].load(Ordering::SeqCst) && stops[pane.index()].take_if(|deadline| now >= *deadline).is_some()).collect()
+    }
+
+    /// Counts a pane's play time up to now, and none until it goes on.
+    pub fn pause(&self, pane: Pane, paused: bool) {
+        // Held, so that none is counted in between.
+        let _counted = self.counted();
+        self.paused[pane.index()].store(paused, Ordering::SeqCst);
     }
 
     /// The play-time counter stopped: write what each session counted until

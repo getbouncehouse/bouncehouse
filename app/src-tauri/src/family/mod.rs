@@ -26,6 +26,8 @@ const ASK_EVERY: Duration = Duration::from_secs(2);
 /// How long after a lost answer it is asked for again.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 const SYNC_EVERY: Duration = Duration::from_secs(60);
+/// The same, while a child here waits to hear whether they get more time.
+const ANSWER_EVERY: Duration = Duration::from_secs(10);
 /// A little less, so that each timed sync sends, and others soon after it don't.
 const SEND_AFTER: Duration = Duration::from_secs(55);
 /// Visits, or blocked pages, the server takes at once.
@@ -261,7 +263,7 @@ fn server() -> Result<&'static Server, String> {
 
 fn set_step<R: Runtime>(app: &AppHandle<R>, shared: &Shared, step: Step) {
     *lock(&shared.families.step) = step;
-    crate::cover_panes(app, shared.families.covers());
+    crate::cover::hide_panes(app, shared, shared.families.covers());
     notify_toolbar(app, shared);
 }
 
@@ -569,7 +571,7 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>, shared: Arc<Shared>) {
             crate::erase_profile(&app, &shared).await;
             tokio::select! {
                 () = shared.families.wake.notified() => {}
-                () = tokio::time::sleep(SYNC_EVERY) => {}
+                () = tokio::time::sleep(if shared.covers.is_waiting() { ANSWER_EVERY } else { SYNC_EVERY }) => {}
             }
         }
     });
@@ -605,6 +607,8 @@ async fn sync<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>) {
                 }
                 // Whether a page is starred comes with them.
                 notify_toolbar(app, shared);
+                // And limits, and time an adult gave.
+                crate::cover::soon(app, shared);
             }
             // Each time, for a page that would not close the last.
             crate::blocked::apply(app, shared);
@@ -682,6 +686,12 @@ pub async fn ask_for_page<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<S
     let shared = shared.inner().clone();
     tauri::async_runtime::spawn(async move { sync(&app, &shared).await });
     Ok(())
+}
+
+/// Asks the family's adults to give a child more time. In this computer's number for them.
+pub async fn ask_for_time<R: Runtime>(app: &AppHandle<R>, shared: &Shared, person: i64) -> Result<(), String> {
+    let person = shared.storage.person(person)?.family_id.ok_or("only a child of the family asks")?;
+    server()?.ask_for_time(&shared.families.token(app)?, membership(shared)?.family, person).await.map_err(|e| e.message())
 }
 
 /// Stars a page for the child in a pane, or takes its star away. What is here

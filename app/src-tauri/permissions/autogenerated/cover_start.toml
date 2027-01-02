@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cover-start"
+description = "Enables the cover_start command without any pre-configured scope."
+commands.allow = ["cover_start"]
+
+[[permission]]
+identifier = "deny-cover-start"
+description = "Denies the cover_start command without any pre-configured scope."
+commands.deny = ["cover_start"]

@@ -1,0 +1,6 @@
+/* Fills its webview, whose size is WARNING_SIZE in app/src-tauri/src/cover.rs. */
+:root { color-scheme: light dark; font: 600 18px/1.2 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+body { margin: 0; overflow: hidden; }
+#warning { box-sizing: border-box; height: 52px; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 16px; background: light-dark(#ffe9a8, #5a4300); color: light-dark(#332500, #fff3cf); }
+#warning p { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#warning svg { flex: none; width: 24px; height: 24px; }

@@ -11,11 +11,12 @@ import type { EmailSender } from 'pgstencil/email';
 import { connectDatabase } from 'pgstencil/postgres';
 import { MOST_PEOPLE, randomCode, type Adult, type Dates, type NewPerson, type Sync } from './family.ts';
 import { DAY_MS } from './family-time.ts';
-import { askEmail, invitationEmail, requestEmail } from './family-emails.ts';
+import { askEmail, invitationEmail, requestEmail, timeAskEmail } from './family-emails.ts';
 import type { RemoteFamily } from './family-object.ts';
 import { MOST_FAVORITES, REASON, type SentBlocked, type SentVisit, type VisitKey } from './history.ts';
 import { GIVEN, KIND, NIGHT_MINUTES, type Amounts, type LimitOf, type Night, type Nights } from './limits.ts';
 import { placeOf } from './place.ts';
+import type { TimeAnswer } from './time-asks.ts';
 import { MODE, MOST_ACTIVITIES, MOST_BLOCKS, MOST_PLACES, type Mode, type NewActivity, type NewBlock } from './rules.ts';
 
 export interface FamilyServices {
@@ -156,6 +157,11 @@ function askAnswer(input: Body): Answer {
   if (input.yes === false) return { yes: false, message: note(input.message) };
   if (input.yes !== true || typeof input.alone !== 'boolean' || typeof input.everyone !== 'boolean' || typeof input.join !== 'boolean') throw bad();
   return { yes: true, alone: input.alone, place: input.place === null ? null : place(input.place), also: list(input.also, 5, place), everyone: input.everyone, join: input.join };
+}
+function timeAnswer(input: Body): TimeAnswer {
+  if (input.yes === false) return { yes: false, message: note(input.message) };
+  if (input.yes !== true) throw bad();
+  return { yes: true, minutes: minutesGiven(input.minutes) };
 }
 function visitKey(value: unknown): VisitKey {
   const one = object(value);
@@ -546,6 +552,20 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     return c.json({ ok: true });
   });
 
+  app.post('/api/computer/time-asks', async (c) => {
+    const { token, input, family, familyId } = await computer(c);
+    const answer = joined(await family.askForTime(token, number(input.personId)));
+    if (answer.state === 'gone') throw new Refused(404, 'That profile is gone.', 'gone');
+    if (answer.notify) {
+      const { services } = c.var;
+      const { child, computer } = answer.notify;
+      await Promise.allSettled(
+        (await adultsOf(c.var.db, familyId)).map((to) => services.email.send(timeAskEmail({ from: services.emailFrom, origin: services.origin, to: to.email, child, computer }))),
+      );
+    }
+    return c.json({ ok: true });
+  });
+
   app.post('/api/computer/favorites', async (c) => {
     const { token, input, family } = await computer(c);
     if (typeof input.isStarred !== 'boolean') throw bad();
@@ -649,7 +669,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     const you = await memberOf(c.var.db, user.id);
     if (!you) return c.json(null);
     const adults = await adultsOf(c.var.db, you.familyId);
-    const { people, computers, requests, asks, timeZones } = await c.var.services.family(you.familyId).overview(plain(adults));
+    const { people, computers, requests, asks, timeAsks, timeZones } = await c.var.services.family(you.familyId).overview(plain(adults));
     const invitations = you.isAdmin
       ? (await sql<{ name: string; email: string }>`
           SELECT name, email FROM invitation WHERE family_id = ${you.familyId} AND expires_at > now() ORDER BY id`.execute(c.var.db)).rows
@@ -667,6 +687,7 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
       timeZones,
       requests: you.isAdmin ? requests : [],
       asks,
+      timeAsks,
       invitations,
     });
   });
@@ -762,8 +783,15 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
     return c.json({ ok: true });
   });
   app.post('/api/family/children/:id/time', async (c) => {
-    const given = await familyOf(c, await member(c)).giveTime(id(c), minutesGiven((await body(c)).minutes));
+    const you = await member(c);
+    const given = await familyOf(c, you).giveTime(id(c), minutesGiven((await body(c)).minutes), you.id);
     return given === 'gone' ? done(c, false) : c.json(given);
+  });
+  app.post('/api/family/time-asks/:id', async (c) => {
+    const you = await member(c);
+    const answer = await familyOf(c, you).answerTimeAsk(id(c), timeAnswer(await body(c)), you.id);
+    if (answer === 'gone') throw new Refused(409, 'That has been answered, or it ended.', 'gone');
+    return c.json(answer);
   });
 
   app.post('/api/family/asks/:id', async (c) => {

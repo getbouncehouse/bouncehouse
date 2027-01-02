@@ -146,9 +146,32 @@ pub fn draw_pointer<R: Runtime>(webview: &Webview<R>, arrow: Option<Arrow>) {
 }
 
 /// Whether keys typed in a webview's window go to it. Yes once it is gone.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn has_keyboard<R: Runtime>(webview: &Webview<R>) -> bool {
     ask(webview, imp::has_keyboard).unwrap_or(true)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn has_keyboard<R: Runtime>(_: &Webview<R>) -> bool {
+    true
+}
+
+/// Stops every sound a webview's page makes, or lets them on again. A Mac
+/// pauses what plays too.
+pub fn silence<R: Runtime>(webview: &Webview<R>, silent: bool) {
+    #[cfg(any(windows, target_os = "macos"))]
+    let _ = webview.with_webview(move |platform| imp::silence(&platform, silent));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (webview, silent);
+}
+
+/// Stops what a hidden webview's page does by itself, where the webview can,
+/// until it is shown again.
+pub fn freeze<R: Runtime>(webview: &Webview<R>) {
+    #[cfg(windows)]
+    let _ = webview.with_webview(|platform| imp::freeze(&platform));
+    #[cfg(not(windows))]
+    let _ = webview;
 }
 
 /// Rounds a webview's corners where the webview can: on a Mac.
@@ -245,9 +268,9 @@ mod imp {
 
     use bounce_input::PointerEvent;
     use tauri::webview::PlatformWebview;
-    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_8, ICoreWebView2_10};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_3, ICoreWebView2_8, ICoreWebView2_10};
     use webview2_com::take_pwstr;
-    use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, BasicAuthenticationRequestedEventHandler, SourceChangedEventHandler};
+    use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, BasicAuthenticationRequestedEventHandler, SourceChangedEventHandler, TrySuspendCompletedHandler};
     use windows_core::{HSTRING, Interface, PWSTR};
     use tauri::Url;
 
@@ -327,17 +350,33 @@ mod imp {
     }
 
     pub fn see(platform: &PlatformWebview) -> Option<(String, Option<String>, bool)> {
+        let mut url = PWSTR::null();
+        unsafe { platform.controller().CoreWebView2().ok()?.Source(&mut url).ok()? };
+        Some((take_pwstr(url), title(platform), has_keyboard(platform)))
+    }
+
+    pub fn has_keyboard(platform: &PlatformWebview) -> bool {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo, IsChild};
-        unsafe {
-            let controller = platform.controller();
-            let (mut url, mut parent) = (PWSTR::null(), HWND::default());
-            controller.CoreWebView2().ok()?.Source(&mut url).ok()?;
-            let mut front = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-            // The focus is in a window of WebView2's own process, under the one it was given here.
-            let keyboard = controller.ParentWindow(&mut parent).is_ok() && GetGUIThreadInfo(0, &mut front).is_ok() && IsChild(parent, front.hwndFocus).as_bool();
-            Some((take_pwstr(url), title(platform), keyboard))
-        }
+        let mut parent = HWND::default();
+        let mut front = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        // The focus is in a window of WebView2's own process, under the one it was given here.
+        unsafe { platform.controller().ParentWindow(&mut parent).is_ok() && GetGUIThreadInfo(0, &mut front).is_ok() && IsChild(parent, front.hwndFocus).as_bool() }
+    }
+
+    pub fn silence(platform: &PlatformWebview, silent: bool) {
+        let _ = unsafe { platform.controller().CoreWebView2().and_then(|webview| webview.cast::<ICoreWebView2_8>()).and_then(|webview| webview.SetIsMuted(silent)) };
+    }
+
+    /// Showing it again resumes it.
+    pub fn freeze(platform: &PlatformWebview) {
+        let done = TrySuspendCompletedHandler::create(Box::new(|result, frozen| {
+            if result.is_err() || !frozen {
+                crate::problems::log("limits: a covered page was not suspended, and runs on, silent and hidden");
+            }
+            Ok(())
+        }));
+        let _ = unsafe { platform.controller().CoreWebView2().and_then(|webview| webview.cast::<ICoreWebView2_3>()).and_then(|webview| webview.TrySuspend(&done)) };
     }
 
     /// Says whether the page makes a sound, by an element or by Web Audio.
@@ -449,6 +488,11 @@ mod imp {
         let webview = unsafe { &*(platform.inner() as *const WKWebView) };
         let Some(window) = webview.window() else { return true };
         window.firstResponder().and_then(|first| first.downcast::<NSView>().ok()).is_some_and(|view| view.isDescendantOf(webview))
+    }
+
+    pub fn silence(platform: &PlatformWebview, silent: bool) {
+        let webview = unsafe { &*(platform.inner() as *const WKWebView) };
+        unsafe { webview.setAllMediaPlaybackSuspended_completionHandler(silent, None) };
     }
 
     pub fn round_corners(platform: &PlatformWebview, radius: f64) {
