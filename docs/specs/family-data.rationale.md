@@ -68,6 +68,13 @@ An email first never named the site. The adult then had to open the page to lear
 
 A yes first went to the activity the child was in, for everyone who had it, since a site often needs a second one to sign in. But a child in Poki who asks for a video would have got it "added to Poki". Any activity of the child's opens its places wherever they are, so a separate one works for both. One site can so have two tiles, one for a child and one for every child: joining them would allow a page to children the adult did not pick.
 
+## When time runs out
+
+Measured on Windows 11, WebView2, 2027-01, on a page with a running game loop, timers, an `AudioContext`, typed text and a playing video.
+
+- **Freezing.** Hiding the webview and then `TrySuspend` stopped animation frames, timers and the `AudioContext`, and sent the page `freeze`. Uncovering sent `resume`, to the same document, with its text and counters as they were and the `AudioContext` running. The video kept its place and stayed paused. `TrySuspend` is a request the webview may turn down, so the page is muted as well. Silence itself was not heard: the computer had no sound device.
+- **On a Mac** the page is hidden and its media suspended, and nothing freezes the page. Not yet tried on one.
+
 ## More time
 
 Extra time was first to be minutes of play, added to a limit. A child may be past a limit when it is given, after a while with no internet, so that adding 30 minutes could still leave none. What was played before and after has to be told apart inside one visit, and a bedtime has no minutes to add to. Time by the clock has none of these, is the same on every computer, and is what an adult says: until half past five. The price is that a child who leaves the computer loses it.

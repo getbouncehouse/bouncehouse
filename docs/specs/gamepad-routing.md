@@ -47,6 +47,7 @@ A pad in **pointer mode** is a mouse in the panes it is routed to: the left stic
 - **Must give each pane its own pointer**, which never leaves the pane and never moves the system's; pads pointing in one pane share its pointer.
 - **Must keep a pad connected and at rest in its pages while its left trigger is held** (rationale), and **must never show them that trigger**. A button still down when pointer mode ends stays up to pages until it is let go.
 - **Must hide a pad set to pointer mode from pages**, as though it were routed `off`. It keeps its route, still counts toward its pane for a new pad, and is in pointer mode again when it reconnects.
+- **Must keep every pad connected and at rest in a pane that is covered** (`docs/specs/family-data.md` -> "When time runs out"), and point on its cover instead. A button held as the cover comes is let go without a click, and one still down as it leaves stays up to the page until let go.
 - **Must release the button when no pad points in the pane any more.**
 - **Must cancel every drag the browser starts in a pane while a pad points there**, in every frame, before the page hears of it (rationale); the page gets plain moves in its place. The snapshot's `pointing` tells each frame.
 - **Must give the webview native input, never events a script makes** (rationale): a page sees trusted mouse events, in whichever frame is under the pointer.

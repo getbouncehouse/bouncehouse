@@ -26,7 +26,7 @@ pub use categories::{Category, Choice};
 pub use family::{FamilyLook, FamilyPerson, Hint, Joined, Membership};
 pub use blocked::{BlockedPage, KeptBlocked, Reason, UnsentBlocked};
 pub use history::{KeptVisit, UnsentVisit};
-pub use limits::{FamilyBedtime, FamilyLimit};
+pub use limits::{FamilyBedtime, FamilyLimit, TimeAsk};
 pub use rules::{Ask, FamilyActivity, FamilyBlock, FamilyRules, Favorite};
 pub use scope::{UrlScope, resolve};
 pub use titles::{MAX_TITLE_ID_BYTES, MAX_TITLE_NAME_CHARS, Title, check_title_id, normalize_title_name};
@@ -509,6 +509,13 @@ CREATE TABLE extra_time (
   given_ms INTEGER NOT NULL, until_ms INTEGER NOT NULL,
   CHECK (given_ms < until_ms)
 );
+CREATE TABLE time_ask (                   -- a child's last ask for more time that day
+  person_id INTEGER PRIMARY KEY REFERENCES person (id) ON DELETE CASCADE,
+  asked_ms INTEGER NOT NULL,
+  is_allowed INTEGER CHECK (is_allowed IN (0, 1)),  -- NULL: waiting
+  message TEXT,
+  said_by TEXT                            -- what the adult who answered is called
+);
 CREATE TABLE elsewhere (                  -- what the family's other computers counted in one day
   person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
   kind INTEGER NOT NULL CHECK (kind IN (1, 2, 3)),  -- as of a time_limit
@@ -519,7 +526,7 @@ CREATE INDEX elsewhere_person ON elsewhere (person_id);
 ";
 /// What `user_version` says of a store with these tables. Until 1.0 a store
 /// of any other version is not opened, and none is migrated.
-const VERSION: i64 = 7;
+const VERSION: i64 = 8;
 /// How many panes there are, numbered from 1 in the store.
 const PANES: i64 = 4;
 

@@ -7,7 +7,7 @@ const METHODS = [
   'setCard', 'removeChild', 'removeAdult', 'removeComputer', 'askToOpen', 'checkOpening', 'opening', 'takeVisits', 'takeBlocked', 'askForPage', 'star', 'readVisits', 'readBlocked',
   'childSites', 'childHours', 'childVisits', 'childBlocked', 'childFavorites', 'answerAsk', 'startPlayroom', 'setTimeZone',
   'rules', 'saveActivity', 'removeActivity', 'saveBlock', 'removeBlock',
-  'limits', 'saveLimit', 'saveBedtime', 'setWeekend', 'giveTime',
+  'limits', 'saveLimit', 'saveBedtime', 'setWeekend', 'giveTime', 'askForTime', 'answerTimeAsk',
 ] as const satisfies (keyof Family)[];
 const DAY = 24 * 60 * 60_000;
 
@@ -34,7 +34,7 @@ export class FamilyObject extends DurableObject<{ HISTORY_SECRET?: string }> {
   async call(method: Method, args: unknown[]): Promise<unknown> {
     if (!METHODS.includes(method)) throw new Error('No such method');
     const answer = (this.family[method] as (...args: unknown[]) => unknown).apply(this.family, args);
-    if (method === 'takeVisits' || method === 'takeBlocked' || method === 'askForPage') await this.planForgetting();
+    if (method === 'takeVisits' || method === 'takeBlocked' || method === 'askForPage' || method === 'askForTime') await this.planForgetting();
     return answer;
   }
   /** Deletes what is old though no computer of the family syncs any more. */

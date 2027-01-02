@@ -8,6 +8,7 @@ import { dateAt, type Zone } from './family-time.ts';
 import { Keys } from './history-key.ts';
 import { Asks, type Answer, type NewAsk, type SentAsk, type WaitingAsk } from './asks.ts';
 import { History, HISTORY_SCHEMA, type BlockedKey, type BlockedPages, type Counted, type DayHours, type Favorite, type SentBlocked, type SentVisit, type Sites, type VisitKey, type VisitsPage } from './history.ts';
+import { TimeAsks, TIME_ASKS_SCHEMA, type SentTimeAsk, type TimeAnswer, type WaitingTimeAsk } from './time-asks.ts';
 import { LimitBook, LIMITS_SCHEMA, type Amounts, type LimitOf, type Limits, type Nights } from './limits.ts';
 import { MODE, RuleBook, RULES_SCHEMA, type Mode, type NewActivity, type NewBlock, type Rules } from './rules.ts';
 
@@ -71,7 +72,7 @@ CREATE TABLE email_day (
 CREATE TABLE time_zone (
   from_ms INTEGER PRIMARY KEY, -- the first is 0
   name TEXT NOT NULL
-);${HISTORY_SCHEMA}${RULES_SCHEMA}${LIMITS_SCHEMA}`;
+);${HISTORY_SCHEMA}${RULES_SCHEMA}${LIMITS_SCHEMA}${TIME_ASKS_SCHEMA}`;
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -162,6 +163,7 @@ export interface Dates {
 export interface SentRules extends Rules, Limits {
   favorites: (Favorite & { personId: number })[];
   asks: SentAsk[];
+  timeAsks: SentTimeAsk[];
 }
 /** `unknown` is no computer of this family; `removed` is one an adult removed. */
 type NotJoined = { state: 'unknown' | 'removed' };
@@ -176,6 +178,7 @@ export class Family {
   private readonly book: RuleBook;
   private readonly limitBook: LimitBook;
   private readonly asks: Asks;
+  private readonly timeAsks: TimeAsks;
 
   constructor(
     private readonly storage: FamilyStorage,
@@ -189,6 +192,7 @@ export class Family {
     this.book = new RuleBook(rows, keys);
     this.limitBook = new LimitBook(rows, now, () => this.book.changed());
     this.asks = new Asks(rows, now, keys, this.history, this.book);
+    this.timeAsks = new TimeAsks(rows, now, keys, () => this.zones(), () => this.book.changed());
     this.exists = this.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'person'").length > 0;
   }
 
@@ -203,12 +207,13 @@ export class Family {
     });
   }
 
-  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[]; asks: WaitingAsk[] } & Time {
+  overview(adults: Adult[]): { people: Person[]; computers: Computer[]; requests: Request[]; asks: WaitingAsk[]; timeAsks: WaitingTimeAsk[] } & Time {
     const people = this.people(adults);
     this.sweep();
     return {
       people,
       asks: this.write(() => this.asks.waiting()),
+      timeAsks: this.write(() => this.timeAsks.waiting()),
       computers: this.rows('SELECT id, name, seen_ms FROM device WHERE removed_ms IS NULL ORDER BY id').map((row) => ({
         id: row.id as number,
         name: row.name as string,
@@ -279,6 +284,7 @@ export class Family {
         ...this.limitBook.all(),
         favorites: children.flatMap(({ id }) => this.history.favorites(id).map((favorite) => ({ personId: id, ...favorite }))),
         asks: this.asks.all(),
+        timeAsks: this.timeAsks.last(),
       };
       const time = this.time();
       const counted = this.history.counted(time.timeZones, dateAt(time.timeZones, time.nowMs), device.id);
@@ -316,6 +322,15 @@ export class Family {
       if (!child) return { state: 'gone' };
       const added = this.asks.add(ask);
       return added.state === 'ok' ? { state: 'ok', notify: added.notify ? { child: child.name, computer: device.name } : null } : added;
+    });
+  }
+
+  /** A child on this computer asks for more time. */
+  askForTime(tokenHash: string, personId: number): { state: 'ok'; notify: { child: string; computer: string } | null } | { state: 'gone' } | NotJoined {
+    return this.asDevice(tokenHash, (device) => {
+      const child = this.everyone().find((person) => person.id === personId && person.isChild);
+      if (!child) return { state: 'gone' };
+      return { state: 'ok', notify: this.timeAsks.add(personId).notify ? { child: child.name, computer: device.name } : null };
     });
   }
 
@@ -403,8 +418,21 @@ export class Family {
   setWeekend(days: number): void {
     this.write(() => this.limitBook.setWeekend(days));
   }
-  giveTime(personId: number, minutes: number): { untilMs: number } | 'gone' {
-    return this.write(() => this.limitBook.give(personId, minutes));
+  /** Time given unasked answers a child who waits, too. */
+  giveTime(personId: number, minutes: number, adultId: number): { untilMs: number } | 'gone' {
+    return this.write(() => {
+      const given = this.limitBook.give(personId, minutes);
+      if (given !== 'gone') this.timeAsks.allow(personId, this.personOf(adultId));
+      return given;
+    });
+  }
+  /** The first answer stands, so that two adults don't give twice. */
+  answerTimeAsk(id: number, answer: TimeAnswer, adultId: number): { untilMs: number | null } | 'gone' {
+    return this.write(() => {
+      if (!answer.yes) return this.timeAsks.refuse(id, answer.message, this.personOf(adultId)) === 'ok' ? { untilMs: null } : 'gone';
+      const child = this.timeAsks.whose(id);
+      return child === null ? 'gone' : this.giveTime(child, answer.minutes, adultId);
+    });
   }
 
   answerAsk(id: number, answer: Answer, adultId: number): 'ok' | 'gone' | 'full' | 'crowded' {
@@ -432,13 +460,14 @@ export class Family {
       this.write(() => {
         this.history.forget();
         this.asks.end();
+        this.timeAsks.end();
       });
   }
 
   /** When `forget` next has something to do. Null: never, as it stands. */
   forgetAt(): number | null {
     if (!this.exists) return null;
-    const due = [this.history.forgetAt(), this.asks.endsAt()].filter((at) => at !== null);
+    const due = [this.history.forgetAt(), this.asks.endsAt(), this.timeAsks.endsAt()].filter((at) => at !== null);
     return due.length ? Math.min(...due) : null;
   }
 

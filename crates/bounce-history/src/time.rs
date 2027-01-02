@@ -57,6 +57,11 @@ impl Zones {
         DateTime::from_timestamp_millis(ms).unwrap_or_default().with_timezone(&zone).date_naive()
     }
 
+    /// What the time zone is called where the family is at a moment.
+    pub fn name(&self, ms: i64) -> &'static str {
+        self.0[self.place(ms)].1.name()
+    }
+
     /// The family's date at a moment, as days since 1970-01-01.
     pub fn day(&self, ms: i64) -> i64 {
         self.date(ms).signed_duration_since(NaiveDate::default()).num_days()

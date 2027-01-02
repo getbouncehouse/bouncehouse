@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "cover",
+  "description": "What the page over a pane whose child is out of time may call, about that pane alone. Never list a pane here: a page could uncover itself.",
+  "webviews": ["cover-left", "cover-right", "cover-third", "cover-fourth"],
+  "permissions": ["allow-cover-page", "allow-cover-ask", "allow-cover-start", "allow-cover-leave"]
+}

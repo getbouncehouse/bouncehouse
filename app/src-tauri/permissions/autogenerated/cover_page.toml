@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cover-page"
+description = "Enables the cover_page command without any pre-configured scope."
+commands.allow = ["cover_page"]
+
+[[permission]]
+identifier = "deny-cover-page"
+description = "Denies the cover_page command without any pre-configured scope."
+commands.deny = ["cover_page"]

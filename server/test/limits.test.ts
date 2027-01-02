@@ -62,7 +62,7 @@ test('a limit is for every child or for one, and goes with its activity or its c
   });
   const gone = [
     one.saveLimit({ ...day, personId: dana }, null), one.saveLimit({ ...day, personId: 99 }, null),
-    one.saveLimit({ personId: null, kind: KIND.activity, activityId: 99 }, null), one.saveBedtime(dana, null), one.giveTime(dana, 15),
+    one.saveLimit({ personId: null, kind: KIND.activity, activityId: 99 }, null), one.saveBedtime(dana, null), one.giveTime(dana, 15, 1),
   ];
   expect(new Set(gone)).toEqual(new Set(['gone']));
   expect(sync(den, rules!.version).rules).toBeNull();
@@ -78,13 +78,13 @@ test('a limit is for every child or for one, and goes with its activity or its c
 test('time given is added to what has not ended, and is given again from now once it has', () => {
   const { one, clock, mia, leo } = family('2027-01-04T19:45:00-08:00');
   const now = clock.ms;
-  expect(one.giveTime(mia, 30)).toEqual({ untilMs: now + 30 * MINUTE });
+  expect(one.giveTime(mia, 30, 1)).toEqual({ untilMs: now + 30 * MINUTE });
   clock.ms += 20 * MINUTE;
-  expect(one.giveTime(mia, 30)).toEqual({ untilMs: now + HOUR });
+  expect(one.giveTime(mia, 30, 1)).toEqual({ untilMs: now + HOUR });
   expect(one.limits().extra).toEqual([{ personId: mia, givenMs: now + 20 * MINUTE, untilMs: now + HOUR }]);
   clock.ms = now + 2 * HOUR;
-  one.giveTime(leo, 60);
-  expect(one.giveTime(mia, 15)).toEqual({ untilMs: clock.ms + 15 * MINUTE });
+  one.giveTime(leo, 60, 1);
+  expect(one.giveTime(mia, 15, 1)).toEqual({ untilMs: clock.ms + 15 * MINUTE });
   expect(one.limits().extra).toMatchObject([{ personId: mia, givenMs: clock.ms }, { personId: leo }]);
 });
 
@@ -129,4 +129,49 @@ test('a computer that joined again hears what it counted before, as it kept none
   one.removeComputer(1);
   const { tokenHash } = join([dana, mia, leo]);
   expect(sync(tokenHash).counted).toMatchObject([{ personId: mia, dayMs: 30 * MINUTE }]);
+});
+
+test('one ask for more time waits at a time, the first answer stands, and it ends with the day', () => {
+  const { one, clock, sync, den, attic, mia, leo } = family('2027-01-04T19:45:00-08:00');
+  expect(one.askForTime(den, 99)).toEqual({ state: 'gone' });
+  const version = sync(attic).rules!.version;
+  expect(one.askForTime(den, mia)).toEqual({ state: 'ok', notify: { child: 'Mia', computer: 'PC' } });
+  // Pressed again, or on another computer, it is the same ask.
+  expect(one.askForTime(attic, mia)).toEqual({ state: 'ok', notify: null });
+  expect(sync(attic, version).rules!.timeAsks).toEqual([{ personId: mia, askedMs: clock.ms, isAllowed: null, message: null, saidBy: null }]);
+  const [first] = one.overview([]).timeAsks;
+  expect(one.answerTimeAsk(first!.id, { yes: false, message: 'Dinner first.' }, 1)).toEqual({ untilMs: null });
+  expect(one.answerTimeAsk(first!.id, { yes: true, minutes: 30 }, 1)).toBe('gone');
+  expect(sync(den).rules).toMatchObject({ extra: [], timeAsks: [{ isAllowed: false, message: 'Dinner first.', saidBy: 'Dana' }] });
+
+  // Another child's asks are their own; and time given unasked is a yes.
+  one.askForTime(den, leo);
+  one.askForTime(den, mia);
+  one.giveTime(mia, 15, 1);
+  expect(sync(den).rules).toMatchObject({ extra: [{ personId: mia }], timeAsks: [{ personId: mia, isAllowed: true, message: null, saidBy: 'Dana' }, { personId: leo, isAllowed: null }] });
+  one.askForTime(den, mia);
+  const waits = one.overview([]).timeAsks.find((ask) => ask.childId === mia)!;
+  expect(one.answerTimeAsk(waits.id, { yes: true, minutes: 30 }, 1)).toEqual({ untilMs: clock.ms + 45 * MINUTE });
+  // Three were emailed: the fourth stands without.
+  expect(one.askForTime(den, mia)).toEqual({ state: 'ok', notify: null });
+  expect(one.overview([]).timeAsks).toHaveLength(2);
+
+  const [late] = one.overview([]).timeAsks;
+  clock.ms = Date.parse('2027-01-05T00:00:00-08:00');
+  expect(one.answerTimeAsk(late!.id, { yes: true, minutes: 15 }, 1)).toBe('gone');
+  expect(one.overview([]).timeAsks).toEqual([]);
+  expect(one.forgetAt()).toBeNull();
+  expect(one.askForTime(den, mia)).toMatchObject({ notify: { child: 'Mia' } });
+  expect(one.forgetAt()).toBe(clock.ms + 24 * HOUR);
+});
+
+test('what an adult says to a child is sealed', () => {
+  const storage = nodeStorage();
+  const one = new Family(storage, () => Date.parse('2027-01-04T12:00:00Z'), 'a-test-secret');
+  const tokenHash = randomCode(32);
+  one.join({ tokenHash, name: 'PC', os: 'os', version: '1', adult: { id: 1, name: 'Dana' }, you: null, children: [], changed: [], known: [], timeZone: 'UTC' });
+  one.askForTime(tokenHash, one.addChild('Mia')!);
+  one.answerTimeAsk(one.overview([]).timeAsks[0]!.id, { yes: false, message: 'Dinner first.' }, 1);
+  const [row] = storage.sql.exec('SELECT message FROM time_ask').toArray();
+  expect(Buffer.from(row!.message as ArrayBuffer).toString('latin1')).not.toContain('Dinner');
 });

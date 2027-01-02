@@ -7,6 +7,7 @@ mod alert;
 mod blocked;
 #[cfg(windows)]
 mod controller_identity;
+mod cover;
 mod family;
 mod gamepad;
 mod history;
@@ -76,6 +77,7 @@ pub struct Shared {
     titles: titles::Titles,
     history: history::History,
     blocking: blocked::Blocking,
+    covers: cover::Covers,
     updates: updates::Updates,
     families: family::Families,
     /// What isn't working this run: one per code and pane.
@@ -112,6 +114,7 @@ impl Shared {
             titles: titles::Titles::default(),
             history: history::History::default(),
             blocking: blocked::Blocking::default(),
+            covers: cover::Covers::default(),
             updates: updates::Updates::default(),
             families: family::Families::default(),
             problems: Mutex::new(Vec::new()),
@@ -134,7 +137,8 @@ impl Shared {
 
     /// A pane's webview closed: its page counts no more time, and the
     /// toolbar shows no address for it until another page loads there.
-    fn page_gone(&self, pane: Pane) {
+    fn page_gone<R: Runtime>(&self, app: &AppHandle<R>, pane: Pane) {
+        cover::gone(app, self, pane);
         self.titles.page_left(&self.storage, pane);
         lock(&self.urls)[pane.index()].clear();
         blocked::left(self, pane);
@@ -249,18 +253,15 @@ pub(crate) fn notify_toolbar<R: Runtime>(app: &AppHandle<R>, shared: &Shared) {
 }
 
 /// Send each changed pane its whole snapshot.
+/// A covered one was sent its pads at rest, and hears again once it is uncovered.
 pub(crate) fn push_snapshots<R: Runtime>(app: &AppHandle<R>, shared: &Shared, changed: Changed) {
-    let snapshots: Vec<(Pane, String)> = {
-        let router = lock(&shared.router);
-        changed
-            .panes()
-            .filter_map(|pane| Some((pane, serde_json::to_string(&router.snapshot(pane)).ok()?)))
-            .collect()
-    };
-    for (pane, json) in snapshots {
-        if let Some(webview) = app.get_webview(pane.label()) {
-            let _ = webview.eval(format!("window.__bouncehousePads&&window.__bouncehousePads({json})"));
-        }
+    changed.panes().filter(|pane| !shared.covers.is_on(*pane)).for_each(|pane| push_snapshot(app, shared, pane));
+}
+
+fn push_snapshot<R: Runtime>(app: &AppHandle<R>, shared: &Shared, pane: Pane) {
+    let snapshot = serde_json::to_string(&lock(&shared.router).snapshot(pane));
+    if let (Some(webview), Ok(json)) = (app.get_webview(pane.label()), snapshot) {
+        let _ = webview.eval(format!("window.__bouncehousePads&&window.__bouncehousePads({json})"));
     }
 }
 
@@ -287,7 +288,7 @@ pub(crate) fn drive_pointers<R: Runtime>(app: &AppHandle<R>, shared: &Shared, re
         let show = input.is_some();
         let redraw = resend || show != *shown || !events.is_empty();
         *shown = show;
-        let Some(webview) = app.get_webview(pane.label()) else { continue };
+        let Some(webview) = cover::top(app, shared, pane) else { continue };
         if redraw {
             native::draw_pointer(&webview, pointer.at().filter(|_| show).map(|[x, y]| native::Arrow { x, y, held: pointer.held() }));
         }
@@ -452,7 +453,7 @@ fn change_split<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, split: Spl
             }
             lock(&shared.was_at)[pane.index()] = url;
         }
-        shared.page_gone(pane);
+        shared.page_gone(app, pane);
         shared.pane_opened(pane, false);
         shared.storage.pane_replaced(pane);
     }
@@ -706,9 +707,13 @@ async fn switch_person<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shar
 /// Ends what a pane is showing, and asks who is playing there.
 #[tauri::command]
 async fn leave_person<R: Runtime>(app: AppHandle<R>, shared: State<'_, Arc<Shared>>, pane: String) -> Result<(), String> {
-    let result = switch_pane(&app, &shared, parse_pane(&pane)?, None);
+    leave(&app, &shared, parse_pane(&pane)?)
+}
+
+fn leave<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane) -> Result<(), String> {
+    let result = switch_pane(app, shared, pane, None);
     shared.families.changed();
-    notify_toolbar(&app, &shared);
+    notify_toolbar(app, shared);
     result
 }
 
@@ -806,7 +811,7 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
         }
     };
     close()?;
-    shared.page_gone(pane);
+    shared.page_gone(app, pane);
     let switched = forced(&format!("profile-{pane}"))
         .and_then(|()| forced(&format!("pane-{pane}")))
         .and_then(|()| match webview_id {
@@ -826,13 +831,6 @@ fn switch_pane<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, pane: Pane,
     family::stop_opening(shared, pane);
     load_after_script(app, shared, pane, url);
     switched.map_err(|e| format!("that profile could not be opened: {e}"))
-}
-
-/// Hides the panes while the toolbar's page has the whole window for joining a family.
-fn cover_panes<R: Runtime>(app: &AppHandle<R>, cover: bool) {
-    for webview in Pane::ALL.into_iter().filter_map(|pane| app.get_webview(pane.label())) {
-        let _ = if cover { webview.hide() } else { webview.show() };
-    }
 }
 
 /// The people in the open panes of a window someone is at, each with the
@@ -908,7 +906,7 @@ fn replace_panes<R: Runtime>(app: &AppHandle<R>, shared: &Arc<Shared>, stale: im
             problems::log(&format!("panes: the {pane} pane did not close: {e}"));
         }
         lock(&shared.was_at)[pane.index()] = None;
-        shared.page_gone(pane);
+        shared.page_gone(app, pane);
         shared.pane_opened(pane, false);
         if split.shows(pane) {
             open_pane_or_temporary(&window, shared, pane);
@@ -983,8 +981,10 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
                 lock(&shared.opening)[pane.index()].take();
                 shared.titles.page_left(&shared.storage, pane);
             }
-            shared.page_at(pane, payload.url());
             let app = webview.app_handle();
+            if shared.page_at(pane, payload.url()) {
+                cover::soon(app, &shared);
+            }
             let changed = Changed::only(pane);
             push_snapshots(app, &shared, changed);
             notify_toolbar(app, &shared);
@@ -1033,6 +1033,7 @@ fn open_pane<R: Runtime>(window: &tauri::Window<R>, shared: &Arc<Shared>, pane: 
         }
         let shown = lock(&on_move.urls)[pane.index()].clone();
         if native::shows(&shown, url, loading) && on_move.page_at(pane, url) {
+            cover::soon(&app, &on_move);
             notify_toolbar(&app, &on_move);
         }
     });
@@ -1095,6 +1096,9 @@ fn apply_layout<R: Runtime>(window: &tauri::Window<R>, shared: &Shared) -> tauri
     place(TOOLBAR, layout.toolbar)?;
     for pane in Pane::ALL {
         place(pane.label(), layout.pane(pane))?;
+    }
+    for (label, rect) in cover::places(&layout) {
+        place(&label, rect)?;
     }
     place(SCREENS, layout.screens)?;
     Ok(())
@@ -1261,6 +1265,10 @@ pub fn run() {
         family::ask_for_page,
         family::read_blocked,
         blocked::blocked_page,
+        cover::cover_page,
+        cover::cover_ask,
+        cover::cover_start,
+        cover::cover_leave,
         start::start_page,
         start::open_activity,
         start::open_start,

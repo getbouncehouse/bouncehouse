@@ -141,6 +141,27 @@ pub struct Stop {
     pub at_ms: i64,
 }
 
+/// How long before play stops a child is warned.
+const WARN_MS: [i64; 2] = [60_000, 5 * 60_000];
+
+/// What a child was warned of in one pane.
+#[derive(Debug, Default)]
+pub struct Warnings(Vec<(i64, Reason, i64)>);
+
+impl Warnings {
+    /// How many minutes `person` has until `stop`, if they are to be warned of
+    /// it now: once as it comes near and once more in its last minute, each
+    /// again only after there was more time.
+    pub fn due(&mut self, person: i64, stop: Stop, now_ms: i64) -> Option<i64> {
+        let left = stop.at_ms - now_ms;
+        let level = WARN_MS.into_iter().find(|level| left <= *level);
+        let was = self.0.iter().position(|(who, reason, _)| (*who, *reason) == (person, stop.reason)).map(|i| self.0.swap_remove(i).2);
+        let level = level.filter(|_| left > 0)?;
+        self.0.push((person, stop.reason, was.map_or(level, |was| was.min(level))));
+        was.is_none_or(|was| level < was).then(|| (left + 59_999) / 60_000)
+    }
+}
+
 impl Limits {
     /// What first stops a child on a page that counts toward `on`, if they play
     /// on there without a break. With `None`, on a page that counts toward

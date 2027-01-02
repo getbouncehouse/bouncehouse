@@ -1,6 +1,6 @@
 # Family data
 
-> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied, and an adult's phone sets them and answers a child who asks. Limits are kept, synced and counted, and nothing stops a child or sets one from a phone's page yet (`## Future` -> "When time runs out", "Limits on an adult's phone").
+> - Families, joining and syncing people are built, on the server and on computers. Each computer records its children's history and sends it to the server, for the child and the family's adults to read. Each child's mode and rules are kept, synced and applied, and an adult's phone sets them and answers a child who asks. Limits are kept, synced and counted, and stop a child, who may ask for more time. No page on an adult's phone sets one or answers yet (`## Future` -> "Limits on an adult's phone").
 > - Owns what a family's computers and server store about its people, devices, rules, history and limits, and how that syncs. What else a computer stores is `docs/specs/app-storage.md` -> "Local store" and `docs/specs/titles.md` -> "Records".
 > - How an adult signs in is `docs/specs/accounts.md`. How saves sync is `docs/specs/app-storage.md` -> "Syncing entries".
 
@@ -539,6 +539,49 @@ An adult gives 15, 30 or 60 minutes.
 
 Source of truth: `give` in `server/worker/limits.ts`; `Limits` in `crates/bounce-limits/src/lib.rs`.
 
+### When time runs out
+
+A **cover** is a page of the app's own over a pane whose child is out of time. What is beneath stays as it was.
+
+- **Must warn in the child's own panes 5 minutes and 1 minute before**, for a bedtime too, and never take the keyboard from the page to do it.
+- **Must cover the pane, and never close or reload its page**: unsaved play is still there when time is given. While covered the page gets no input, controllers included (`docs/specs/gamepad-routing.md` -> "Pointer mode"), makes no sound and counts no time, toward its titles' limits too.
+- **Must freeze a covered page on Windows**, and silence it first, as a page may refuse to freeze (rationale). A video it was playing stays paused, where it was, until the child plays it.
+- **Must cover only what is out of time.** Another child's pane plays on, and a child out of candy may leave for veggies. Out of the day's time, or at bedtime, all of their panes are covered, the start page too.
+- **Must leave the toolbar working**, and decide again at once when the pane's address changes.
+- **Must say on the cover what ran out and when there is more**, and offer to ask for more time, to go to the start page when something there may still open, and to let someone else play.
+- **Must let a pad that is the pane's mouse press everything on the cover**, which the toolbar does not.
+- **Must apply a changed limit at the next sync**, and uncover a pane that has time again.
+- **Must let an app's own titles keep their limits on that computer** (`docs/specs/titles.md`). The stricter applies.
+- **Must uncover every pane if the history recorder stops**, as nothing counts time then (`docs/specs/startup.md` -> "Degraded start").
+
+Source of truth: `check` in `app/src-tauri/src/cover.rs`; `Warnings` in `crates/bounce-limits/src/lib.rs`; `silence` and `freeze` in `app/src-tauri/src/native.rs`; `showCover` in `app/src/coverview.ts`.
+
+### Asking for more time
+
+`POST /api/computer/time-asks` asks for a child, from a cover. Any adult answers with `POST /api/family/time-asks/:id`, how long or no, and the first answer stands.
+
+- **Must email every adult of the family when a child asks**, for the first 3 asks a day of each child. A later one is still listed by `GET /api/family`.
+- **Must let one ask wait at a time**, and end it with the family's day.
+- **Must take time given unasked as a yes** to an ask that waits.
+- **Must sync every 10 seconds while a child waits at a cover**, and show the answer there, with the adult's message under their name when it is no. The child may then ask again.
+
+```sql
+CREATE TABLE time_ask (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
+  asked_ms INTEGER NOT NULL,
+  is_allowed INTEGER CHECK (is_allowed IN (0, 1)),            -- NULL: waiting
+  key_id INTEGER REFERENCES history_key (id), message BLOB,   -- sealed
+  said_by INTEGER REFERENCES person (id) ON DELETE SET NULL,  -- the adult who answered
+  CHECK ((message IS NULL) = (key_id IS NULL))
+);
+CREATE UNIQUE INDEX time_ask_waiting ON time_ask (person_id) WHERE is_allowed IS NULL;
+```
+
+A computer has each child's last ask of the day, synced with the rules.
+
+Source of truth: `TimeAsks` in `server/worker/time-asks.ts`; `timeAskEmail` in `server/worker/family-emails.ts`; `ask_for_time` in `app/src-tauri/src/family/mod.rs`.
+
 ### Tables of limits
 
 | Call, from an adult's phone | What it does |
@@ -595,7 +638,7 @@ Source of truth: `LimitBook` in `server/worker/limits.ts`; `take` in `crates/bou
 **Scope: family-data** — in order. These are the direction, and change as each is designed.
 
 1. **Titles on any site**, with the retro player as their first user, and saves kept by site.
-2. **Limits**: stopping a child when time runs out, asking for more, and setting limits on a phone.
+2. **Limits on a phone**: setting them, and answering a child who asks for more.
 3. **Supervised sessions**, started from an adult's phone.
 4. **A yearly summary** of what each child played, made while its visits last.
 5. **The key to a child's history held by the family**, and not by us ("The family's own key").
@@ -637,42 +680,9 @@ Adults look mostly from a phone's browser, where a key is easily lost: Safari [d
 
 - **Must destroy the key when a family deletes its account.**
 
-### Limits that stop a child
-
-Ready to build. Until it is, limits are counted and nothing stops a child.
-
-- **Must let an app's own titles keep their limits on that computer** (`docs/specs/titles.md`) until "Titles on any site" is built. The stricter applies.
-
-#### When time runs out
-
-- **Must warn in the child's own panes 5 minutes and 1 minute before**, for a bedtime too.
-- **Must cover the pane, and never close or reload its page**: unsaved play is still there when time is given. The page gets no input, makes no sound and counts no time while covered.
-- **Must cover only what is out of time.** Another child's pane plays on, and a child out of candy may leave for veggies. Out of the day's time, or at bedtime, all of their panes are covered, the start page too.
-- **Must say on the cover what ran out and when there is more**, and offer to ask for more time, to go to the start page when something there may still open, and to let someone else play.
-- **Must let a pad that is the pane's mouse press everything on the cover**, which the toolbar does not.
-- **Must apply a changed limit at the next sync**, and uncover a pane that has time again.
-
-#### Asking for more time
-
-- **Must email the family's adults when a child asks for more**, each time, up to 3 times a day for each child. One ask waits at a time, and ends with the day.
-- **Must ask the server every 10 seconds while a child waits for an answer**, and show it, with the adult's message under their name when it is no.
-
-```sql
-CREATE TABLE time_ask (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  person_id INTEGER NOT NULL REFERENCES person (id) ON DELETE CASCADE,
-  asked_ms INTEGER NOT NULL,
-  is_allowed INTEGER CHECK (is_allowed IN (0, 1)),            -- NULL: waiting
-  key_id INTEGER REFERENCES history_key (id), message BLOB,   -- sealed
-  said_by INTEGER REFERENCES person (id) ON DELETE SET NULL,  -- the adult who answered
-  CHECK ((message IS NULL) = (key_id IS NULL))
-);
-CREATE UNIQUE INDEX time_ask_waiting ON time_ask (person_id) WHERE is_allowed IS NULL;
-```
-
 ### Limits on an adult's phone
 
-Ready to build: a page for each limit, bedtime, the weekend days, the mark of an activity, and giving time.
+Ready to build: a page for each limit, bedtime, the weekend days, the mark of an activity, giving time, and answering an ask.
 
 - **Must say on the phone until when extra time lasts.**
 

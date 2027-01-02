@@ -34,10 +34,21 @@ pub struct FamilyBedtime {
     pub weekend: Option<Night>,
 }
 
+/// A child's last ask for more time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimeAsk {
+    pub asked_ms: i64,
+    /// `None`: no adult has answered.
+    pub is_allowed: Option<bool>,
+    pub message: Option<String>,
+    /// What the adult who answered is called. `None`: none has, or they left.
+    pub said_by: Option<String>,
+}
+
 /// Takes the server's limits in place of those here. `here`: this computer's
 /// number for each child, by the family's. One for another child is for nobody here.
 pub(crate) fn take(conn: &Connection, rules: &FamilyRules, here: &HashMap<i64, i64>) -> Result<()> {
-    conn.execute_batch("DELETE FROM time_limit; DELETE FROM bedtime; DELETE FROM week; DELETE FROM extra_time;")?;
+    conn.execute_batch("DELETE FROM time_limit; DELETE FROM bedtime; DELETE FROM week; DELETE FROM extra_time; DELETE FROM time_ask;")?;
     let whose = |person: Option<i64>| match person {
         None => Some(None),
         Some(person) => here.get(&person).map(|here| Some(*here)),
@@ -62,10 +73,22 @@ pub(crate) fn take(conn: &Connection, rules: &FamilyRules, here: &HashMap<i64, i
         let Some(person) = here.get(person) else { continue };
         conn.execute("INSERT INTO extra_time (person_id, given_ms, until_ms) VALUES (?1, ?2, ?3)", [person, given_ms, until_ms])?;
     }
+    for (person, TimeAsk { asked_ms, is_allowed, message, said_by }) in &rules.time_asks {
+        let Some(person) = here.get(person) else { continue };
+        conn.execute("INSERT INTO time_ask (person_id, asked_ms, is_allowed, message, said_by) VALUES (?1, ?2, ?3, ?4, ?5)", params![person, asked_ms, is_allowed, message, said_by])?;
+    }
     Ok(())
 }
 
 impl Store {
+    /// What a child last asked for, if that was on the day it is at `now_ms`:
+    /// an ask ends with its day.
+    pub fn time_ask(&self, person: i64, zones: &Zones, now_ms: i64) -> Result<Option<TimeAsk>> {
+        let read = |r: &rusqlite::Row<'_>| Ok(TimeAsk { asked_ms: r.get(0)?, is_allowed: r.get(1)?, message: r.get(2)?, said_by: r.get(3)? });
+        let ask = self.conn.query_row("SELECT asked_ms, is_allowed, message, said_by FROM time_ask WHERE person_id = ?1", [person], read).optional()?;
+        Ok(ask.filter(|ask| zones.day(ask.asked_ms) == zones.day(now_ms)))
+    }
+
     /// Every limit that is about one person: none, for anyone but a child of the family.
     pub fn limits(&self, person: i64) -> Result<Limits> {
         if !is_child(&self.conn, person)? {
@@ -192,6 +215,7 @@ mod tests {
         assert_eq!(store.limits(mia).unwrap(), Limits { weekend: 0, ..Limits::default() });
         let limit = |person, kind, school_ms| FamilyLimit { person, kind, school_ms, weekend_ms: None };
         let extra = Extra { given_ms: 5, until_ms: 9 };
+        let asked = TimeAsk { asked_ms: NOON, is_allowed: Some(false), message: Some("Dinner first.".into()), said_by: Some("Dana".into()) };
         store
             .take_rules(&FamilyRules {
                 version: 2,
@@ -200,6 +224,7 @@ mod tests {
                 bedtimes: vec![FamilyBedtime { person: None, school: Some(NIGHT), weekend: None }, FamilyBedtime { person: Some(3), school: None, weekend: Some(NIGHT) }, FamilyBedtime { person: Some(9), school: None, weekend: None }],
                 weekend: 96,
                 extra: vec![(3, extra), (9, extra)],
+                time_asks: vec![(3, asked.clone()), (9, asked.clone())],
                 ..Default::default()
             })
             .unwrap();
@@ -214,6 +239,9 @@ mod tests {
         };
         assert_eq!(store.limits(sam).unwrap(), sams);
         assert_eq!(store.limits(dana).unwrap(), Limits::default());
+        // An ask ends with its day.
+        let ask = |person, at| store.time_ask(person, &utc(), at).unwrap();
+        assert_eq!((ask(sam, NOON + 11 * HOUR), ask(sam, NOON + 12 * HOUR), ask(mia, NOON)), (Some(asked), None, None));
         // The next rules are taken whole.
         store.take_rules(&FamilyRules { version: 3, weekend: 65, ..Default::default() }).unwrap();
         assert_eq!(store.limits(sam).unwrap(), Limits::default());

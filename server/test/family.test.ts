@@ -550,7 +550,7 @@ test('any adult says what the children may open, and the computer hears it once'
   expect((await pc.sync(familyId, [], 2)).body.rules).toBeNull();
   // A computer's copy also has the limits, and the children's favorites and asks.
   const limits = (await phone(dana, 'GET', '/api/family/limits')).body;
-  expect(body.rules).toEqual({ ...(await phone(dana, 'GET', '/api/family/rules')).body, ...limits, favorites: [], asks: [] });
+  expect(body.rules).toEqual({ ...(await phone(dana, 'GET', '/api/family/rules')).body, ...limits, favorites: [], asks: [], timeAsks: [] });
 
   for (const bad of [{ places: [] }, { places: ['a word'] }, { startUrl: 'javascript:alert(1)' }, { name: '' }, { children: 'all' }, { isCandy: 1 }])
     expect((await phone(dana, 'PUT', `/api/family/activities/${made.body.id}`, { ...activity, ...bad })).status).toBe(400);
@@ -637,6 +637,31 @@ test('every adult hears which site a child asks for, never the page, and any of 
   expect((await answer(dana, 1, { yes: false, message: 'After homework.' })).status).toBe(200);
   expect((await phone(dana, 'GET', '/api/family')).body.asks).toEqual([]);
   expect((await pc.sync(familyId)).body.rules.activities).toMatchObject([{ places: ['roblox.com/games'], children: [miaId] }]);
+});
+
+test('every adult hears that a child asks for more time, 3 times a day, and any of them answers', async () => {
+  const server = await start();
+  const { dana, pc, familyId, danaId, miaId } = await family(server);
+  const ask = (personId = miaId) => pc.send('POST', 'time-asks', { familyId, personId });
+  expect((await ask(danaId)).status).toBe(404);
+  const eve = await signedIn(server, 'eve@example.test');
+  const mails = () => server.mails.filter((mail) => mail.Subject.includes('asked for more time'));
+  const waiting = async () => (await phone(dana, 'GET', '/api/family')).body.timeAsks;
+  const answer = (id: number, body: unknown, browser = dana) => phone(browser, 'POST', `/api/family/time-asks/${id}`, body);
+  for (let n = 1; n <= 4; n++) {
+    expect((await ask()).status).toBe(200);
+    expect((await ask()).status).toBe(200);
+    expect(mails()).toHaveLength(Math.min(n, 3));
+    const [{ id, childId }] = await waiting();
+    expect(childId).toBe(miaId);
+    expect((await answer(id, { yes: true, minutes: 20 })).status).toBe(400);
+    expect((await answer(id, { yes: true, minutes: 15 }, eve)).status).toBeGreaterThanOrEqual(400);
+    expect((await answer(id, n === 4 ? { yes: true, minutes: 15 } : { yes: false, message: 'Dinner first.' })).status).toBe(200);
+    expect((await answer(id, { yes: false, message: null })).status).toBe(409);
+  }
+  expect(mails()[0]).toMatchObject({ Subject: expect.not.stringContaining('Mia'), TextBody: expect.stringContaining('Mia asked for more time') });
+  expect(await waiting()).toEqual([]);
+  expect((await pc.sync(familyId)).body.rules).toMatchObject({ extra: [{ personId: miaId }], timeAsks: [{ personId: miaId, isAllowed: true }] });
 });
 
 test('an adult reads what was blocked, and moves a child to Playroom with what they keep', async () => {

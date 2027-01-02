@@ -1,0 +1,20 @@
+@import './bubble.css';
+:root { color-scheme: light dark; font: 16px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif; --line: #8886; --accent: #c8401b; }
+body { margin: 0; }
+#cover { min-height: 100vh; box-sizing: border-box; display: grid; align-content: center; justify-items: center; gap: 12px; padding: 24px 16px; text-align: center; }
+#cover:not([data-ready]) { visibility: hidden; }
+#cover .picture { color: var(--accent); }
+#cover .picture svg { display: block; width: 52px; height: 52px; }
+#cover h1 { margin: 0; font-size: 26px; line-height: 1.2; overflow-wrap: anywhere; }
+#cover p { margin: 0; max-width: 36ch; }
+#cover p:empty, #cover [hidden] { display: none; }
+#cover .asked { display: grid; justify-items: center; margin-top: 4px; }
+#cover .state { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+#cover .state svg { flex: none; width: 20px; height: 20px; }
+#cover .bubble::before { left: calc(50% - 9px); }
+#cover .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 10px; max-width: 48ch; }
+#cover button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: inherit; font-weight: 600; padding: 9px 20px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: inherit; cursor: pointer; }
+#cover button:disabled { opacity: .6; cursor: default; }
+#cover button svg { flex: none; width: 20px; height: 20px; }
+#cover .ask:not([hidden]) { flex-basis: 100%; }
+#cover .ask:not(.plain) { border-color: var(--accent); background: var(--accent); color: #fff; }

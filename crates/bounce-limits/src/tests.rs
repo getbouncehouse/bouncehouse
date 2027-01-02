@@ -312,3 +312,19 @@ fn what_a_child_used_adds_up_by_kind() {
     }
     assert_eq!((Kind::from_number(1, Some(1)), Kind::from_number(3, None), Kind::from_number(4, None)), (None, None, None));
 }
+
+#[test]
+fn a_child_is_warned_twice_and_again_after_more_time() {
+    let mut warnings = Warnings::default();
+    let candy = Reason::Used(Kind::Candy);
+    let mut due = |person, reason, left_s: i64| warnings.due(person, Stop { reason, at_ms: 7_000_000 + left_s * 1_000 }, 7_000_000);
+    assert_eq!([301, 300, 299, 61, 60, 59, 1].map(|left| due(1, candy, left)), [None, Some(5), None, None, Some(1), None, None]);
+    // Going to a page with more time and back is no news, and more time of this kind is.
+    assert_eq!((due(1, Reason::Used(Kind::Day), 3_000), due(1, candy, 30)), (None, None));
+    assert_eq!((due(1, candy, 1_800), due(1, candy, 170)), (None, Some(3)));
+    // Nor is a child who stops playing, whose time then stands still.
+    assert_eq!((due(1, candy, 50), due(1, candy, 90), due(1, candy, 50)), (Some(1), None, None));
+    // Each of what may stop each child. Opened in its last minute, one is enough.
+    assert_eq!((due(1, Reason::Bedtime, 20), due(2, candy, 290), due(2, candy, 10)), (Some(1), Some(5), Some(1)));
+    assert_eq!(due(2, candy, 0), None);
+}
