@@ -185,6 +185,8 @@ pub struct About {
     /// Every block that covers it, by the family's numbers.
     pub blocks: Vec<i64>,
     pub message: Option<String>,
+    /// What the adult who wrote that is called.
+    pub said_by: Option<String>,
 }
 
 pub fn about<R: Runtime>(webview: &Webview<R>, shared: &Shared) -> Option<About> {
@@ -196,9 +198,9 @@ pub fn about<R: Runtime>(webview: &Webview<R>, shared: &Shared) -> Option<About>
     let activity = lock(&shared.blocking.panes)[pane.index()].activity;
     let directory = read(&shared.storage.directory);
     let (mode, rules) = directory.rules(pane)?;
-    let message = if let Answer::Blocked(block) = rules.decide(*mode, &site) { block.message.clone() } else { None };
+    let (message, said_by) = if let Answer::Blocked(block) = rules.decide(*mode, &site) { (block.message.clone(), block.said_by.clone()) } else { (None, None) };
     let blocks = rules.blocks_at(&site).iter().map(|block| block.id).collect();
-    Some(About { person, page: Page::blocked_at(&site)?, activity, blocks, message })
+    Some(About { person, page: Page::blocked_at(&site)?, activity, blocks, message, said_by })
 }
 
 /// What the blocked page tells the child.
@@ -207,6 +209,8 @@ pub fn about<R: Runtime>(webview: &Webview<R>, shared: &Shared) -> Option<About>
 pub struct Told {
     /// What an adult wrote with the block.
     message: Option<String>,
+    /// What that adult is called. None: they left the family.
+    said_by: Option<String>,
     /// Whether the child asked for it this week, and what became of that.
     asked: Option<Asked>,
 }
@@ -217,17 +221,19 @@ struct Asked {
     /// None: no adult has answered.
     is_allowed: Option<bool>,
     message: Option<String>,
+    said_by: Option<String>,
 }
 
 /// What a pane's blocked page tells of the page it is about.
 #[tauri::command]
 pub fn blocked_page<R: Runtime>(webview: Webview<R>, shared: tauri::State<'_, Arc<Shared>>) -> Option<Told> {
-    let About { page, message, .. } = about(&webview, &shared)?;
+    let About { page, message, said_by, .. } = about(&webview, &shared)?;
     let since_ms = shared.storage.time.now().moment_ms - crate::history::ASKS_KEPT_MS;
     let directory = read(&shared.storage.directory);
     let asks = &directory.wishes(Pane::from_label(webview.label())?)?.asks;
     let asked = asks.iter().find(|ask| ask.page == page && ask.asked_ms > since_ms);
-    Some(Told { message, asked: asked.map(|ask| Asked { is_allowed: ask.is_allowed, message: ask.message.clone() }) })
+    let asked = asked.map(|ask| Asked { is_allowed: ask.is_allowed, message: ask.message.clone(), said_by: ask.said_by.clone() });
+    Some(Told { message, said_by, asked })
 }
 
 #[cfg(test)]

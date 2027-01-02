@@ -1,3 +1,4 @@
+@import './bubble.css';
 :has(> #start:not(:empty)) { height: 100dvh; display: flex; flex-direction: column; }
 #start:empty { display: none; }
 #start { flex: none; box-sizing: border-box; max-height: 75dvh; overflow: auto; display: grid; align-content: start; gap: 16px; padding: 20px; background: light-dark(#f6f5f2,#191b21); color: light-dark(#242832,#f3f4f9); font-size: 16px; }
@@ -5,8 +6,9 @@
 #start h2 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 15px; }
 #start p { margin: 0; overflow-wrap: anywhere; }
 .answers { display: grid; gap: 4px; }
-.answers p { display: flex; align-items: flex-start; gap: 8px; }
+.answers > p, .answer { display: flex; align-items: flex-start; gap: 8px; }
 #start .line-icon { flex: none; width: 20px; height: 20px; }
+#start .bubble { margin: 9px 0 4px; }
 .answers .line-icon { margin-top: 2px; }
 .answers a { color: inherit; font-weight: 650; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 10px; }

@@ -43,12 +43,12 @@ test('a computer gets every rule when its version is another, and none when it i
   const { one, sync, mia, leo } = family();
   expect(sync(0).rules).toBeNull();
   const id = one.saveActivity(null, { ...poki, places: ['poki.com', 'games.example', 'poki.com'], children: [mia] }) as number;
-  const block = one.saveBlock({ personId: null, place: 'roblox.com', message: 'Ask me first.' }) as number;
+  const block = one.saveBlock({ personId: null, place: 'roblox.com', message: 'Ask me first.' }, 1) as number;
   const { rules } = sync(0);
   expect(rules).toEqual({
     version: 2,
     activities: [{ id, name: 'Poki', startUrl: 'https://poki.com/en', places: ['games.example', 'poki.com'], children: [mia] }],
-    blocks: [{ id: block, personId: null, place: 'roblox.com', message: 'Ask me first.' }],
+    blocks: [{ id: block, personId: null, place: 'roblox.com', message: 'Ask me first.', saidBy: 'Dana' }],
     favorites: [],
     asks: [],
   });
@@ -67,10 +67,10 @@ test('a computer gets every rule when its version is another, and none when it i
 test('a place is blocked once for a child and once for every child', () => {
   const { one, mia, leo } = family();
   const block = { place: 'roblox.com', message: null };
-  const first = one.saveBlock({ ...block, personId: mia });
-  expect(one.saveBlock({ ...block, personId: mia, message: 'No.' })).toBe(first);
-  const ids = [first, one.saveBlock({ ...block, personId: null }), one.saveBlock({ ...block, personId: leo })];
-  expect(one.saveBlock({ ...block, personId: null, message: 'Not yet.' })).toBe(ids[1]);
+  const first = one.saveBlock({ ...block, personId: mia }, 1);
+  expect(one.saveBlock({ ...block, personId: mia, message: 'No.' }, 1)).toBe(first);
+  const ids = [first, one.saveBlock({ ...block, personId: null }, 1), one.saveBlock({ ...block, personId: leo }, 1)];
+  expect(one.saveBlock({ ...block, personId: null, message: 'Not yet.' }, 1)).toBe(ids[1]);
   expect(new Set(ids).size).toBe(3);
   expect(one.rules().blocks.map(({ id, message }) => [id, message])).toEqual([[ids[0], 'No.'], [ids[1], 'Not yet.'], [ids[2], null]]);
 });
@@ -79,13 +79,13 @@ test('a rule is only for children the family has, and an activity outlives its l
   const { one, dana, mia, leo } = family();
   for (const child of [dana, 99]) {
     expect(one.saveActivity(null, { ...poki, children: [mia, child] })).toBe('gone');
-    expect(one.saveBlock({ personId: child, place: 'poki.com', message: null })).toBe('gone');
+    expect(one.saveBlock({ personId: child, place: 'poki.com', message: null }, 1)).toBe('gone');
   }
   expect(one.saveActivity(99, poki)).toBe('gone');
   expect(one.rules()).toEqual({ version: 0, activities: [], blocks: [] });
   one.saveActivity(null, { ...poki, children: [mia] });
-  one.saveBlock({ personId: mia, place: 'roblox.com', message: null });
-  one.saveBlock({ personId: leo, place: 'roblox.com', message: null });
+  one.saveBlock({ personId: mia, place: 'roblox.com', message: null }, 1);
+  one.saveBlock({ personId: leo, place: 'roblox.com', message: null }, 1);
   one.removeChild(mia);
   expect(one.rules()).toMatchObject({ activities: [{ children: [] }], blocks: [{ personId: leo }] });
 });
@@ -100,7 +100,7 @@ test('a family can only have so many activities', () => {
 test('nothing stored says what a child may open', () => {
   const { one, storage } = family();
   one.saveActivity(null, { ...poki, name: 'Poki games' });
-  one.saveBlock({ personId: null, place: 'poki.com/en', message: 'Not poki today' });
+  one.saveBlock({ personId: null, place: 'poki.com/en', message: 'Not poki today' }, 1);
   for (const table of ['activity', 'activity_place', 'activity_for', 'block', 'rules'])
     for (const row of storage.sql.exec(`SELECT * FROM ${table}`).toArray())
       for (const value of Object.values(row))
@@ -133,7 +133,7 @@ function asked(mode: 1 | 2, from: 'activity' | 'nowhere', blocks: [place: string
   const token = Buffer.from(tokenHash).toString('base64url');
   one.edit(mia, { mode });
   const activityId = from === 'activity' ? (one.saveActivity(null, poki) as number) : null;
-  const blockIds = blocks.map(([place, isOwn]) => one.saveBlock({ personId: isOwn ? mia : null, place, message: null }) as number);
+  const blockIds = blocks.map(([place, isOwn]) => one.saveBlock({ personId: isOwn ? mia : null, place, message: null }, 1) as number);
   const ask = (url: string) => one.askForPage(token, { personId: mia, site: 'a.example', url, activityId, blockIds });
   expect(ask('https://a.example/x/y?b=2&a=1').state).toBe('ok');
   const asks = () => one.overview([]).asks;
@@ -148,24 +148,24 @@ const yes = { yes: true as const, alone: false, place: null, also: [], everyone:
 test('a yes with no blocks adds the place to an activity named after the site, or to the one the child was in if the adult says so', () => {
   const shared = asked(MODE.playroom, 'activity', []);
   expect(shared.asks()).toMatchObject([{ childId: shared.mia, url: 'https://a.example/x/y?b=2&a=1', activity: { name: 'Poki', isOwn: false }, blocks: [], lately: [] }]);
-  expect(shared.one.answerAsk(1, { ...yes, place: 'a.example', also: ['login.example'], join: true })).toBe('ok');
+  expect(shared.one.answerAsk(1, { ...yes, place: 'a.example', also: ['login.example'], join: true }, 1)).toBe('ok');
   expect(shared.rules().activities).toEqual([{ name: 'Poki', places: ['a.example', 'login.example', 'poki.com'], children: null }]);
   expect(shared.asks()).toEqual([]);
-  expect(shared.one.answerAsk(1, { yes: false, message: null })).toBe('gone');
+  expect(shared.one.answerAsk(1, { yes: false, message: null }, 1)).toBe('gone');
   for (const everyone of [false, true]) {
     for (const from of ['nowhere', 'activity'] as const) {
       const apart = asked(MODE.playroom, from, []);
-      apart.one.answerAsk(1, { ...yes, everyone });
+      apart.one.answerAsk(1, { ...yes, everyone }, 1);
       const made = { name: 'a.example', places: ['a.example/x/y?a=1&b=2'], children: everyone ? null : [apart.mia] };
       const poki = { name: 'Poki', places: ['poki.com'], children: null };
       expect(apart.rules().activities).toEqual(from === 'activity' ? [poki, made] : [made]);
       // Another page of the site shares its tile.
       apart.ask('https://a.example/z');
-      apart.one.answerAsk(2, { ...yes, everyone });
+      apart.one.answerAsk(2, { ...yes, everyone }, 1);
       expect(apart.rules().activities.at(-1)).toEqual({ ...made, places: [...made.places, 'a.example/z'] });
       // For other children it doesn't, or they would get pages the adult allowed only to some.
       apart.ask('https://a.example/w');
-      apart.one.answerAsk(3, { ...yes, everyone: !everyone });
+      apart.one.answerAsk(3, { ...yes, everyone: !everyone }, 1);
       expect(apart.rules().activities.at(-1)).toEqual({ name: 'a.example', places: ['a.example/w'], children: everyone ? [apart.mia] : null });
     }
   }
@@ -175,13 +175,13 @@ test('a yes with no blocks adds the place to an activity named after the site, o
 test('a yes to this page alone gives the child an activity with it, and only their own block on it goes', () => {
   for (const mode of [MODE.playroom, MODE.adventure]) {
     const { one, ask, rules, mia } = asked(mode, 'activity', [['a.example', false], ['a.example/x/y?a=1&b=2', true], ['a.example/x/y?a=1&b=2', false], ['a.example/x', true]]);
-    expect(one.answerAsk(1, { ...yes, alone: true })).toBe('ok');
+    expect(one.answerAsk(1, { ...yes, alone: true }, 1)).toBe('ok');
     const own = { name: 'a.example', places: ['a.example/x/y?a=1&b=2'], children: [mia] };
     // The activity everyone has is as it was.
     expect(rules()).toEqual({ activities: [{ name: 'Poki', places: ['poki.com'], children: null }, own], blocks: ['a.example', 'a.example/x/y?a=1&b=2', 'a.example/x'] });
     // Another page of the site shares its tile.
     ask('https://a.example/z');
-    one.answerAsk(2, { ...yes, alone: true });
+    one.answerAsk(2, { ...yes, alone: true }, 1);
     expect(rules().activities[1]).toEqual({ ...own, places: ['a.example/x/y?a=1&b=2', 'a.example/z'] });
   }
 });
@@ -191,36 +191,36 @@ test('a yes never fills an activity past what its form can save', () => {
   const { one, asks, ask, rules, mia } = asked(MODE.playroom, 'activity', []);
   const site = { name: 'a.example', startUrl: 'https://a.example/', places, children: [mia] };
   one.saveActivity(null, site);
-  one.answerAsk(1, yes);
+  one.answerAsk(1, yes, 1);
   // The last that fits, then another tile.
   expect(rules().activities.map((one) => one.places.length)).toEqual([1, MOST_PLACES]);
   ask('https://a.example/z');
-  one.answerAsk(2, yes);
+  one.answerAsk(2, yes, 1);
   expect(rules().activities.map((one) => one.places.length)).toEqual([1, MOST_PLACES, 1]);
   // Where the child was is the adult's own pick, so it says so, and the ask waits.
   one.saveActivity(1, { ...poki, places: [...places, 'poki.com'] });
   ask('https://a.example/w');
-  expect(one.answerAsk(3, { ...yes, join: true })).toBe('crowded');
+  expect(one.answerAsk(3, { ...yes, join: true }, 1)).toBe('crowded');
   expect(asks()).toHaveLength(1);
-  expect(one.answerAsk(3, yes)).toBe('ok');
+  expect(one.answerAsk(3, yes, 1)).toBe('ok');
 });
 
 test('a yes to this page names it past a block the ask never heard of', () => {
   const { one, asks, rules, mia } = asked(MODE.adventure, 'nowhere', [['a.example', false]]);
   one.removeBlock(one.rules().blocks[0]!.id);
-  one.saveBlock({ personId: null, place: 'a.example/x', message: null });
+  one.saveBlock({ personId: null, place: 'a.example/x', message: null }, 1);
   expect(asks()[0]!.blocks).toEqual([]);
-  expect(one.answerAsk(1, { ...yes, alone: true })).toBe('ok');
+  expect(one.answerAsk(1, { ...yes, alone: true }, 1)).toBe('ok');
   expect(rules()).toEqual({ activities: [{ name: 'a.example', places: ['a.example/x/y?a=1&b=2'], children: [mia] }], blocks: ['a.example/x'] });
 });
 
 test('a yes that removes the blocks removes them all, and in Playroom an activity names the place', () => {
   const blocks: [string, boolean][] = [['a.example', false], ['a.example/x', true], ['a.example/x', false]];
   const adventure = asked(MODE.adventure, 'nowhere', blocks);
-  expect(adventure.one.answerAsk(1, yes)).toBe('ok');
+  expect(adventure.one.answerAsk(1, yes, 1)).toBe('ok');
   expect(adventure.rules()).toEqual({ activities: [], blocks: [] });
   const playroom = asked(MODE.playroom, 'nowhere', blocks);
-  expect(playroom.one.answerAsk(1, { ...yes, place: 'a.example/x' })).toBe('ok');
+  expect(playroom.one.answerAsk(1, { ...yes, place: 'a.example/x' }, 1)).toBe('ok');
   expect(playroom.rules()).toEqual({ activities: [{ name: 'a.example', places: ['a.example/x'], children: [playroom.mia] }], blocks: [] });
 });
 
@@ -234,7 +234,7 @@ test('a no changes no rule, and an ask comes with what else no activity has', ()
   ]);
   expect(asks()[0]!.lately).toEqual(['accounts.google.com']);
 
-  expect(one.answerAsk(1, { yes: false, message: 'Not today.' })).toBe('ok');
+  expect(one.answerAsk(1, { yes: false, message: 'Not today.' }, 1)).toBe('ok');
   expect(sync(0).rules).toMatchObject({ asks: [{ personId: mia, url: 'https://a.example/x/y?b=2&a=1', isAllowed: false, message: 'Not today.' }] });
   expect(rules().activities).toEqual([]);
   // Newest first, with what it was.
@@ -267,4 +267,30 @@ test('a child stars pages, and every computer takes them as it does a rule', () 
   expect([star(500), star(2)]).toEqual(['full', 'ok']);
   // An adult sees them as the child moves to Playroom.
   expect(one.childFavorites(mia)).toHaveLength(MOST_FAVORITES);
+});
+
+test('a child’s computer hears who wrote each message, by what they are called now', () => {
+  const { one, sync, tokenHash, dana, mia } = family();
+  one.people([{ id: 1, name: 'Dana' }, { id: 2, name: 'Alex' }]);
+  const block = { personId: null, place: 'roblox.com', message: 'Not on school nights.' };
+  one.saveBlock(block, 1);
+  one.askForPage(tokenHash, { personId: mia, site: 'roblox.com', url: 'https://roblox.com/', activityId: null, blockIds: [] });
+  const said = () => {
+    const { blocks, asks } = sync(-1).rules!;
+    return [blocks[0]!.saidBy, asks[0]!.saidBy];
+  };
+  expect(said()).toEqual(['Dana', null]);
+  one.answerAsk(sync(-1).rules!.asks[0]!.id, { yes: false, message: 'After homework.' }, 2);
+  // Saving the same words doesn't make them another adult's. New words do.
+  one.saveBlock(block, 2);
+  expect(said()).toEqual(['Dana', 'Alex']);
+  const { version } = sync(-1).rules!;
+  one.edit(dana, { name: 'Mommy' });
+  expect(sync(version).rules!.blocks[0]!.saidBy).toBe('Mommy');
+  one.saveBlock({ ...block, message: 'Ask me on Saturday.' }, 2);
+  expect(said()).toEqual(['Alex', 'Alex']);
+  const before = sync(-1).rules!.version;
+  one.removeAdult(2);
+  expect(sync(before).rules!.version).toBeGreaterThan(before);
+  expect(said()).toEqual([null, null]);
 });

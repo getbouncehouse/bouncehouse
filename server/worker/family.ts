@@ -241,6 +241,8 @@ export class Family {
         for (const child of join.children) this.addPerson(child, null);
         for (const { id, name, avatar, color } of join.changed)
           this.rows('UPDATE person SET nickname = ?, avatar = ?, color = ?, last_changed_ms = ? WHERE id = ?', name, avatar, color, this.now(), id);
+        // The rules say who wrote a message, by name.
+        if (join.changed.length) this.book.changed();
         deviceId = this.rows(
           'INSERT INTO device (token_hash, name, os, app_version, seen_ms) VALUES (?, ?, ?, ?, ?) RETURNING id',
           buffer(join.tokenHash), join.name, join.os, join.version, this.hour(),
@@ -370,15 +372,16 @@ export class Family {
   removeActivity(id: number): boolean {
     return this.write(() => this.book.removeActivity(id));
   }
-  saveBlock(block: NewBlock): number | 'gone' | 'full' {
-    return this.write(() => this.book.saveBlock(block));
+  /** `adultId`: who blocks it, by their number in Postgres. */
+  saveBlock(block: NewBlock, adultId: number): number | 'gone' | 'full' {
+    return this.write(() => this.book.saveBlock(block, this.personOf(adultId)));
   }
   removeBlock(id: number): boolean {
     return this.write(() => this.book.removeBlock(id));
   }
 
-  answerAsk(id: number, answer: Answer): 'ok' | 'gone' | 'full' | 'crowded' {
-    return this.write(() => this.asks.answer(id, answer));
+  answerAsk(id: number, answer: Answer, adultId: number): 'ok' | 'gone' | 'full' | 'crowded' {
+    return this.write(() => this.asks.answer(id, answer, this.personOf(adultId)));
   }
   /** Moves a child to Playroom, with the activities an adult kept for them: all of it or none. */
   startPlayroom(childId: number, activities: NewActivity[]): 'ok' | 'gone' | 'full' {
@@ -499,6 +502,8 @@ export class Family {
         'UPDATE person SET nickname = ?, kid_safe = ?, mode = ? WHERE id = ?',
         change.name ?? person.name, Number(change.kidSafe ?? person.kidSafe), change.mode ?? person.mode, id,
       );
+      // The rules say who wrote a message, by name.
+      if (!person.isChild) this.book.changed();
       return true;
     });
   }
@@ -526,7 +531,9 @@ export class Family {
   removeAdult(adultId: number): boolean {
     return this.write(() => {
       this.rows('INSERT INTO removed_adult (id) VALUES (?) ON CONFLICT DO NOTHING', adultId);
-      return this.rows('DELETE FROM person WHERE adult_id = ? RETURNING id', adultId).length > 0;
+      if (!this.rows('DELETE FROM person WHERE adult_id = ? RETURNING id', adultId).length) return false;
+      this.book.changed();
+      return true;
     });
   }
 
@@ -648,6 +655,9 @@ export class Family {
     return this.rows('SELECT 1 FROM person WHERE id = ? AND is_child = 1', id).length > 0;
   }
 
+  private personOf(adultId: number): number | null {
+    return (this.rows('SELECT id FROM person WHERE adult_id = ?', adultId)[0]?.id as number | undefined) ?? null;
+  }
   private isRemoved(adultId: number) {
     return this.rows('SELECT 1 FROM removed_adult WHERE id = ?', adultId).length > 0;
   }

@@ -46,6 +46,8 @@ struct Answered {
     site: String,
     is_allowed: bool,
     message: Option<String>,
+    /// What the adult who answered is called. None: they left the family.
+    said_by: Option<String>,
 }
 
 /// The pane whose start page is calling. None: another page is.
@@ -81,7 +83,7 @@ fn answers(asks: &[Ask], now_ms: i64) -> Vec<Answered> {
     let mut seen = std::collections::HashSet::new();
     asks.iter()
         .filter(|ask| ask.asked_ms > now_ms - history::ASKS_KEPT_MS && seen.insert(&ask.page.url))
-        .filter_map(|ask| Some(Answered { url: ask.page.url.clone()?, site: ask.page.site.clone(), is_allowed: ask.is_allowed?, message: ask.message.clone() }))
+        .filter_map(|ask| Some(Answered { url: ask.page.url.clone()?, site: ask.page.site.clone(), is_allowed: ask.is_allowed?, message: ask.message.clone(), said_by: ask.said_by.clone() }))
         .collect()
 }
 
@@ -137,7 +139,7 @@ mod tests {
     #[test]
     fn a_page_shows_its_last_answer_for_a_week() {
         let day = 86_400_000;
-        let ask = |id: i64, page: &str, asked_ms: i64, is_allowed: Option<bool>| Ask { id, page: Page { site: "a.example".into(), url: Some(page.into()) }, asked_ms, is_allowed, message: None };
+        let ask = |id: i64, page: &str, asked_ms: i64, is_allowed: Option<bool>| Ask { id, page: Page { site: "a.example".into(), url: Some(page.into()) }, asked_ms, is_allowed, message: None, said_by: None };
         let asks = [ask(5, "a", 9 * day, None), ask(4, "b", 9 * day, Some(true)), ask(3, "b", 8 * day, Some(false)), ask(2, "a", 8 * day, Some(false)), ask(1, "c", 2 * day, Some(false))];
         let said: Vec<_> = answers(&asks, 9 * day + 1).into_iter().map(|a| (a.url, a.is_allowed)).collect();
         assert_eq!(said, [("b".to_string(), true)]);

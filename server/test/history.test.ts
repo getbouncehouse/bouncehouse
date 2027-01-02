@@ -151,7 +151,7 @@ test('a sealed value opens only as what it is, and a digest tells kinds and fami
 
 test('a blocked page is kept once, as many times as it was, and is forgotten as a visit is', () => {
   const { one, clock, storage, tokenHash, you, mia, count } = family();
-  const block = one.saveBlock({ personId: null, place: 'roblox.com', message: null }) as number;
+  const block = one.saveBlock({ personId: null, place: 'roblox.com', message: null }, 1) as number;
   const blocked = (id: number, change: Partial<SentBlocked> = {}): SentBlocked => ({
     id, personId: mia, blockedMs: clock.ms - 1_000, site: 'roblox.com', url: 'https://roblox.com/', activityId: null, reason: REASON.block, blockId: block, times: 2, ...change,
   });
@@ -176,7 +176,7 @@ test('a blocked page is kept once, as many times as it was, and is forgotten as 
 
 test('a child has ten pages waiting at most, each once, for a week', () => {
   const { one, clock, storage, tokenHash, you, mia, leo, count } = family();
-  const blocks = ['a.example', 'a.example/1'].map((place) => one.saveBlock({ personId: null, place, message: null }) as number);
+  const blocks = ['a.example', 'a.example/1'].map((place) => one.saveBlock({ personId: null, place, message: null }, 1) as number);
   const ask = (n: number, change: Partial<NewAsk> = {}) =>
     one.askForPage(tokenHash, { personId: mia, site: 'a.example', url: `https://a.example/${n}`, activityId: null, blockIds: blocks, ...change }).state;
   const notify = (personId: number) => { const answer = one.askForPage(tokenHash, { personId, site: 'a.example', url: 'https://a.example/new', activityId: null, blockIds: [] }); return answer.state === 'ok' && answer.notify; };

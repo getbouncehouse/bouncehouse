@@ -164,7 +164,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let people = vec![person(21, false), person(22, true)];
         store.join(&Joined { membership: Membership { family: 1, device: 1 }, people, keep: vec![], zones: vec![(0, "UTC".into())] }).unwrap();
-        store.take_rules(&FamilyRules { version: 1, activities: vec![], blocks: vec![FamilyBlock { id: 7, person: None, place: "roblox.com".into(), message: None }], ..Default::default() }).unwrap();
+        store.take_rules(&FamilyRules { version: 1, activities: vec![], blocks: vec![FamilyBlock { id: 7, person: None, place: "roblox.com".into(), message: None, said_by: None }], ..Default::default() }).unwrap();
         let ids = store.people().unwrap().iter().map(|p| p.id).collect::<Vec<_>>().try_into().unwrap();
         (store, ids)
     }

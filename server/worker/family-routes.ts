@@ -705,12 +705,15 @@ export function familyRoutes(services: (c: Context) => FamilyServices) {
   app.post('/api/family/activities', async (c) => saved(c, await familyOf(c, await member(c)).saveActivity(null, activity(await body(c)))));
   app.put('/api/family/activities/:id', async (c) => saved(c, await familyOf(c, await member(c)).saveActivity(id(c), activity(await body(c)))));
   app.delete('/api/family/activities/:id', async (c) => done(c, await familyOf(c, await member(c)).removeActivity(id(c))));
-  app.put('/api/family/blocks', async (c) => saved(c, await familyOf(c, await member(c)).saveBlock(block(await body(c)))));
+  app.put('/api/family/blocks', async (c) => {
+    const you = await member(c);
+    return saved(c, await familyOf(c, you).saveBlock(block(await body(c)), you.id));
+  });
   app.delete('/api/family/blocks/:id', async (c) => done(c, await familyOf(c, await member(c)).removeBlock(id(c))));
 
   app.post('/api/family/asks/:id', async (c) => {
-    const family = familyOf(c, await member(c));
-    const answer = await family.answerAsk(id(c), askAnswer(await body(c)));
+    const you = await member(c);
+    const answer = await familyOf(c, you).answerAsk(id(c), askAnswer(await body(c)), you.id);
     if (answer === 'gone') throw new Refused(409, 'That has been answered, or it ended.', 'gone');
     if (answer === 'crowded') throw new Refused(409, 'That activity has as many places as it can. Put this in one of its own.', 'full');
     if (answer === 'full') throw new Refused(409, 'That’s as many activities as a family can have. Remove one first.', 'full');

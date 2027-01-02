@@ -38,15 +38,17 @@ export function blockedHtml(search: string): string {
   const ask = canAsk ? `<button type="button" class="ask">${icon('ask')}<span>Ask a grown-up</span></button>` : '';
   const home = canAsk ? `<a class="home" href="padtest.html">${HOME_ICON}${HOME}</a>` : '';
   const again = why === 'unchecked' && site ? `<a class="again" href="${escape(site.href)}">${icon('again')}Try again</a>` : '';
-  return `<div class="picture ${picture}">${icon(picture)}</div><div class="says" role="status"><h1>${escape(title)}</h1><p class="body">${escape(body)}</p><blockquote hidden></blockquote><p class="note"></p></div><p class="actions">${ask}${again}${home}<button type="button" class="back">${icon('back')}Go back</button></p><p class="wrong" role="alert"></p>`;
+  return `<div class="picture ${picture}">${icon(picture)}</div><div class="says" role="status"><h1>${escape(title)}</h1><p class="body">${escape(body)}</p><div class="said answer" hidden><blockquote class="bubble"></blockquote></div><div class="said block" hidden><p></p><blockquote class="bubble"></blockquote></div></div><p class="actions">${ask}${again}${home}<button type="button" class="back">${icon('back')}Go back</button></p><p class="wrong" role="alert"></p>`;
 }
 
 /** What the app tells of the page that was blocked. */
 export interface Told {
   /** What an adult wrote with the block. */
   message: string | null;
+  /** What the adult who wrote it is called. Null: they left the family. */
+  saidBy: string | null;
   /** Whether the child asked for it this week. A null `isAllowed`: no adult has answered. */
-  asked: { isAllowed: boolean | null; message: string | null } | null;
+  asked: { isAllowed: boolean | null; message: string | null; saidBy: string | null } | null;
 }
 
 /** What the page asks the app, which reads the pane's address itself. */
@@ -62,17 +64,21 @@ export function showBlocked(root: HTMLElement, search: string, backend: BlockedB
   const ask = root.querySelector<HTMLButtonElement>('button.ask');
   if (!ask) return async () => {};
   const { name, ...before } = first(search);
-  const [picture, title, body, quote, note, wrong] = ['.picture', 'h1', '.body', 'blockquote', '.note', '.wrong'].map((one) => root.querySelector<HTMLElement>(one)!);
-  /** What an adult wrote with the block, which the page keeps saying after an ask. */
-  let why: string | null = null;
+  const [picture, title, body, answer, block, wrong] = ['.picture', 'h1', '.body', '.answer', '.block', '.wrong'].map((one) => root.querySelector<HTMLElement>(one)!);
+  /** What an adult wrote with the block, and who: the page keeps saying it after an ask. */
+  let written: Pick<Told, 'message' | 'saidBy'> = { message: null, saidBy: null };
+  const bubble = (said: HTMLElement, message: string | null) => {
+    said.querySelector('.bubble')!.textContent = message;
+    said.hidden = !message;
+  };
   const say = (shows: IconName, heading: string, text: string, message: string | null) => {
     picture.className = `picture ${shows}`;
     picture.innerHTML = icon(shows);
     title.textContent = heading;
     body.textContent = text;
-    quote.textContent = message;
-    quote.hidden = !message;
-    note.textContent = why && shows !== before.picture ? `It’s blocked: “${why}”` : '';
+    bubble(answer, message);
+    bubble(block, written.message);
+    block.querySelector('p')!.textContent = `${written.saidBy ?? 'A grown-up'} ${shows === before.picture ? 'said' : 'blocked it and said'}`;
     wrong.textContent = '';
   };
   const waiting = () => {
@@ -86,11 +92,11 @@ export function showBlocked(root: HTMLElement, search: string, backend: BlockedB
     if (!told || JSON.stringify(told) === shown) return;
     shown = JSON.stringify(told);
     const { message, asked } = told;
-    why = message;
+    written = told;
     if (asked?.isAllowed === null) return waiting();
-    if (asked?.isAllowed === false) say('no', `A grown-up said no to ${name}`, '', asked.message);
+    if (asked?.isAllowed === false) say('no', `${asked.saidBy ?? 'A grown-up'} said no to ${name}`, '', asked.message);
     // What they wrote with the block says more than that they blocked it.
-    else say(before.picture, before.title, message ? '' : before.body, message);
+    else say(before.picture, before.title, message ? '' : before.body, null);
     ask.hidden = false;
     ask.disabled = false;
     ask.querySelector('span')!.textContent = asked ? 'Ask again' : 'Ask a grown-up';

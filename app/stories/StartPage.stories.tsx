@@ -64,14 +64,15 @@ export const Adventure: Story = {
 export const AnAdultAnswered: Story = {
   args: {
     answers: [
-      { url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', site: 'youtube.com', isAllowed: true, message: null },
-      { url: 'https://www.roblox.com/home', site: 'roblox.com', isAllowed: false, message: 'After homework. Promise!' },
-      { url: 'https://poki.com/', site: 'poki.com', isAllowed: false, message: null },
+      { url: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', site: 'youtube.com', isAllowed: true, message: null, saidBy: 'Mommy' },
+      { url: 'https://www.roblox.com/home', site: 'roblox.com', isAllowed: false, message: 'After homework. Promise!', saidBy: 'Mommy' },
+      { url: 'https://poki.com/', site: 'poki.com', isAllowed: false, message: null, saidBy: 'Mommy' },
     ],
   },
   play: async ({ canvas }) => {
     await expect(await canvas.findByRole('link', { name: 'youtube.com' })).toBeVisible();
-    await expect(canvas.getByText('A grown-up said no to roblox.com: “After homework. Promise!”')).toBeVisible();
+    await expect(canvas.getByText('Mommy said no to roblox.com')).toBeVisible();
+    await expect(canvas.getByText('After homework. Promise!')).toBeVisible();
   },
 };
 

@@ -5,12 +5,12 @@ import blockedCss from '../src/blocked.css?inline';
 import { useEffect, useRef } from 'react';
 import { showBlocked, type Told } from '../src/blockedview';
 
-function Blocked({ why, to, message = null, asked = null, refused }: { why: string; to: string; refused?: string } & Partial<Told>) {
+function Blocked({ why, to, message = null, saidBy = 'Mommy', asked = null, refused }: { why: string; to: string; refused?: string } & Partial<Told>) {
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     const ask = () => (refused ? Promise.reject(refused) : Promise.resolve());
-    showBlocked(root.current!, `?${new URLSearchParams({ why, to })}`, { read: () => Promise.resolve({ message, asked }), ask });
-  }, [why, to, message, asked, refused]);
+    showBlocked(root.current!, `?${new URLSearchParams({ why, to })}`, { read: () => Promise.resolve({ message, saidBy, asked }), ask });
+  }, [why, to, message, saidBy, asked, refused]);
   return <main id="blocked" ref={root} />;
 }
 
@@ -49,12 +49,21 @@ export const ByAnAdultWithAMessage: Story = {
   args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights. Ask me on Saturday.' },
   play: async ({ canvas }) => {
     await expect(await canvas.findByText('Not on school nights. Ask me on Saturday.')).toBeVisible();
+    await expect(canvas.getByText('Mommy said')).toBeVisible();
+  },
+};
+
+/** Whoever wrote it has left the family. */
+export const ByAnAdultWhoLeft: Story = {
+  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights.', saidBy: null },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('A grown-up said')).toBeVisible();
   },
 };
 
 /** Opened again before an adult answers. */
 export const StillAsked: Story = {
-  args: { why: 'unnamed', to: 'https://poki.com/', asked: { isAllowed: null, message: null } },
+  args: { why: 'unnamed', to: 'https://poki.com/', asked: { isAllowed: null, message: null, saidBy: null } },
   play: async ({ canvas }) => {
     await expect(await canvas.findByRole('heading', { name: 'You asked for poki.com' })).toBeVisible();
   },
@@ -67,16 +76,18 @@ export const AskedPastABlock: Story = {
     await canvas.findByText('Not on school nights.');
     await userEvent.click(canvas.getByRole('button', { name: 'Ask a grown-up' }));
     await expect(await canvas.findByRole('heading', { name: 'You asked for roblox.com' })).toBeVisible();
-    await expect(canvas.getByText('It’s blocked: “Not on school nights.”')).toBeVisible();
+    await expect(canvas.getByText('Mommy blocked it and said')).toBeVisible();
+    await expect(canvas.getByText('Not on school nights.')).toBeVisible();
   },
 };
 
 export const AnAdultSaidNo: Story = {
-  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights.', asked: { isAllowed: false, message: 'After homework.' } },
+  args: { why: 'block', to: 'https://www.roblox.com/home', message: 'Not on school nights.', saidBy: 'Dad', asked: { isAllowed: false, message: 'After homework.', saidBy: 'Mommy' } },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByRole('heading', { name: 'A grown-up said no to roblox.com' })).toBeVisible();
+    await expect(await canvas.findByRole('heading', { name: 'Mommy said no to roblox.com' })).toBeVisible();
     await expect(canvas.getByText('After homework.')).toBeVisible();
-    await expect(canvas.getByText('It’s blocked: “Not on school nights.”')).toBeVisible();
+    await expect(canvas.getByText('Dad blocked it and said')).toBeVisible();
+    await expect(canvas.getByText('Not on school nights.')).toBeVisible();
     await expect(canvas.getByRole('button', { name: 'Ask again' })).toBeEnabled();
     await expect(canvas.getByRole('link', { name: 'Pick something else' })).toBeVisible();
   },

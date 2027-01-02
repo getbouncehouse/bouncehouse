@@ -430,7 +430,8 @@ CREATE INDEX activity_for_person ON activity_for (person_id);
 CREATE TABLE block (
   id INTEGER PRIMARY KEY,                 -- the family's number for it
   person_id INTEGER REFERENCES person (id) ON DELETE CASCADE,  -- NULL: every child
-  place TEXT NOT NULL, message TEXT
+  place TEXT NOT NULL, message TEXT,
+  said_by TEXT                            -- what the adult who blocked it is called
 );
 CREATE INDEX block_person ON block (person_id);
 CREATE TABLE favorite (
@@ -461,14 +462,15 @@ CREATE TABLE ask (
   page_id INTEGER NOT NULL REFERENCES page (id) ON DELETE CASCADE,
   asked_ms INTEGER NOT NULL,
   is_allowed INTEGER CHECK (is_allowed IN (0, 1)),  -- NULL: waiting
-  message TEXT
+  message TEXT,
+  said_by TEXT                            -- what the adult who answered is called
 );
 CREATE INDEX ask_person ON ask (person_id);
 CREATE INDEX ask_page ON ask (page_id);
 ";
 /// What `user_version` says of a store with these tables. Until 1.0 a store
 /// of any other version is not opened, and none is migrated.
-const VERSION: i64 = 5;
+const VERSION: i64 = 6;
 /// How many panes there are, numbered from 1 in the store.
 const PANES: i64 = 4;
 
@@ -1095,8 +1097,8 @@ mod tests {
     fn a_store_another_version_made_is_left_as_it_was() {
         let dir = temp_dir();
         let path = dir.join("store.sqlite3");
-        Connection::open(&path).unwrap().execute_batch("CREATE TABLE household (id TEXT); PRAGMA user_version = 6;").unwrap();
-        assert!(matches!(Store::open(&path, "Den PC"), Err(Error::OtherVersion(6))));
+        Connection::open(&path).unwrap().execute_batch("CREATE TABLE household (id TEXT); PRAGMA user_version = 99;").unwrap();
+        assert!(matches!(Store::open(&path, "Den PC"), Err(Error::OtherVersion(99))));
         let tables: i64 = Connection::open(&path).unwrap().query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0)).unwrap();
         assert_eq!(tables, 1);
         std::fs::remove_dir_all(&dir).unwrap();

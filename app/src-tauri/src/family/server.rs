@@ -220,6 +220,7 @@ struct WireAsk {
     asked_ms: i64,
     is_allowed: Option<bool>,
     message: Option<String>,
+    said_by: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -239,14 +240,15 @@ struct WireBlock {
     person_id: Option<i64>,
     place: String,
     message: Option<String>,
+    said_by: Option<String>,
 }
 
 impl From<WireRules> for FamilyRules {
     fn from(wire: WireRules) -> FamilyRules {
         let activity = |WireActivity { id, name, start_url, places, children }| FamilyActivity { id, name, start_url, places, children };
-        let block = |WireBlock { id, person_id, place, message }| FamilyBlock { id, person: person_id, place, message };
+        let block = |WireBlock { id, person_id, place, message, said_by }| FamilyBlock { id, person: person_id, place, message, said_by };
         let favorite = |WireFavorite { person_id, site, url, title }| (person_id, Favorite { page: Page { site, url: Some(url) }, title });
-        let ask = |WireAsk { id, person_id, site, url, asked_ms, is_allowed, message }| (person_id, Ask { id, page: Page { site, url: Some(url) }, asked_ms, is_allowed, message });
+        let ask = |WireAsk { id, person_id, site, url, asked_ms, is_allowed, message, said_by }| (person_id, Ask { id, page: Page { site, url: Some(url) }, asked_ms, is_allowed, message, said_by });
         FamilyRules {
             version: wire.version,
             activities: wire.activities.into_iter().map(activity).collect(),

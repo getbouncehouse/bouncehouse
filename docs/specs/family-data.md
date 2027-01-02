@@ -339,7 +339,7 @@ Source of truth: `Place` in `crates/bounce-rules/src/place.rs`; `placeOf` and `p
 - **Must sync rules whole, and only when they changed**: the answer holds everything when the computer's version is another. Only an adult's phone writes them, and any adult may.
 - **Must keep an activity with no child**, so that it can be given again.
 - **Must keep the number of an activity or a block that stays** when a computer takes new rules: what was blocked names it.
-- **Must sync favorites and the week's asks with them**, answers and messages included, under the same version.
+- **Must sync favorites and the week's asks with them**, answers and messages included, under the same version. Each block and answer has its adult's name, so an adult's new name or leaving is a change of the rules too.
 
 A computer has the same tables but `rules` and `ask_block`, with text in place of what is sealed, no `digest` or `key_id`, its own numbers for people, and the version in `this_device.rules_version`.
 
@@ -371,7 +371,8 @@ CREATE TABLE block (
   person_id INTEGER REFERENCES person (id) ON DELETE CASCADE, -- NULL: every child
   digest BLOB NOT NULL,                          -- of the place
   key_id INTEGER NOT NULL REFERENCES history_key (id),
-  place BLOB NOT NULL, message BLOB              -- sealed
+  place BLOB NOT NULL, message BLOB,             -- sealed
+  said_by INTEGER REFERENCES person (id) ON DELETE SET NULL  -- the adult who wrote that, or blocked it
 );
 CREATE UNIQUE INDEX block_once ON block (digest, ifnull(person_id, 0));
 CREATE INDEX block_person ON block (person_id);
@@ -386,7 +387,7 @@ Source of truth: `RulesPage` in `server/src/Rules.tsx`; `RuleBook` in `server/wo
 - **Must apply a change of mode or rule at the computer's next sync, to the pages already open too.** One that was blocked and no longer is opens by itself.
 - **Must go on applying the last rules with no internet.**
 - **Never let a rule turn off kid safe**: an activity opens nothing that kid safe blocks.
-- **Must show the child `app/blocked.html` in its place**, with the adult's message, a way back, and in either mode a button that asks for it, gone while an adult has yet to answer. Kid safe's own reasons have no such button.
+- **Must show the child `app/blocked.html` in its place**, with the adult's message under their name, a way back, and in either mode a button that asks for it, gone while an adult has yet to answer. Kid safe's own reasons have no such button.
 - **Must read what that page is about from the webview's address, and check it against the rules again**, for the message and for an ask: any site can open that page with anything in its address.
 - **Must record each blocked page**, kid safe's included: the child, the moment, the page, the activity they were in, and why. The same page again within 10 minutes raises the count of the first. **Never record one because the filter can't be reached.**
 - **Must keep the host of a blocked sign-in page as its URL**, such as `https://accounts.google.com/`, so that an adult can allow that host and not its whole site.
@@ -442,6 +443,7 @@ CREATE TABLE ask (
   emailed_ms INTEGER,                                         -- NULL: this one sent no email
   is_allowed INTEGER CHECK (is_allowed IN (0, 1)),            -- NULL: waiting
   key_id INTEGER REFERENCES history_key (id), message BLOB,   -- sealed
+  said_by INTEGER REFERENCES person (id) ON DELETE SET NULL,  -- the adult who answered
   CHECK ((message IS NULL) = (key_id IS NULL))
 );
 CREATE UNIQUE INDEX ask_waiting ON ask (person_id, page_id) WHERE is_allowed IS NULL;

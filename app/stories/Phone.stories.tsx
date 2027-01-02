@@ -26,8 +26,8 @@ const rules: Rules = {
     { id: 3, name: 'Minecraft', startUrl: 'https://classic.minecraft.net/', places: ['classic.minecraft.net'], children: [] },
   ],
   blocks: [
-    { id: 1, place: 'roblox.com', personId: null, message: 'Ask me first.' },
-    { id: 2, place: 'youtube.com/shorts', personId: 2, message: null },
+    { id: 1, place: 'roblox.com', personId: null, message: 'Ask me first.', saidBy: 'Dana' },
+    { id: 2, place: 'youtube.com/shorts', personId: 2, message: null, saidBy: 'Dana' },
   ],
 };
 const MIN = 60_000;

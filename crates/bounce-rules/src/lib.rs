@@ -54,6 +54,8 @@ pub struct Block {
     pub place: Place,
     /// What the adult wrote to the child, if anything.
     pub message: Option<String>,
+    /// What that adult is called. `None`: they left the family.
+    pub said_by: Option<String>,
     /// For this child by name, and not for every child.
     pub is_own: bool,
 }
@@ -129,7 +131,7 @@ mod tests {
     }
 
     fn block(id: i64, text: &str, is_own: bool) -> Block {
-        Block { id, place: place(text), message: None, is_own }
+        Block { id, place: place(text), message: None, said_by: None, is_own }
     }
 
     /// What an address comes to, with a block by its number.

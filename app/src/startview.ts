@@ -9,7 +9,7 @@ export interface Start {
   isPlayroom: boolean;
   activities: { id: number; name: string }[];
   favorites: { url: string; name: string; site: string }[];
-  answers: { url: string; site: string; isAllowed: boolean; message: string | null }[];
+  answers: { url: string; site: string; isAllowed: boolean; message: string | null; saidBy: string | null }[];
 }
 
 export interface StartBackend {
@@ -61,10 +61,10 @@ export function showStart(root: HTMLElement, backend: StartBackend): () => Promi
     if (!start) return;
     const error = el('p', { className: 'start-error' });
     error.setAttribute('role', 'alert');
-    const answers = start.answers.map(({ url, site, isAllowed, message }) =>
+    const answers = start.answers.map(({ url, site, isAllowed, message, saidBy }) =>
       isAllowed
         ? el('p', {}, picture('yes'), el('span', {}, 'You can open ', el('a', { href: url, title: url, textContent: site }), ' now.'))
-        : el('p', { title: url }, picture('no'), el('span', { textContent: `A grown-up said no to ${site}${message ? `: “${message}”` : '.'}` })));
+        : el('div', { className: 'answer', title: url }, picture('no'), el('div', {}, `${saidBy ?? 'A grown-up'} said no to ${site}${message ? '' : '.'}`, ...(message ? [el('blockquote', { className: 'bubble', textContent: message })] : []))));
     if (answers.length) root.append(el('div', { className: 'answers' }, ...answers));
     const open = (id: number) => void backend.open(id).catch((e: unknown) => (error.textContent = String(e)));
     if (start.activities.length)

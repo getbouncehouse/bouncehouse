@@ -40,6 +40,8 @@ pub struct Ask {
     pub is_allowed: Option<bool>,
     /// What the adult wrote with a no.
     pub message: Option<String>,
+    /// What that adult is called. `None`: nobody answered, or they left the family.
+    pub said_by: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +61,8 @@ pub struct FamilyBlock {
     pub person: Option<i64>,
     pub place: String,
     pub message: Option<String>,
+    /// What the adult who blocked it is called.
+    pub said_by: Option<String>,
 }
 
 impl Store {
@@ -96,7 +100,7 @@ impl Store {
                 tx.execute("INSERT INTO activity_for (activity_id, person_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![id, person])?;
             }
         }
-        for FamilyBlock { id, person, place, message } in &rules.blocks {
+        for FamilyBlock { id, person, place, message, said_by } in &rules.blocks {
             let person = match person {
                 None => None,
                 Some(person) => match here.get(person) {
@@ -105,9 +109,9 @@ impl Store {
                 },
             };
             tx.execute(
-                "INSERT INTO block (id, person_id, place, message) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (id) DO UPDATE SET person_id = excluded.person_id, place = excluded.place, message = excluded.message",
-                params![id, person, place, message],
+                "INSERT INTO block (id, person_id, place, message, said_by) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (id) DO UPDATE SET person_id = excluded.person_id, place = excluded.place, message = excluded.message, said_by = excluded.said_by",
+                params![id, person, place, message, said_by],
             )?;
         }
         tx.execute_batch("DELETE FROM favorite; DELETE FROM ask;")?;
@@ -116,12 +120,12 @@ impl Store {
             let page = page_of(&tx, person, page, title.as_deref())?;
             tx.execute("INSERT INTO favorite (person_id, page_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING", [person, page])?;
         }
-        for (person, Ask { id, page, asked_ms, is_allowed, message }) in &rules.asks {
+        for (person, Ask { id, page, asked_ms, is_allowed, message, said_by }) in &rules.asks {
             let Some(&person) = here.get(person) else { continue };
             let page = page_of(&tx, person, page, None)?;
             tx.execute(
-                "INSERT INTO ask (id, person_id, page_id, asked_ms, is_allowed, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, person, page, asked_ms, is_allowed, message],
+                "INSERT INTO ask (id, person_id, page_id, asked_ms, is_allowed, message, said_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id, person, page, asked_ms, is_allowed, message, said_by],
             )?;
         }
         sweep(&tx)?;
@@ -146,12 +150,12 @@ impl Store {
             let places: Vec<String> = query.query_map([activity.id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
             activity.places = places.iter().filter_map(|place| Place::parse(place)).collect();
         }
-        let mut query = self.conn.prepare("SELECT id, place, message, person_id IS NOT NULL FROM block WHERE person_id IS NULL OR person_id = ?1 ORDER BY id")?;
-        let rows = query.query_map([person], |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get(3)?)))?;
+        let mut query = self.conn.prepare("SELECT id, place, message, said_by, person_id IS NOT NULL FROM block WHERE person_id IS NULL OR person_id = ?1 ORDER BY id")?;
+        let rows = query.query_map([person], |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
         let mut blocks = vec![];
         for row in rows {
-            let (id, place, message, is_own) = row?;
-            blocks.extend(Place::parse(&place).map(|place| Block { id, place, message, is_own }));
+            let (id, place, message, said_by, is_own) = row?;
+            blocks.extend(Place::parse(&place).map(|place| Block { id, place, message, said_by, is_own }));
         }
         Ok(Rules { activities, blocks })
     }
@@ -169,11 +173,11 @@ impl Store {
     /// The pages a child asked for, newest first.
     pub fn asks(&self, person: i64) -> Result<Vec<Ask>> {
         let mut query = self.conn.prepare(
-            "SELECT ask.id, domain, url, asked_ms, is_allowed, message FROM ask JOIN page ON page.id = page_id JOIN site ON site.id = site_id
+            "SELECT ask.id, domain, url, asked_ms, is_allowed, message, said_by FROM ask JOIN page ON page.id = page_id JOIN site ON site.id = site_id
              WHERE ask.person_id = ?1 ORDER BY ask.id DESC",
         )?;
         let rows = query.query_map([person], |r| {
-            Ok(Ask { id: r.get(0)?, page: Page { site: r.get(1)?, url: r.get(2)? }, asked_ms: r.get(3)?, is_allowed: r.get(4)?, message: r.get(5)? })
+            Ok(Ask { id: r.get(0)?, page: Page { site: r.get(1)?, url: r.get(2)? }, asked_ms: r.get(3)?, is_allowed: r.get(4)?, message: r.get(5)?, said_by: r.get(6)? })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -215,7 +219,7 @@ mod tests {
     }
 
     fn block(id: i64, person: Option<i64>, place: &str) -> FamilyBlock {
-        FamilyBlock { id, person, place: place.into(), message: Some(format!("B{id}")) }
+        FamilyBlock { id, person, place: place.into(), message: Some(format!("B{id}")), said_by: Some("Dana".into()) }
     }
 
     fn names(rules: &Rules) -> (Vec<(&str, bool)>, Vec<(&str, bool)>) {
@@ -236,6 +240,7 @@ mod tests {
         assert_eq!(store.rules_version().unwrap(), 4);
         assert_eq!(names(&store.rules(mia).unwrap()), (vec![("A1", false), ("A2", true)], vec![("B1", false)]));
         assert_eq!(names(&store.rules(sam).unwrap()), (vec![("A1", false), ("A4", true)], vec![("B1", false), ("B2", true)]));
+        assert_eq!(store.rules(mia).unwrap().blocks[0].said_by.as_deref(), Some("Dana"));
         assert_eq!(store.rules(dana).unwrap(), Rules::default());
         assert_eq!(store.rules(mia).unwrap().activities[1].places, [Place::parse("b.example").unwrap()]);
     }
@@ -283,7 +288,7 @@ mod tests {
         let (mut store, [_, mia, leo]) = family();
         let page = |n: i64| Page { site: "a.example".into(), url: Some(format!("https://a.example/{n}")) };
         let favorite = |n: i64, title: &str| Favorite { page: page(n), title: Some(title.into()) };
-        let ask = |id: i64, is_allowed: Option<bool>| Ask { id, page: page(id), asked_ms: id * 1_000, is_allowed, message: is_allowed.map(|_| "Later".into()) };
+        let ask = |id: i64, is_allowed: Option<bool>| Ask { id, page: page(id), asked_ms: id * 1_000, is_allowed, message: is_allowed.map(|_| "Later".into()), said_by: is_allowed.map(|_| "Dana".into()) };
         let taken = FamilyRules {
             version: 1,
             favorites: vec![(2, favorite(1, "b")), (2, favorite(2, "A")), (3, favorite(1, "c")), (9, favorite(3, "gone"))],
