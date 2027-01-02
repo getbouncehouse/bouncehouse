@@ -439,7 +439,7 @@ Source of truth: `instead_of` and `apply` in `app/src-tauri/src/blocked.rs`; `op
 
 - **Must limit how many pages a child has waiting**, to 10. Asking for the same one again adds nothing, and names the blocks there are now. Each ask is deleted after 7 days, and its page if nothing else names it, by the same alarm as a visit.
 - **Must email every adult of the family when a child asks**, at most once an hour for each child, naming the site, outside the subject and preview line, and never the page (rationale).
-- **Must offer, to a child in Playroom, the hosts lately blocked in the same activity**, to allow with the page: a site that signs in through another needs both.
+- **Must offer, to a child in Playroom, the hosts other than the page's own lately blocked in the same activity**, to allow with the page: a site that signs in through another needs both.
 - **Must make a yes open the page**, whatever rules cover it. When blocks do, the phone names them all, not only the winner, and offers two answers:
   - **This page alone**: an activity of the child's own, named after the site, gains it, and their own block on exactly this page is removed. Nothing is narrower, so it opens. **Never offer it for a blocked sign-in page that a block on a path covers**: only its host was kept, which is wider.
   - **Remove the blocks**, all of them, for whoever each is for. In Playroom the place the adult picks is added to an activity too, or no rule would name the page.
