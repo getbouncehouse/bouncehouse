@@ -67,3 +67,7 @@ On a Mac wry passes the app's navigation handler every frame's address with noth
 An email first never named the site. The adult then had to open the page to learn whether it mattered, so it names the site. The page's address stays out: it can hold a search or a private document, and an email outlives the ask, which is deleted after 7 days. The site comes with the ask, before it is sealed, so nothing sealed is read for it. A family that holds its own key would have its computer send the site for the email.
 
 A yes first went to the activity the child was in, for everyone who had it, since a site often needs a second one to sign in. But a child in Poki who asks for a video would have got it "added to Poki". Any activity of the child's opens its places wherever they are, so a separate one works for both. One site can so have two tiles, one for a child and one for every child: joining them would allow a page to children the adult did not pick.
+
+## More time
+
+Extra time was first to be minutes of play, added to a limit. A child may be past a limit when it is given, after a while with no internet, so that adding 30 minutes could still leave none. What was played before and after has to be told apart inside one visit, and a bedtime has no minutes to add to. Time by the clock has none of these, is the same on every computer, and is what an adult says: until half past five. The price is that a child who leaves the computer loses it.
